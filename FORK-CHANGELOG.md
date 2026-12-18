@@ -1,0 +1,68 @@
+# FORK-CHANGELOG — журнал отличий от upstream
+
+Форк [SkillNerds/xskill](https://github.com/SkillNerds/xskill) для сопровождения
+локальных патчей и обратной отправки в апстрим.
+
+- **origin:** https://github.com/akrasnov87/xskill.git
+- **upstream:** https://github.com/SkillNerds/xskill.git
+- Правило: **каждое** изменение в этом репозитории (и каждый патч рабочего
+  окружения) фиксируется здесь — см. также навык `xskill-fork-maintenance`.
+
+Формат записи:
+
+```
+## YYYY-MM-DD — краткое название
+- Файл(ы): ...
+- Суть: что изменено и зачем
+- Статус: наш патч / отправлено в апстрим (issue/PR) / принято апстримом
+```
+
+---
+
+## 2026-12-18 — Создание форка, настройка remote
+
+- Репозиторий перенесён в `~/data/code/utils/xskill`, origin → akrasnov87/xskill,
+  добавлен upstream → SkillNerds/xskill. выполнена полная история (`--unshallow`),
+  main синхронизирован с origin (d07bdcf).
+- Создан навык `~/.config/opencode/skills/xskill-fork-maintenance.md`.
+
+## 2026-12-18 — Патч: поддержка схемы БД OpenCode v2 (локально, site-packages)
+
+- Файл: `src/xskill/ecosystems/opencode.py` (установлено в `~/venvs/xskill`,
+  бэкап `opencode.py.orig-v1`)
+- Суть: OpenCode v2 мигрировал SQLite-схему (`session` → `session_v2`,
+  `message` → `session_message`, `part` → `session_part`). Адаптер xskill 0.7.0
+  знает только v1-схему и падал с `no such table: session`. Внесены правки:
+  1. SQL-запросы переписаны на v2-таблицы (порядок сообщений: `time_created, seq`;
+     порядок parts: `time_created, ordinal`);
+  2. роль сообщения берётся из колонки `type` (v1 держал её в JSON `data.role`),
+     фильтруются шумные типы (`idle`, `compaction`, `*-switched` и т.п.);
+  3. у user-сообщений в v2 нет parts — текст синтезируется из `data.text`;
+  4. модель извлекается из `model.id` (v1: `model.modelID`);
+  5. имя инструмента из `part.name` (v1: `part.tool`);
+  6. вывод инструмента из `state.content` (список блоков `{type:text}`; v1: `state.output`).
+- Проверено: 203 траектории из боевой БД OpenCode успешно ingested, пайплайн
+  дистилляции работает (9+ скиллов создано, 0 ошибок).
+- Статус: **наш патч, кандидат в апстрим** (в SkillNerds/xskill нет поддержки
+  OpenCode v2 и открытых issue по теме — geplant оформить PR).
+
+## 2026-12-18 — Патч: httpx2-совместимость LLM-клиента (локально, site-packages)
+
+- Файл: `src/xskill/agents/agno_factory.py` (установлено в `~/venvs/xskill`,
+  бэкап `agno_factory.py.orig`)
+- Суть: openai>=3.x использует библиотеку `httpx2`; xskill передавал объект
+  `httpx.Timeout`, и все LLM-вызовы падали с
+  `Invalid timeout: expected ... httpx2.Timeout, got httpx.Timeout`.
+  Исправление: `import httpx2 as _httpx` с фолбэком на `httpx` при ImportError.
+- Проверено: ошибки исчезли после патча, дистилляция идёт.
+- Статус: **наш патч, кандидат в апстрим** (проблема проявится у всех
+  пользователей с свежим openai).
+
+---
+
+## Как вести журнал
+
+1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
+2. После merge апстрима — отметить, какие наши патчи уже приняты upstream,
+   и удалить их из локального site-packages при следующем обновлении pip.
+3. Перед пушем в origin — убедиться, что журнал актуален.
