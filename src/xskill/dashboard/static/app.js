@@ -17,7 +17,7 @@ function put(sel, val) {
 function rows(bodyId, html, empty) {
   const tb = document.getElementById(bodyId);
   if (tb) tb.innerHTML = html
-    || `<tr><td colspan="9" class="py-2 text-slate-400">${empty || '暂无数据'}</td></tr>`;
+    || `<tr><td colspan="9" class="py-2 text-slate-400">${empty || 'Нет данных'}</td></tr>`;
 }
 const money = n => '$' + (Number(n) || 0).toFixed(4);
 const tok = n => { n = Number(n) || 0; return n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : '' + n; };
@@ -53,9 +53,9 @@ async function loadOverview() {
   put('overview.atoms', o.atoms);
   put('overview.avg_atoms_per_traj', o.avg_atoms_per_traj != null ? o.avg_atoms_per_traj : '—');
   put('overview.avg_ux', (o.ux_n > 0 && o.avg_ux != null) ? o.avg_ux : '—');
-  put('overview.ux_n', o.ux_n > 0 ? `${o.ux_n} 份使用打分` : '还没有使用打分');
+  put('overview.ux_n', o.ux_n > 0 ? `${o.ux_n} оценок использования` : 'Оценок использования пока нет');
   put('overview.retry_rate', o.trajs > 0 ? o.retry_rate + '%' : '—');
-  put('overview.filtered', o.filtered > 0 ? `filtered ${o.filtered} 条不进分母` : '');
+  put('overview.filtered', o.filtered > 0 ? `отфильтровано ${o.filtered}, не входит в знаменатель` : '');
   // 成功率是终态口径：分母 = done+error+filtered。done/error 在 pipeline 端点里。
   try {
     const p = await jc('api/v1/dashboard/pipeline');
@@ -66,8 +66,8 @@ async function loadOverview() {
   }
   const h = o.price_health, el = document.getElementById('price-warn');
   if (el && h && h.ok === false) {
-    const reason = { schema_changed: '上游格式变更', source_moved: '上游地址失效', unreachable: '上游不可达' }[h.kind] || '刷新异常';
-    el.innerHTML = `<div class="mt-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/70 ring-1 ring-amber-100 dark:ring-amber-900 px-3.5 py-2 text-[11px] text-amber-700 dark:text-amber-300">价格表 ${h.stale_days != null ? h.stale_days + 'd' : '从未'} 未刷新 · ${reason}，沿用旧价</div>`;
+    const reason = { schema_changed: 'изменился формат источника', source_moved: 'адрес источника больше не работает', unreachable: 'источник недоступен' }[h.kind] || 'сбой обновления';
+    el.innerHTML = `<div class="mt-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/70 ring-1 ring-amber-100 dark:ring-amber-900 px-3.5 py-2 text-[11px] text-amber-700 dark:text-amber-300">Прайс ${h.stale_days != null ? h.stale_days + 'd' : 'никогда'} не обновлялся · ${reason} — используем старые цены</div>`;
   }
 }
 
@@ -79,18 +79,18 @@ async function loadRates() {
   put('rates.promotion', pctOr(r.promotion.rate, r.promotion.decided));
   put('rates.promotion2', pctOr(r.promotion.rate, r.promotion.decided));
   put('promotion.detail', r.promotion.decided > 0
-    ? `${r.promotion.promoted}/${r.promotion.decided} 已裁决` : '还没有灰度裁决');
+    ? `${r.promotion.promoted}/${r.promotion.decided} вынесено решений` : 'Решений canary пока нет');
   rows('trigger-body', (r.trigger.by_skill || []).map(s =>
     `<tr><td class="py-2 font-medium text-slate-800 dark:text-slate-100">${esc(s.skill)}</td>`
     + `<td class="text-right tabular-nums">${s.recommended}</td>`
     + `<td class="text-right tabular-nums">${s.used}</td>`
     + `<td class="text-right"><div class="flex items-center gap-2 justify-end">${bar(s.rate)}<span class="tabular-nums text-[11px] text-slate-500 dark:text-slate-400 w-10 text-right">${pctOr(s.rate, s.recommended)}</span></div></td></tr>`).join(''),
-    '还没有推荐曝光记录');
+    'Показов рекомендаций пока нет');
 }
 
 const STAGE_DEFS = [
-  ['pending_split', '待拆分'], ['splitting', '拆分中'],
-  ['clustering', '聚类分派中'], ['done', '已完成'], ['error', '错误'],
+  ['pending_split', 'к разбиению'], ['splitting', 'разбиение'],
+  ['clustering', 'кластеризация'], ['done', 'завершено'], ['error', 'ошибка'],
 ];
 async function loadPipeline() {
   const p = await jc('api/v1/dashboard/pipeline');
@@ -114,12 +114,12 @@ async function loadPipeline() {
   cold.innerHTML = (p.cold_start && p.cold_start.active)
     ? `<div class="mt-4 rounded-xl bg-slate-50 dark:bg-slate-800 ring-1 ring-slate-100 dark:ring-slate-800 px-4 py-3 flex items-center gap-2">
         <span class="w-1.5 h-1.5 rounded-full bg-teal-500 animate-pulse"></span>
-        <span class="text-xs font-medium text-slate-600 dark:text-slate-300">冷启动屏障激活中</span>
-        <span class="text-[11px] text-slate-400">收集满后统一蒸馏，避免碎片化 skill</span></div>`
+        <span class="text-xs font-medium text-slate-600 dark:text-slate-300">Барьер холодного старта активен</span>
+        <span class="text-[11px] text-slate-400">После накопления — общая дистилляция, чтобы навыки не дробились</span></div>`
     : '';
   const cands = document.getElementById('pipe-cands');
   if (!(p.candidates || []).length) { cands.innerHTML = ''; return; }
-  cands.innerHTML = `<div class="text-[11px] text-slate-400 mb-2">候选孵化进度 · weightscore 满 ${esc(p.candidates[0].threshold)} 触发蒸馏</div>
+  cands.innerHTML = `<div class="text-[11px] text-slate-400 mb-2">Прогрев кандидатов · при weightscore ≥ ${esc(p.candidates[0].threshold)} — дистилляция</div>
     <div class="space-y-3">` + p.candidates.map(c => `
       <div>
         <div class="flex items-baseline justify-between">
@@ -127,14 +127,14 @@ async function loadPipeline() {
           <span class="text-[11px] tabular-nums ${c.progress >= 0.8 ? 'text-teal-700 dark:text-teal-300' : 'text-slate-600 dark:text-slate-300'} font-semibold">${esc(c.weightscore)} <span class="text-slate-300 dark:text-slate-400 font-normal">/ ${esc(c.threshold)}</span></span>
         </div>
         <div class="mt-1.5 h-2 rounded-full bg-slate-100 dark:bg-slate-950 overflow-hidden"><div class="h-full rounded-full bg-teal-500" style="width:${(c.progress * 100).toFixed(0)}%"></div></div>
-        <div class="mt-1 text-[10.5px] text-slate-400">${c.atoms} 个原子贡献</div>
+        <div class="mt-1 text-[10.5px] text-slate-400">${c.atoms} атомов в вкладе</div>
       </div>`).join('') + '</div>';
 }
 
 function shareBars(elId, arr, key) {
   const el = document.getElementById(elId);
   if (!el) return;
-  if (!(arr || []).length) { el.innerHTML = '<span class="text-slate-400">暂无数据</span>'; return; }
+  if (!(arr || []).length) { el.innerHTML = '<span class="text-slate-400">Нет данных</span>'; return; }
   const total = arr.reduce((a, r) => a + (r.trajs || 0), 0) || 1;
   const max = Math.max(...arr.map(r => r.trajs || 0)) || 1;
   el.innerHTML = arr.map(r => `
@@ -142,7 +142,7 @@ function shareBars(elId, arr, key) {
       <span class="w-24 text-slate-600 dark:text-slate-300 text-xs text-right truncate" title="${esc(r[key])}">${esc(r[key])}</span>
       ${bar(r.trajs / max * 100)}
       <span class="tabular-nums text-slate-500 dark:text-slate-400 w-9 text-right text-[11px]">${Math.round(r.trajs / total * 100)}%</span>
-      <span class="tabular-nums text-slate-400 w-20 text-right text-[11px]">${r.trajs} · ${r.atoms} 原子</span>
+      <span class="tabular-nums text-slate-400 w-20 text-right text-[11px]">${r.trajs} · ${r.atoms} атомов</span>
     </div>`).join('');
 }
 async function loadDomain() {
@@ -159,10 +159,10 @@ async function loadCost() {
   put('cost.calls', c.total_calls);
   rows('cost-model-body', (c.by_model || []).map(m =>
     `<tr><td class="py-2">${esc(m.model)}</td><td class="text-right tabular-nums">${tok(m.tokens)}</td><td class="text-right tabular-nums">${m.calls}</td><td class="text-right tabular-nums">${money(m.cost)}</td></tr>`).join(''),
-    '还没有调用记录');
+    'Записей вызовов пока нет');
   rows('cost-step-body', (c.by_step || []).map(s =>
     `<tr><td class="py-2">${esc(s.step)}</td><td class="text-right tabular-nums">${tok(s.tokens)}</td><td class="text-right tabular-nums">${money(s.cost)}</td></tr>`).join(''),
-    '还没有调用记录');
+    'Записей вызовов пока нет');
 }
 
 // ── 技能库 ───────────────────────────────────────────────────────
@@ -177,10 +177,10 @@ const stateBadge = s =>
 
 // 来源徽章：skillhub 三方技能标醒目的"第三方"并显示 hub 来源；自产技能标淡色"自产"。
 const sourceBadge = s => s.source === 'skillhub'
-  ? `<span class="ml-2 inline-block px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300">第三方 · skillhub</span>`
+  ? `<span class="ml-2 inline-block px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300">сторонний · skillhub</span>`
     + (s.hub ? `<span class="ml-2 inline-block text-[11px] text-slate-400">${esc(s.hub)}</span>` : '')
   : s.source === 'native'
-    ? `<span class="ml-2 inline-block px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-950 text-slate-500 dark:text-slate-400">自产</span>`
+    ? `<span class="ml-2 inline-block px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-950 text-slate-500 dark:text-slate-400">свой</span>`
     : '';
 
 // 海量 skill(如 1 万条)分页:一次只拉/渲一页,别让前端一次性渲 1 万行 DOM 炸锅。
@@ -197,21 +197,21 @@ function libRelationHtml(s) {
   }
   if (s.in_push) {
     const cls = BUCKET_CHIP[s.bucket] || 'bg-slate-100 dark:bg-slate-950 text-slate-500 dark:text-slate-400';
-    return `<span class="text-[10px] px-1.5 py-0.5 rounded ${cls}">推给我</span>`;
+    return `<span class="text-[10px] px-1.5 py-0.5 rounded ${cls}">мне</span>`;
   }
   return '';
 }
 
 function libStarHtml(s) {
   if (s.pinned && !s.user_removable) {
-    return `<span class="inline-flex items-center justify-center w-7 h-7 text-amber-400 dark:text-amber-300 opacity-70" title="admin/全局 pin，不可取消">${_myStarSvg(true)}</span>`;
+    return `<span class="inline-flex items-center justify-center w-7 h-7 text-amber-400 dark:text-amber-300 opacity-70" title="pin админа/глобальный, снять нельзя">${_myStarSvg(true)}</span>`;
   }
   if (s.pinned) {
     return `<button type="button" class="lib-star inline-flex items-center justify-center w-7 h-7 rounded-md text-amber-400 dark:text-amber-300 hover:text-amber-500 hover:bg-slate-50 dark:hover:bg-slate-800"
-      data-skill="${esc(s.name)}" data-act="clear" title="已 pin · 点击取消" aria-label="取消 pin">${_myStarSvg(true)}</button>`;
+      data-skill="${esc(s.name)}" data-act="clear" title="pin установлен · кликните, чтобы снять" aria-label="снять pin">${_myStarSvg(true)}</button>`;
   }
   return `<button type="button" class="lib-star inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-300 dark:text-slate-400 hover:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-    data-skill="${esc(s.name)}" data-act="pin" title="未 pin · 点击加入推荐流" aria-label="pin">${_myStarSvg(false)}</button>`;
+    data-skill="${esc(s.name)}" data-act="pin" title="без pin · кликните, чтобы добавить в ленту рекомендаций" aria-label="pin">${_myStarSvg(false)}</button>`;
 }
 
 async function loadSkills() {
@@ -227,7 +227,7 @@ async function loadSkills() {
   const d = await j(`api/v1/dashboard/skills?${sp}`);
   const bs = d.by_state || {};
   const parts = Object.keys(bs).sort().map(k => `${k} ${bs[k]}`).join(' · ');
-  put('skills.summary', `${q ? '匹配' : '共'} ${d.total} 个${parts ? ' · ' + parts : ''}`);
+  put('skills.summary', `${q ? 'Найдено' : 'Всего'} ${d.total} навыков${parts ? ' · ' + parts : ''}`);
   const canPin = !!(d.viewer && d.viewer.can_pin);
   rows('skills-body', (d.skills || []).map(s =>
     `<tr class="hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer" data-skill-row="${esc(s.name)}">`
@@ -237,7 +237,7 @@ async function loadSkills() {
     + `<td class="text-slate-500 dark:text-slate-400 max-w-[480px] truncate" title="${esc(s.description)}">${esc(s.description) || '—'}</td>`
     + `<td class="text-right tabular-nums">v${esc(s.version)}</td>`
     + `<td class="text-right tabular-nums">${s.candidates || 0}</td></tr>`).join(''),
-    q ? '无匹配技能' : '技能库还是空的');
+    q ? 'Нет подходящих навыков' : 'Библиотека навыков пуста');
   renderSkillsPager(d.total || 0);
 }
 
@@ -250,9 +250,9 @@ function renderSkillsPager(total) {
   const btn = (label, page, disabled) =>
     `<button class="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 ${disabled ? 'opacity-40 cursor-not-allowed' : 'hover:bg-slate-50 dark:hover:bg-slate-800'}"`
     + `${disabled ? ' disabled' : ` data-skills-page="${page}"`}>${label}</button>`;
-  pager.innerHTML = btn('‹ 上一页', skillsPage - 1, skillsPage <= 0)
-    + `<span>第 ${skillsPage + 1} / ${pages} 页 · 共 ${total} 个</span>`
-    + btn('下一页 ›', skillsPage + 1, skillsPage >= pages - 1);
+  pager.innerHTML = btn('‹ Назад', skillsPage - 1, skillsPage <= 0)
+    + `<span>Стр. ${skillsPage + 1} / ${pages} · всего ${total}</span>`
+    + btn('Вперёд ›', skillsPage + 1, skillsPage >= pages - 1);
   pager.querySelectorAll('[data-skills-page]').forEach(b => {
     b.onclick = () => { skillsPage = parseInt(b.getAttribute('data-skills-page'), 10) || 0; loadSkills(); };
   });
@@ -276,7 +276,7 @@ function renderGraph(g) {
   all.forEach(n => depth(n.sha));
   all.sort((a, b) => (b.ts - a.ts) || (gen.get(b.sha) - gen.get(a.sha)));
   const nodes = all.slice(0, 30);
-  if (!nodes.length) return '<div class="text-slate-400 text-xs mt-3">还没有提交历史</div>';
+  if (!nodes.length) return '<div class="text-slate-400 text-xs mt-3">Истории коммитов пока нет</div>';
   const ROW = 48, top = 24;
   const xOf = n => (n.lanes || []).includes('main') ? 22 : 64;
   const hasStg = nodes.some(n => xOf(n) === 64);
@@ -301,43 +301,43 @@ function renderGraph(g) {
     let sub = '', subCls = 'text-slate-400', rowCls = '';
     if (n.decision === 'promoted') {
       const d = n.decision_detail || {};
-      sub = `晋升${d.staging_avg != null && d.main_avg != null ? ` · ${d.staging_avg} > ${d.main_avg}` : ''}${n.is_head_main ? ' · main HEAD' : ''}`;
+      sub = `Повышение${d.staging_avg != null && d.main_avg != null ? ` · ${d.staging_avg} > ${d.main_avg}` : ''}${n.is_head_main ? ' · main HEAD' : ''}`;
       subCls = 'text-emerald-600 dark:text-emerald-300';
     } else if (n.decision === 'rejected') {
       const d = n.decision_detail || {};
-      sub = `回滚${d.staging_avg != null && d.main_avg != null ? ` · ${d.staging_avg} < ${d.main_avg}` : ''}`;
+      sub = `Откат${d.staging_avg != null && d.main_avg != null ? ` · ${d.staging_avg} < ${d.main_avg}` : ''}`;
       subCls = 'text-rose-600 dark:text-rose-300';
     } else if (n.is_head_staging) {
-      sub = '灰度观察中 · staging HEAD'; subCls = 'text-amber-700 dark:text-amber-300';
+      sub = 'Наблюдение canary · staging HEAD'; subCls = 'text-amber-700 dark:text-amber-300';
       rowCls = 'bg-amber-50/60 dark:bg-amber-950/60 ring-1 ring-amber-100 dark:ring-amber-900';
     } else if (n.is_head_main) {
       sub = 'main HEAD'; subCls = 'text-slate-500 dark:text-slate-400';
     } else {
-      sub = (n.lanes || []).includes('main') ? 'main 提交' : 'staging 提交';
+      sub = (n.lanes || []).includes('main') ? 'коммит main' : 'коммит staging';
     }
     const rej = (n.lanes || []).includes('rejected') && n.decision !== 'rejected'
       ? ' <span class="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950 text-rose-600 dark:text-rose-300 text-[10px]">rejected</span>' : '';
     return `<div class="h-12 flex items-center justify-between gap-2 rounded-lg px-2 -mx-2 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 ${rowCls}" data-gnode="${esc(n.sha)}" data-gside="${n.is_head_staging ? 'staging' : (n.is_head_main ? 'main' : '')}">
-      <div class="min-w-0"><div class="font-medium truncate">${esc(n.subject) || '(无提交说明)'}${rej}</div>
-        <div class="text-[11px] ${subCls}">${esc(sub)}${n.is_head_staging ? ' · 点击看推送给谁' : (n.is_head_main ? ' · 点击看推送给谁' : '')}</div></div>
+      <div class="min-w-0"><div class="font-medium truncate">${esc(n.subject) || '(без описания коммита)'}${rej}</div>
+        <div class="text-[11px] ${subCls}">${esc(sub)}${n.is_head_staging ? ' · клик — получатели' : (n.is_head_main ? ' · клик — получатели' : '')}</div></div>
       <code class="text-[11px] text-slate-400 shrink-0">${esc(n.sha.slice(0, 7))}</code></div>`;
   }).join('');
   const unloc = (g.decisions_unlocated || []).length;
   return `<div class="flex mt-3">${svg}<div class="flex-1 min-w-0" style="padding-top:2px">${rowsHtml}</div></div>
     <div class="flex gap-4 mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap">
-      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>晋升</span>
-      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>回滚</span>
-      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>观察中（点黄点看推送对象）</span>
-      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-white dark:bg-slate-900 ring-2 ring-slate-300 dark:ring-slate-600"></span>普通提交</span>
-      ${(g.nodes || []).length > 30 ? '<span class="text-slate-400">仅显示最近 30 个节点</span>' : ''}
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>Повышение</span>
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Откат</span>
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>Наблюдение (клик по жёлтой точке — получатели)</span>
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-white dark:bg-slate-900 ring-2 ring-slate-300 dark:ring-slate-600"></span>Обычный коммит</span>
+      ${(g.nodes || []).length > 30 ? '<span class="text-slate-400">Показаны только последние 30 узлов</span>' : ''}
     </div>
-    ${unloc ? `<div class="mt-2 rounded-lg bg-slate-50 dark:bg-slate-800 px-3 py-2 text-[11px] text-slate-400">${unloc} 条历史裁决无法定位到节点</div>` : ''}`;
+    ${unloc ? `<div class="mt-2 rounded-lg bg-slate-50 dark:bg-slate-800 px-3 py-2 text-[11px] text-slate-400">${unloc} исторических решений не привязаны к узлам</div>` : ''}`;
 }
 
 // 得分趋势：main/staging 双折线（main 实线 blue-600 / staging 虚线 emerald-500）
 function renderDual(daily) {
   const pts = (daily || []).filter(d => d.avg_ux != null);
-  if (!pts.length) return '<div class="text-slate-400 text-xs mt-3">还没有使用打分</div>';
+  if (!pts.length) return '<div class="text-slate-400 text-xs mt-3">Оценок использования пока нет</div>';
   const dates = [...new Set(pts.map(p => p.date))].sort();
   const W = 620, H = 200, L = 34, R = 12, T = 16, B = 26;
   const xOf = d => dates.length > 1
@@ -349,7 +349,7 @@ function renderDual(daily) {
     if (!arr.length) return '';
     const path = arr.map((p, i) => `${i ? 'L' : 'M'}${xOf(p.date).toFixed(1)} ${yOf(p.avg_ux).toFixed(1)}`).join(' ');
     return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2"${dash ? ' stroke-dasharray="5 4"' : ''}/>`
-      + arr.map(p => `<circle class="trend-pt cursor-pointer" data-day="${esc(p.date)}" data-side="${esc(p.side)}" cx="${xOf(p.date).toFixed(1)}" cy="${yOf(p.avg_ux).toFixed(1)}" r="4.5" fill="${color}" stroke="var(--ui-surface)" stroke-width="1.5"><title>${esc(p.date)} ${esc(p.side)} ${p.avg_ux} · ${p.n} 份 · 点击看当日原子</title></circle>`).join('');
+      + arr.map(p => `<circle class="trend-pt cursor-pointer" data-day="${esc(p.date)}" data-side="${esc(p.side)}" cx="${xOf(p.date).toFixed(1)}" cy="${yOf(p.avg_ux).toFixed(1)}" r="4.5" fill="${color}" stroke="var(--ui-surface)" stroke-width="1.5"><title>${esc(p.date)} ${esc(p.side)} ${p.avg_ux} · ${p.n} оценок · клик — атомы за день</title></circle>`).join('');
   };
   const grid = [2, 4, 6, 8, 10].map(v =>
     `<line x1="${L}" y1="${yOf(v)}" x2="${W - R}" y2="${yOf(v)}" stroke="var(--ui-slate-100)"/>`
@@ -371,22 +371,22 @@ function renderDual(daily) {
 async function drillTrendDay(skill, day, side) {
   const box = document.getElementById('trend-drill');
   if (!box) return;
-  box.innerHTML = '<div class="text-slate-400 text-[11px] mt-2">加载当日原子…</div>';
+  box.innerHTML = '<div class="text-slate-400 text-[11px] mt-2">Загружаем атомы за день…</div>';
   let data;
   try {
     data = await j('api/v1/dashboard/skill/' + encodeURIComponent(skill)
       + '/ux/atoms?days=365' + (side ? '&side=' + encodeURIComponent(side) : ''));
   } catch (e) {
-    box.innerHTML = `<div class="text-rose-600 dark:text-rose-300 text-[11px] mt-2">下钻失败：${esc(e.message)}</div>`;
+    box.innerHTML = `<div class="text-rose-600 dark:text-rose-300 text-[11px] mt-2">Не удалось детализировать: ${esc(e.message)}</div>`;
     return;
   }
   const rows_ = (data.scores || []).filter(r => (r.scored_at || '').slice(0, 10) === day);
   if (!rows_.length) {
-    box.innerHTML = `<div class="text-slate-400 text-[11px] mt-2">${esc(day)} · ${esc(side)}：无逐条记录</div>`;
+    box.innerHTML = `<div class="text-slate-400 text-[11px] mt-2">${esc(day)} · ${esc(side)}: нет поштучных записей</div>`;
     return;
   }
   box.innerHTML = `<div class="mt-2 rounded-xl ring-1 ring-slate-100 dark:ring-slate-800 divide-y divide-slate-50 dark:divide-slate-800">
-    <div class="px-3 py-1.5 text-[11px] text-slate-400">${esc(day)} · ${esc(side)} · ${rows_.length} 份打分</div>
+    <div class="px-3 py-1.5 text-[11px] text-slate-400">${esc(day)} · ${esc(side)} · ${rows_.length} оценок</div>
     ${rows_.map(r => `<div class="px-3 py-2 flex items-center gap-2 text-xs">
       <span class="atom-jump font-mono text-teal-700 dark:text-teal-300 cursor-pointer" data-atom="${esc(r.atom_id || r.traj_id || '')}">${esc(r.atom_id || r.traj_id || '?')}</span>
       <span class="text-slate-400 flex-1 truncate">${esc((r.atom && r.atom.intent) || r.reasons || '')}</span>
@@ -404,29 +404,29 @@ function renderLineage(lin) {
       ${avatar(u.user)}<span class="w-16 text-slate-600 dark:text-slate-300 truncate" title="${esc(u.user)}">${esc(u.user)}</span>
       ${bar(u.atoms / maxU * 100)}
       <span class="tabular-nums text-slate-700 dark:text-slate-200 font-medium w-6 text-right">${u.atoms}</span>
-    </div>`).join('') || '<span class="text-slate-400 text-xs">还没有贡献原子</span>';
+    </div>`).join('') || '<span class="text-slate-400 text-xs">Атомов-вкладов пока нет</span>';
   const modelChips = (lin.by_model || []).map(m =>
     `<span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-300">${esc(m.model)} <b class="text-slate-800 dark:text-slate-100">${m.atoms}</b></span>`).join(' ');
   const atomRows = (lin.atoms || []).map(a => {
     const clickable = !a.source_cleaned && a.traj_id;
     const title = a.source_cleaned
-      ? '<span class="text-slate-400">源已清理 <span class="text-[11px]">（原子文件已过期回收，保留记录）</span></span>'
+      ? '<span class="text-slate-400">Источник очищен <span class="text-[11px]">(файлы атомов удалены по сроку, записи сохранены)</span></span>'
       : `<span class="text-slate-800 dark:text-slate-100">${esc(a.intent) || esc(a.atom_id)}</span>`;
     const st = a.state === 'adopted'
-      ? '<span class="text-[10.5px] text-emerald-600 dark:text-emerald-300">已采纳</span>'
-      : '<span class="text-[10.5px] text-amber-600 dark:text-amber-300">候选中</span>';
+      ? '<span class="text-[10.5px] text-emerald-600 dark:text-emerald-300">Принято</span>'
+      : '<span class="text-[10.5px] text-amber-600 dark:text-amber-300">Кандидат</span>';
     return `<div class="py-2.5 flex items-center justify-between gap-2 ${clickable ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg px-2 -mx-2' : ''}"
         ${clickable ? `data-atom-jump="${esc(a.traj_id)}/${esc(a.atom_id)}"` : ''}>
       <div class="min-w-0"><div class="truncate">${title}</div>
         <div class="text-[11px] ${a.source_cleaned ? 'text-slate-300 dark:text-slate-400' : 'text-slate-400'}">${esc(a.user)} · ${esc(a.model)} ${st}</div></div>
       <span class="px-2 py-0.5 rounded-md ${a.source_cleaned ? 'bg-slate-50 dark:bg-slate-800 text-slate-400' : 'bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300'} text-[11px] font-semibold tabular-nums shrink-0">${a.weightscore != null ? esc(a.weightscore) : '—'}</span>
     </div>`;
-  }).join('') || '<div class="text-slate-400 text-xs py-2">还没有贡献原子</div>';
+  }).join('') || '<div class="text-slate-400 text-xs py-2">Атомов-вкладов пока нет</div>';
   return { userRows, modelChips, atomRows };
 }
 
 function renderDiff(diff) {
-  if (!diff) return '<span class="text-slate-400">无 diff</span>';
+  if (!diff) return '<span class="text-slate-400">Нет diff</span>';
   return '<pre class="text-[11.5px] leading-relaxed overflow-x-auto">' + diff.split('\n').map(line => {
     const e = esc(line);
     if (line.startsWith('+') && !line.startsWith('+++')) return `<span class="block bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">${e}</span>`;
@@ -456,9 +456,9 @@ async function openSkill(name) {
   _curSkill = name;
   const box = document.getElementById('skill-detail');
   const back = _skillBackHash === 'my'
-    ? `<a href="#my" class="text-teal-700 dark:text-teal-300 hover:underline">我的</a>`
-    : '技能库';
-  box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">加载 ${esc(name)} …</div>`;
+    ? `<a href="#my" class="text-teal-700 dark:text-teal-300 hover:underline">Моё</a>`
+    : 'Библиотека навыков';
+  box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">Загрузка ${esc(name)} …</div>`;
   // 三方 skill 无 git / staging，走 skillhub 专用端点(自产 detail 对其 404)。
   if (await skillSource(name) === 'skillhub') { await renderSkillhubDetail(name, box); return; }
   const [dR, gR, uR, lR, tR] = await Promise.allSettled([
@@ -469,7 +469,7 @@ async function openSkill(name) {
     jc('api/v1/dashboard/skill/' + encodeURIComponent(name) + '/tree'),
   ]);
   if (dR.status === 'rejected') {
-    box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-rose-600 dark:text-rose-300">加载失败：${esc(dR.reason)}</div>`;
+    box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-rose-600 dark:text-rose-300">Ошибка загрузки: ${esc(dR.reason)}</div>`;
     return;
   }
   const d = dR.value;
@@ -481,14 +481,14 @@ async function openSkill(name) {
   const heads = (g && g.heads) || {};
   const headChips = [
     heads.main ? `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 ring-1 ring-slate-200 dark:ring-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300">main <code class="text-slate-400">${esc(heads.main.slice(0, 7))}</code></span>` : '',
-    heads.staging ? `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950 ring-1 ring-amber-200 dark:ring-amber-800 text-xs font-medium text-amber-700 dark:text-amber-300"><span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>staging 灰度中 <code class="opacity-60">${esc(heads.staging.slice(0, 7))}</code></span>` : '',
+    heads.staging ? `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950 ring-1 ring-amber-200 dark:ring-amber-800 text-xs font-medium text-amber-700 dark:text-amber-300"><span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>staging · canary <code class="opacity-60">${esc(heads.staging.slice(0, 7))}</code></span>` : '',
   ].join(' ');
   const sc = d.scripting || {};
   let scriptBtn = '';
   if (typeof IDENT !== 'undefined' && IDENT && IDENT.role === 'admin') {
     const disabled = !sc.enabled;
-    const title = sc.reason || '把当前主干技能改得更偏可执行脚本';
-    scriptBtn = `<button type="button" class="px-2.5 py-1 rounded-lg text-xs ring-1 ${disabled ? 'bg-slate-50 dark:bg-slate-800 text-slate-400 ring-slate-200 dark:ring-slate-700 cursor-not-allowed' : 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 ring-teal-200 dark:ring-teal-800 hover:bg-teal-50 dark:hover:bg-teal-950'}" data-skill-scripting="${esc(name)}" ${disabled ? 'disabled' : ''} title="${esc(title)}">脚本化（实验性）</button>`;
+    const title = sc.reason || 'Переписать навык из main в исполняемый скрипт';
+    scriptBtn = `<button type="button" class="px-2.5 py-1 rounded-lg text-xs ring-1 ${disabled ? 'bg-slate-50 dark:bg-slate-800 text-slate-400 ring-slate-200 dark:ring-slate-700 cursor-not-allowed' : 'bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 ring-teal-200 dark:ring-teal-800 hover:bg-teal-50 dark:hover:bg-teal-950'}" data-skill-scripting="${esc(name)}" ${disabled ? 'disabled' : ''} title="${esc(title)}">Скриптование (экспериментально)</button>`;
   }
 
   const vrows = (d.versions || []).map(v =>
@@ -497,20 +497,20 @@ async function openSkill(name) {
     + `<td class="text-right tabular-nums">${ux(v.avg_ux)}</td>`
     + `<td class="text-right tabular-nums">${v.atoms}</td>`
     + `<td class="text-slate-500 dark:text-slate-400 pl-4">${fdate(v.first_ts).slice(0, 10)}</td></tr>`).join('')
-    || '<tr><td colspan="5" class="py-2 text-slate-400">还没有版本触发数据</td></tr>';
+    || '<tr><td colspan="5" class="py-2 text-slate-400">Данных о триггерах версий пока нет</td></tr>';
   const byUserRows = (d.by_user || []).map(u =>
     `<tr><td class="py-2"><span class="flex items-center gap-2">${avatar(u.user, 'sm')}${esc(u.user)}</span></td>`
     + `<td class="text-right tabular-nums">${u.triggers}</td>`
     + `<td class="text-right tabular-nums">${ux(u.avg_ux)}</td></tr>`).join('')
-    || '<tr><td colspan="3" class="py-2 text-slate-400">还没有触发记录</td></tr>';
+    || '<tr><td colspan="3" class="py-2 text-slate-400">Записей о срабатываниях пока нет</td></tr>';
 
   const L = renderLineage(lin);
   const fileItems = (tree.files || []).map(f =>
     `<a href="javascript:void(0)" class="skf block px-2 py-1 rounded hover:bg-slate-50 dark:hover:bg-slate-800 text-xs text-slate-600 dark:text-slate-300" data-skill="${esc(name)}" data-path="${esc(f.path)}">${esc(f.path)} <span class="text-slate-300 dark:text-slate-400">(${f.size})</span></a>`).join('')
-    || '<span class="text-slate-400 text-xs px-2">空目录</span>';
+    || '<span class="text-slate-400 text-xs px-2">Пустой каталог</span>';
   const gitItems = (d.versions_git || []).map(v =>
     `<a href="javascript:void(0)" class="skd block px-2 py-1 rounded hover:bg-slate-50 dark:hover:bg-slate-800 text-xs text-slate-600 dark:text-slate-300" data-skill="${esc(name)}" data-sha="${esc(v.sha)}"><code class="text-[11px] text-slate-400">${esc(v.short)}</code> ${esc(v.subject)}</a>`).join('')
-    || '<span class="text-slate-400 text-xs px-2">非 git 仓</span>';
+    || '<span class="text-slate-400 text-xs px-2">Не git-репозиторий</span>';
 
   box.innerHTML = `
   <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
@@ -518,9 +518,9 @@ async function openSkill(name) {
     <div class="flex items-start justify-between gap-3 flex-wrap">
       <div>
         <h2 class="text-lg font-bold tracking-tight">${esc(name)}</h2>
-        <div class="text-slate-500 dark:text-slate-400 text-xs mt-1">总触发 <b class="text-slate-800 dark:text-slate-100 tabular-nums">${d.total_triggers}</b> 次
-          · 贡献原子 <b class="text-slate-800 dark:text-slate-100 tabular-nums">${(lin.atoms || []).length}</b> 个
-          ${lin.avg_ux != null ? `· 血缘平均 ux <b class="text-slate-800 dark:text-slate-100 tabular-nums">${lin.avg_ux}</b>` : ''}</div>
+        <div class="text-slate-500 dark:text-slate-400 text-xs mt-1">Всего срабатываний <b class="text-slate-800 dark:text-slate-100 tabular-nums">${d.total_triggers}</b>
+          · Атомов-вкладов <b class="text-slate-800 dark:text-slate-100 tabular-nums">${(lin.atoms || []).length}</b>
+          ${lin.avg_ux != null ? `· средний ux вклада <b class="text-slate-800 dark:text-slate-100 tabular-nums">${lin.avg_ux}</b>` : ''}</div>
       </div>
       <div class="flex gap-2 items-center flex-wrap">${headChips}${scriptBtn}</div>
     </div>
@@ -528,25 +528,25 @@ async function openSkill(name) {
     <div class="grid grid-cols-12 gap-4 mt-4">
       <div class="col-span-12 lg:col-span-5 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
         <div class="flex items-baseline justify-between">
-          <h3 class="font-semibold text-sm">进化路径</h3>
-          <span class="text-[11px] text-slate-400">点黄点 / main HEAD 看推送给谁；其它节点看 diff</span>
+          <h3 class="font-semibold text-sm">Эволюция</h3>
+          <span class="text-[11px] text-slate-400">клик по жёлтой точке / main HEAD — получатели; по другим узлам — diff</span>
         </div>
-        ${g ? renderGraph(g) : '<div class="text-slate-400 text-xs mt-3">非 git 仓，暂无进化路径</div>'}
+        ${g ? renderGraph(g) : '<div class="text-slate-400 text-xs mt-3">Не git-репозиторий, эволюция недоступна</div>'}
       </div>
       <div class="col-span-12 lg:col-span-7 space-y-4">
         <div id="skill-routing" class="hidden"></div>
         <div class="rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-          <h3 class="font-semibold text-sm">得分趋势 <span class="font-normal text-[11px] text-slate-400 ml-2">ux 日均 · 悬停节点看当日样本数</span></h3>
+          <h3 class="font-semibold text-sm">Динамика оценок <span class="font-normal text-[11px] text-slate-400 ml-2">средний ux по дням · наведите на узел — выборка за день</span></h3>
           ${renderDual(daily)}
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-            <h3 class="font-semibold text-sm">贡献来源 <span class="font-normal text-[11px] text-slate-400 ml-1">${(lin.atoms || []).length} 个原子</span></h3>
+            <h3 class="font-semibold text-sm">Источники вклада <span class="font-normal text-[11px] text-slate-400 ml-1">${(lin.atoms || []).length} атомов</span></h3>
             <div class="mt-3 space-y-2.5">${L.userRows}</div>
-            ${L.modelChips ? `<div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400">来源模型</div><div class="mt-2 flex gap-2 flex-wrap">${L.modelChips}</div>` : ''}
+            ${L.modelChips ? `<div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400">Модели-источники</div><div class="mt-2 flex gap-2 flex-wrap">${L.modelChips}</div>` : ''}
           </div>
           <div class="rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-            <h3 class="font-semibold text-sm">贡献原子 <span class="font-normal text-[11px] text-slate-400 ml-1">点击跳原子详情</span></h3>
+            <h3 class="font-semibold text-sm">Атомы-вклады <span class="font-normal text-[11px] text-slate-400 ml-1">клик — детали атома</span></h3>
             <div class="mt-1 divide-y divide-slate-100 dark:divide-slate-800 max-h-72 overflow-y-auto">${L.atomRows}</div>
           </div>
         </div>
@@ -555,33 +555,33 @@ async function openSkill(name) {
 
     <div class="grid grid-cols-12 gap-4 mt-4">
       <div class="col-span-12 lg:col-span-7">
-        <h3 class="font-semibold text-sm">版本统计 <span class="font-normal text-[11px] text-slate-400 ml-1">触发 / UX / 去重原子 / 首用</span></h3>
+        <h3 class="font-semibold text-sm">Статистика версий <span class="font-normal text-[11px] text-slate-400 ml-1">триггеры / UX / уникальные атомы / первое исп.</span></h3>
         <div class="overflow-x-auto"><table class="w-full mt-1 text-[12.5px]">
-          <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">版本</th><th class="text-right font-medium">触发</th><th class="text-right font-medium">UX</th><th class="text-right font-medium">原子</th><th class="text-left font-medium pl-4">首用</th></tr></thead>
+          <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Версия</th><th class="text-right font-medium">Триггеры</th><th class="text-right font-medium">UX</th><th class="text-right font-medium">Атомы</th><th class="text-left font-medium pl-4">Первое исп.</th></tr></thead>
           <tbody class="divide-y divide-slate-50 dark:divide-slate-800">${vrows}</tbody></table></div>
       </div>
       <div class="col-span-12 lg:col-span-5">
-        <h3 class="font-semibold text-sm">按用户</h3>
+        <h3 class="font-semibold text-sm">По пользователям</h3>
         <div class="overflow-x-auto"><table class="w-full mt-1 text-[12.5px]">
-          <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">用户</th><th class="text-right font-medium">触发</th><th class="text-right font-medium">UX</th></tr></thead>
+          <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Пользователь</th><th class="text-right font-medium">Триггеры</th><th class="text-right font-medium">UX</th></tr></thead>
           <tbody class="divide-y divide-slate-50 dark:divide-slate-800">${byUserRows}</tbody></table></div>
       </div>
     </div>
 
     <div class="grid grid-cols-12 gap-4 mt-4">
       <div class="col-span-12 md:col-span-4">
-        <h3 class="font-semibold text-sm">文件目录</h3>
+        <h3 class="font-semibold text-sm">Каталог файлов</h3>
         <div class="mt-1 max-h-44 overflow-y-auto rounded-xl ring-1 ring-slate-100 dark:ring-slate-800 py-1">${fileItems}</div>
-        <h3 class="font-semibold text-sm mt-3">版本（点击看 diff）</h3>
+        <h3 class="font-semibold text-sm mt-3">Версии (клик — diff)</h3>
         <div class="mt-1 max-h-36 overflow-y-auto rounded-xl ring-1 ring-slate-100 dark:ring-slate-800 py-1">${gitItems}</div>
       </div>
       <div class="col-span-12 md:col-span-8">
-        <h3 class="font-semibold text-sm">预览 / diff</h3>
-        <div id="skill-preview" class="mt-1 rounded-xl ring-1 ring-slate-100 dark:ring-slate-800 p-3 max-h-80 overflow-auto"><span class="text-slate-400 text-xs">点左侧文件或版本、或进化路径节点查看</span></div>
+        <h3 class="font-semibold text-sm">Просмотр / diff</h3>
+        <div id="skill-preview" class="mt-1 rounded-xl ring-1 ring-slate-100 dark:ring-slate-800 p-3 max-h-80 overflow-auto"><span class="text-slate-400 text-xs">Кликните по файлу/версии слева или узлу эволюции</span></div>
       </div>
     </div>
 
-    <div id="skill-trigger" class="mt-4"><div class="text-slate-400 text-xs">加载离线触发评测…</div></div>
+    <div id="skill-trigger" class="mt-4"><div class="text-slate-400 text-xs">Загружаем офлайн-оценку срабатываний…</div></div>
   </div>`;
   box.scrollIntoView({ behavior: 'smooth' });
   loadTriggerPanel(name).catch(console.error);
@@ -606,8 +606,8 @@ function _routeUsersUrl(extra) {
 
 function _routePushPill(u) {
   return u.in_manifest
-    ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-100 dark:ring-emerald-900 shrink-0">推送</span>`
-    : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-500 dark:text-slate-400 ring-1 ring-slate-200 dark:ring-slate-700 shrink-0">未推送</span>`;
+    ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-100 dark:ring-emerald-900 shrink-0">отправлено</span>`
+    : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-500 dark:text-slate-400 ring-1 ring-slate-200 dark:ring-slate-700 shrink-0">не отправлено</span>`;
 }
 
 function _routeCanEdit(user) {
@@ -626,7 +626,7 @@ function _routeUserRowHtml(u) {
     const sideBtn = (side, label) => {
       const on = curSide === side;
       return `<button type="button" class="route-row-side px-1.5 py-0.5 ${on ? (side === 'staging' ? 'bg-amber-400 text-white' : 'bg-teal-600 text-white') : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'}"
-        data-user="${esc(u.user)}" data-side="${side}" data-skill="${esc(skill)}" title="pin 到 ${label}">${label}</button>`;
+        data-user="${esc(u.user)}" data-side="${side}" data-skill="${esc(skill)}" title="pin к ${label}">${label}</button>`;
     };
     sideCtl = `<div class="inline-flex rounded-md ring-1 ring-slate-200 dark:ring-slate-700 overflow-hidden text-[10px]">${sideBtn('main', 'main')}${sideBtn('staging', 'staging')}</div>`;
   } else if (hasStaging) {
@@ -642,13 +642,13 @@ function _routeUserRowHtml(u) {
     : `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 1.2l1.76 3.56 3.93.57-2.84 2.77.67 3.91L8 10.16l-3.52 1.85.67-3.91L2.3 5.33l3.93-.57L8 1.2z"/></svg>`;
   let starBtn;
   if (!canEdit) {
-    starBtn = `<span class="inline-flex items-center justify-center w-7 h-7 ${starCls} opacity-70" title="${u.pinned ? '已 pin（只读）' : '未 pin（只读）'}">${starSvg}</span>`;
+    starBtn = `<span class="inline-flex items-center justify-center w-7 h-7 ${starCls} opacity-70" title="${u.pinned ? 'pin установлен (только чтение)' : 'без pin (только чтение)'}">${starSvg}</span>`;
   } else if (u.pinned) {
     starBtn = `<button type="button" class="route-row-unpin inline-flex items-center justify-center w-7 h-7 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 ${starCls}"
-        data-user="${esc(u.user)}" data-skill="${esc(skill)}" title="已 pin · 点击取消" aria-label="取消 pin">${starSvg}</button>`;
+        data-user="${esc(u.user)}" data-skill="${esc(skill)}" title="pin установлен · кликните, чтобы снять" aria-label="снять pin">${starSvg}</button>`;
   } else {
     starBtn = `<button type="button" class="route-row-pin inline-flex items-center justify-center w-7 h-7 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 ${starCls}"
-        data-user="${esc(u.user)}" data-side="${esc(curSide)}" data-skill="${esc(skill)}" title="未 pin · 点击 pin 到当前 side" aria-label="pin">${starSvg}</button>`;
+        data-user="${esc(u.user)}" data-side="${esc(curSide)}" data-skill="${esc(skill)}" title="без pin · кликните, чтобы запинить на текущий side" aria-label="pin">${starSvg}</button>`;
   }
   return `<div class="route-user-row flex items-center gap-2 py-2 border-b border-slate-50 last:border-0" data-user="${esc(u.user)}">
     ${avatar(u.user, 'sm')}
@@ -657,11 +657,11 @@ function _routeUserRowHtml(u) {
         <span>${esc(u.user)}</span>
         ${_routePushPill(u)}
         ${u.overridden ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300">pinned</span>' : ''}
-        ${u.auto_canary && !u.overridden ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 ring-1 ring-sky-100 dark:ring-sky-900">自动灰度</span>' : ''}
+        ${u.auto_canary && !u.overridden ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 ring-1 ring-sky-100 dark:ring-sky-900">авто-canary</span>' : ''}
       </div>
       <div class="text-[10.5px] text-slate-400 mt-0.5 flex items-center gap-1.5">
         ${u.sha ? `<code>${esc(String(u.sha).slice(0, 7))}</code>` : '<span>—</span>'}
-        ${u.in_manifest ? '' : '<span>不在 manifest</span>'}
+        ${u.in_manifest ? '' : '<span>вне manifest</span>'}
       </div>
     </div>
     <div class="shrink-0 flex items-center gap-1.5">
@@ -675,7 +675,7 @@ async function _routePref(user, action, side) {
   const skill = _routeState.skill;
   if (!skill || !user) return;
   if (!_routeCanEdit(user)) {
-    throw new Error('无权配置其他用户：仅管理员可代操作，普通用户只能改自己');
+    throw new Error('Недостаточно прав: настраивать других пользователей может только админ, обычный пользователь — только себя');
   }
   const body = { user_key: user, skill_name: skill, action };
   if (side) body.side = side;
@@ -705,10 +705,10 @@ function _paintColPager(col) {
       class="route-page-btn w-6 h-6 inline-flex items-center justify-center rounded-md ring-1 ring-slate-200 dark:ring-slate-700 text-[11px] leading-none
       ${disabled ? 'text-slate-300 dark:text-slate-400 cursor-not-allowed' : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-900'}">${label}</button>`;
   box.innerHTML = `
-    ${mk('up', '▲', atFirst, '上一页')}
+    ${mk('up', '▲', atFirst, 'предыдущая страница')}
     <span class="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums px-1">${st.page + 1}/${pages}</span>
-    ${mk('down', '▼', atLast, '下一页')}
-    <span class="text-[10px] text-slate-400 ml-1">${st.total} 人</span>`;
+    ${mk('down', '▼', atLast, 'следующая страница')}
+    <span class="text-[10px] text-slate-400 ml-1">${st.total} польз.</span>`;
   box.querySelectorAll('.route-page-btn').forEach(btn => {
     btn.onclick = (ev) => {
       ev.preventDefault();
@@ -724,7 +724,7 @@ function _paintColList(col) {
   const body = document.getElementById('route-list-' + col);
   if (!body || !st) return;
   body.innerHTML = (st.users || []).map(_routeUserRowHtml).join('')
-    || `<div class="text-[11px] text-slate-400 py-3">当前无人被推送此${col === 'staging' ? '灰度' : '主干'}版本</div>`;
+    || `<div class="text-[11px] text-slate-400 py-3">Текущая ${col === 'staging' ? 'canary' : 'main'}-версия никому не отправлена</div>`;
   _paintColPager(col);
 }
 
@@ -743,7 +743,7 @@ async function _fetchRouteCol(col) {
   const st = _routeState.cols[col];
   const seq = ++st.seq;
   const body = document.getElementById('route-list-' + col);
-  if (body) body.innerHTML = `<div class="text-[11px] text-slate-400 py-3">加载中…</div>`;
+  if (body) body.innerHTML = `<div class="text-[11px] text-slate-400 py-3">Загрузка…</div>`;
   try {
     const d = await j(_routeUsersUrl({
       filter: col,
@@ -783,13 +783,13 @@ async function _fetchRouteSuggest(q) {
   }
   const seq = ++_routeState.suggestSeq;
   box.classList.remove('hidden');
-  box.innerHTML = `<div class="px-3 py-2 text-[11px] text-slate-400">检索中…</div>`;
+  box.innerHTML = `<div class="px-3 py-2 text-[11px] text-slate-400">Идёт поиск…</div>`;
   try {
     const d = await j(_routeUsersUrl({ q, limit: '8' }));
     if (seq !== _routeState.suggestSeq) return;
     _routeState.suggest = d.users || [];
     if (!_routeState.suggest.length) {
-      box.innerHTML = `<div class="px-3 py-2 text-[11px] text-slate-400">无匹配（最多返回 8 条）</div>`;
+      box.innerHTML = `<div class="px-3 py-2 text-[11px] text-slate-400">Нет совпадений (максимум 8)</div>`;
       return;
     }
     box.innerHTML = `<div class="px-2">${_routeState.suggest.map(_routeUserRowHtml).join('')}</div>`;
@@ -827,19 +827,19 @@ async function loadSkillRouting(name, focusSide) {
   box.innerHTML = `
     <div class="rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5" id="skill-routing-card" data-skill="${esc(name)}">
       <div class="flex items-baseline justify-between flex-wrap gap-2">
-        <h3 class="font-semibold text-sm">当前推送对象</h3>
+        <h3 class="font-semibold text-sm">Текущие получатели</h3>
         <span class="text-[11px] text-slate-400">${meta.has_staging
           ? `staging ${c.staging || 0} · main ${c.main || 0} · manifest ${c.in_manifest || 0}/${c.users || 0}`
-          : `无 staging · 仅 main ${c.main || 0}`}</span>
+          : `Нет staging · только main ${c.main || 0}`}</span>
       </div>
 
       <div class="mt-3 relative max-w-md">
-        <div class="text-[11px] text-slate-400 mb-1">检索用户 <span class="text-slate-300 dark:text-slate-400">· ${
+        <div class="text-[11px] text-slate-400 mb-1">Поиск пользователей <span class="text-slate-300 dark:text-slate-400">· ${
           IDENT && IDENT.role === 'admin'
-            ? '管理员可代 pin / 配 side · ≤8'
-            : '仅可配置自己 · 他人只读 · ≤8'
+            ? 'Админ: pin / настройка side за пользователя · ≤8'
+            : 'Только свои настройки · чужие — только чтение · ≤8'
         }</span></div>
-        <input id="route-user-q" value="${esc(_routeState.q)}" autocomplete="off" placeholder="输入关键字，如 alice / user-0"
+        <input id="route-user-q" value="${esc(_routeState.q)}" autocomplete="off" placeholder="Запрос, например alice / user-0"
           class="w-full ring-1 ring-slate-200 dark:ring-slate-700 rounded-lg px-2.5 py-1.5 text-[12.5px] outline-none focus:ring-teal-500 bg-white dark:bg-slate-900">
         <div id="route-suggest" class="hidden absolute z-20 left-0 right-0 mt-1 bg-white dark:bg-slate-900 rounded-xl ring-1 ring-slate-200 dark:ring-slate-700 shadow-lg max-h-72 overflow-y-auto"></div>
       </div>
@@ -851,7 +851,7 @@ async function loadSkillRouting(name, focusSide) {
               <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 ring-1 ring-amber-200 dark:ring-amber-800">
                 <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>staging
               </span>
-              <span>灰度版推送给</span>
+              <span>canary-версия для</span>
             </div>
             <div id="route-pager-staging" class="flex items-center"></div>
           </div>
@@ -861,7 +861,7 @@ async function loadSkillRouting(name, focusSide) {
           <div class="flex items-center justify-between gap-2 px-2 mb-1">
             <div class="text-[11px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
               <span class="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300 ring-1 ring-slate-200 dark:ring-slate-700">main</span>
-              <span>主干版推送给</span>
+              <span>main-версия для</span>
             </div>
             <div id="route-pager-main" class="flex items-center"></div>
           </div>
@@ -904,7 +904,7 @@ async function renderSkillhubDetail(name, box) {
     jc('api/v1/dashboard/skillhub/' + encodeURIComponent(name) + '/ux/atoms?days=30'),
   ]);
   if (vR.status === 'rejected') {
-    box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-rose-600 dark:text-rose-300">加载失败：${esc(vR.reason)}</div>`;
+    box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-rose-600 dark:text-rose-300">Ошибка загрузки: ${esc(vR.reason)}</div>`;
     return;
   }
   const d = vR.value;
@@ -916,12 +916,12 @@ async function renderSkillhubDetail(name, box) {
   const vrows = versions.map(v => {
     const isCur = curSha && v.commit_sha === curSha;
     return `<tr><td class="py-2"><code class="text-[11px]">${esc((v.commit_sha || '').slice(0, 8))}</code>`
-      + `${isCur ? ' <span class="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 ring-1 ring-sky-200 dark:ring-sky-800 text-[10px] font-medium">当前</span>' : ''}</td>`
+      + `${isCur ? ' <span class="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 ring-1 ring-sky-200 dark:ring-sky-800 text-[10px] font-medium">текущая</span>' : ''}</td>`
       + `<td class="text-right tabular-nums">${v.count}</td>`
       + `<td class="text-right tabular-nums">${ux(v.avg)}</td>`
       + `<td class="text-slate-500 dark:text-slate-400 pl-4">${fdate(v.first_scored_at).slice(0, 10)}</td>`
       + `<td class="text-slate-500 dark:text-slate-400 pl-4">${fdate(v.last_scored_at).slice(0, 10)}</td></tr>`;
-  }).join('') || '<tr><td colspan="5" class="py-2 text-slate-400">还没有 ux 打分数据</td></tr>';
+  }).join('') || '<tr><td colspan="5" class="py-2 text-slate-400">Данных об ux-оценках пока нет</td></tr>';
 
   const scores = at.scores || [];
   const atomUnavailable = (at.atom_lookup !== 'ok');
@@ -935,33 +935,33 @@ async function renderSkillhubDetail(name, box) {
         <span class="px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 text-[11px] font-semibold tabular-nums shrink-0">${s.score != null ? esc(s.score) : '—'}</span>
       </div>
       ${s.reasons ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">${esc(s.reasons)}</div>` : ''}
-    </div>`).join('') || '<div class="py-2 text-slate-400 text-xs">还没有关联打分原子</div>';
+    </div>`).join('') || '<div class="py-2 text-slate-400 text-xs">Связанных атомов оценок пока нет</div>';
 
   box.innerHTML = `
   <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-    <div class="text-xs text-slate-400 mb-1.5">技能库 <span class="mx-1">/</span> <span class="text-slate-600 dark:text-slate-300">${esc(name)}</span></div>
+    <div class="text-xs text-slate-400 mb-1.5">Библиотека навыков <span class="mx-1">/</span> <span class="text-slate-600 dark:text-slate-300">${esc(name)}</span></div>
     <div class="flex items-start justify-between gap-3 flex-wrap">
       <div>
         <div class="flex items-center gap-2 flex-wrap">
           <h2 class="text-lg font-bold tracking-tight">${esc(name)}</h2>
-          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950 ring-1 ring-sky-200 dark:ring-sky-800 text-xs font-medium text-sky-700 dark:text-sky-300">第三方 · skillhub</span>
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950 ring-1 ring-sky-200 dark:ring-sky-800 text-xs font-medium text-sky-700 dark:text-sky-300">сторонний · skillhub</span>
         </div>
-        <div class="text-slate-500 dark:text-slate-400 text-xs mt-1">按 content_sha 版本聚合 · 累计样本 <b class="text-slate-800 dark:text-slate-100 tabular-nums">${totalSamples}</b> 次
-          ${curSha ? `· 当前版本 <code class="text-[11px] text-slate-400">${esc(curSha.slice(0, 8))}</code>` : ''}</div>
+        <div class="text-slate-500 dark:text-slate-400 text-xs mt-1">Агрегация по content_sha · всего выборок <b class="text-slate-800 dark:text-slate-100 tabular-nums">${totalSamples}</b>
+          ${curSha ? `· текущая версия <code class="text-[11px] text-slate-400">${esc(curSha.slice(0, 8))}</code>` : ''}</div>
       </div>
-      <div class="text-[11px] text-slate-400 max-w-[280px]">三方技能无 git / 无灰度 staging，故无进化路径、晋升与灰度裁决版块。</div>
+      <div class="text-[11px] text-slate-400 max-w-[280px]">У сторонних навыков нет git / staging — поэтому нет разделов эволюции, повышений и canary-решений.</div>
     </div>
 
     <div class="grid grid-cols-12 gap-4 mt-4">
       <div class="col-span-12 lg:col-span-7">
-        <h3 class="font-semibold text-sm">版本统计 <span class="font-normal text-[11px] text-slate-400 ml-1">content_sha 聚合 · 样本 / UX / 首末打分</span></h3>
+        <h3 class="font-semibold text-sm">Статистика версий <span class="font-normal text-[11px] text-slate-400 ml-1">агрегация по content_sha · выборки / UX / первая–последняя оценка</span></h3>
         <div class="overflow-x-auto"><table class="w-full mt-1 text-[12.5px]">
-          <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">版本</th><th class="text-right font-medium">样本</th><th class="text-right font-medium">UX</th><th class="text-left font-medium pl-4">首次</th><th class="text-left font-medium pl-4">末次</th></tr></thead>
+          <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Версия</th><th class="text-right font-medium">Выборки</th><th class="text-right font-medium">UX</th><th class="text-left font-medium pl-4">Первая</th><th class="text-left font-medium pl-4">Последняя</th></tr></thead>
           <tbody class="divide-y divide-slate-50 dark:divide-slate-800">${vrows}</tbody></table></div>
       </div>
       <div class="col-span-12 lg:col-span-5 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-        <h3 class="font-semibold text-sm">关联打分原子 <span class="font-normal text-[11px] text-slate-400 ml-1">${scores.length} 条</span></h3>
-        ${atomUnavailable ? '<div class="text-[11px] text-slate-400 mt-1">非团队服务器模式，原子内容不可反查（仅评分）</div>' : ''}
+        <h3 class="font-semibold text-sm">Связанные атомы оценок <span class="font-normal text-[11px] text-slate-400 ml-1">${scores.length} шт.</span></h3>
+        ${atomUnavailable ? '<div class="text-[11px] text-slate-400 mt-1">Не team server: содержимое атомов недоступно (только оценки)</div>' : ''}
         <div class="mt-1 divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">${arows}</div>
       </div>
     </div>
@@ -984,24 +984,24 @@ async function loadTriggerPanel(name) {
     + `<td class="text-right tabular-nums">${h.n_cases}</td>`
     + `<td class="text-right tabular-nums">${h.catalog_size}</td>`
     + `<td class="text-slate-500 dark:text-slate-400 pl-4">${fdate(h.ts)}</td></tr>`).join('')
-    || '<tr><td colspan="6" class="py-2 text-slate-400">还没有离线触发评测</td></tr>';
+    || '<tr><td colspan="6" class="py-2 text-slate-400">Офлайн-оценка срабатываний ещё не проводилась</td></tr>';
   const crows = (cases.cases || []).map(c =>
     `<tr><td class="py-2 max-w-[280px] truncate" title="${esc(c.query)}">${esc(c.query)}</td>`
-    + `<td class="text-center">${c.should_trigger ? '是' : '否'}</td>`
-    + `<td class="text-center">${c.did_trigger ? '触发' : '未触发'}</td>`
+    + `<td class="text-center">${c.should_trigger ? 'да' : 'нет'}</td>`
+    + `<td class="text-center">${c.did_trigger ? 'сработал' : 'не сработал'}</td>`
     + `<td class="text-center">${c.passed
-      ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10.5px] font-medium">通过</span>'
-      : '<span class="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950 text-rose-600 dark:text-rose-300 text-[10.5px] font-medium">未过</span>'}</td>`
+      ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10.5px] font-medium">пройден</span>'
+      : '<span class="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950 text-rose-600 dark:text-rose-300 text-[10.5px] font-medium">не пройден</span>'}</td>`
     + `<td class="text-slate-400 text-[11px] max-w-[200px] truncate" title="${esc((c.catalog || []).join(', '))}">${esc((c.catalog || []).join(', '))}</td>`
-    + `<td class="text-right"><button class="trig-rerun px-2.5 py-1 rounded-lg ring-1 ring-slate-200 dark:ring-slate-700 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800" data-skill="${esc(name)}" data-query="${esc(c.query)}">重跑</button></td></tr>`).join('')
-    || '<tr><td colspan="6" class="py-2 text-slate-400">无 case（该 skill 还没跑过触发优化）</td></tr>';
-  el.innerHTML = `<h3 class="font-semibold text-sm">离线探针触发率 <span class="font-normal text-[11px] text-slate-400 ml-1">描述质量信号——真跑代理在语义相关技能清单里抢触发；区别于上方"总触发"的线上真实使用</span></h3>
+    + `<td class="text-right"><button class="trig-rerun px-2.5 py-1 rounded-lg ring-1 ring-slate-200 dark:ring-slate-700 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800" data-skill="${esc(name)}" data-query="${esc(c.query)}">Перезапуск</button></td></tr>`).join('')
+    || '<tr><td colspan="6" class="py-2 text-slate-400">Нет кейсов (оптимизация срабатываний для этого навыка ещё не запускалась)</td></tr>';
+  el.innerHTML = `<h3 class="font-semibold text-sm">Частота срабатываний офлайн-пробника <span class="font-normal text-[11px] text-slate-400 ml-1">сигнал качества описаний — агент реально проверяет срабатывание навыка из семантически близкого списка; в отличие от «всего срабатываний» реального онлайн-использования</span></h3>
     <div class="overflow-x-auto"><table class="w-full mt-1 text-[12.5px]">
-      <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">版本</th><th class="text-right font-medium">test 触发率</th><th class="text-right font-medium">train</th><th class="text-right font-medium">cases</th><th class="text-right font-medium">诱饵数</th><th class="text-left font-medium pl-4">时间</th></tr></thead>
+      <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Версия</th><th class="text-right font-medium">test-срабатывания</th><th class="text-right font-medium">train</th><th class="text-right font-medium">cases</th><th class="text-right font-medium">Приманок</th><th class="text-left font-medium pl-4">Время</th></tr></thead>
       <tbody class="divide-y divide-slate-50 dark:divide-slate-800">${hrows}</tbody></table></div>
-    <h3 class="font-semibold text-sm mt-3">逐 case <span class="font-normal text-[11px] text-slate-400 ml-1">实验 ${esc(cases.exp || '—')} · 点"重跑"用当前描述真跑一轮探针</span></h3>
+    <h3 class="font-semibold text-sm mt-3">По кейсам <span class="font-normal text-[11px] text-slate-400 ml-1">эксперимент ${esc(cases.exp || '—')} · клик «Перезапуск» — реальный прогон пробника с текущим описанием</span></h3>
     <div class="overflow-x-auto"><table class="w-full mt-1 text-[12.5px]">
-      <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">query</th><th class="text-center font-medium">应触发</th><th class="text-center font-medium">实测</th><th class="text-center font-medium">判定</th><th class="text-left font-medium">诱饵清单</th><th></th></tr></thead>
+      <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">query</th><th class="text-center font-medium">Должен сработать</th><th class="text-center font-medium">Факт</th><th class="text-center font-medium">Вердикт</th><th class="text-left font-medium">Приманки</th><th></th></tr></thead>
       <tbody class="divide-y divide-slate-50 dark:divide-slate-800">${crows}</tbody></table></div>`;
 }
 
@@ -1010,7 +1010,7 @@ let _curTraj = null;
 async function openTraj(trajId, atomId) {
   _curTraj = trajId;
   const box = document.getElementById('traj-detail');
-  box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">加载 ${esc(trajId)} …</div>`;
+  box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">Загрузка ${esc(trajId)} …</div>`;
   let meta, atoms;
   try {
     [meta, atoms] = await Promise.all([
@@ -1018,14 +1018,14 @@ async function openTraj(trajId, atomId) {
       jc('api/v1/dashboard/traj/' + encodeURIComponent(trajId) + '/atoms'),
     ]);
   } catch (e) {
-    box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-rose-600 dark:text-rose-300">轨迹加载失败：${esc(e.message)}</div>`;
+    box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-rose-600 dark:text-rose-300">Не удалось загрузить траекторию: ${esc(e.message)}</div>`;
     return;
   }
   const list = atoms.atoms || [];
   const steps = list.map((a, i) => {
     const orphan = a.chain === 'orphan';
     const num = String(i + 1).padStart(2, '0');
-    return `<div class="flex flex-col items-center w-36 shrink-0 text-center cursor-pointer atom-step" data-atom="${esc(a.atom_id)}" ${orphan ? 'title="链表断裂，按位置排序"' : ''}>
+    return `<div class="flex flex-col items-center w-36 shrink-0 text-center cursor-pointer atom-step" data-atom="${esc(a.atom_id)}" ${orphan ? 'title="Цепочка разорвана, сортировка по позиции"' : ''}>
       <div class="w-9 h-9 rounded-full ${orphan ? 'bg-amber-400 ring-4 ring-amber-100 dark:ring-amber-900 text-white' : 'bg-white dark:bg-slate-900 ring-2 ring-slate-300 dark:ring-slate-600 text-slate-500 dark:text-slate-400'} flex items-center justify-center text-[11px] font-semibold z-10 atom-dot">${num}</div>
       <div class="mt-2.5 font-medium text-slate-700 dark:text-slate-200 text-xs line-clamp-2" title="${esc(a.intent)}">${esc(a.intent) || esc(a.atom_id)}</div>
       <div class="text-[11px] text-slate-400 mt-0.5">${a.ux_score != null ? 'ux ' + esc(a.ux_score) : ''}</div>
@@ -1033,23 +1033,23 @@ async function openTraj(trajId, atomId) {
   }).join('');
   box.innerHTML = `
   <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-6">
-    <div class="text-xs text-slate-400 mb-1.5">轨迹 &amp; 原子 <span class="mx-1">/</span> <span class="text-slate-600 dark:text-slate-300 font-mono">${esc(trajId)}</span></div>
+    <div class="text-xs text-slate-400 mb-1.5">Траектории и атомы <span class="mx-1">/</span> <span class="text-slate-600 dark:text-slate-300 font-mono">${esc(trajId)}</span></div>
     <div class="flex items-start justify-between gap-3 flex-wrap">
       <h2 class="text-lg font-bold tracking-tight font-mono break-all">${esc(trajId)}</h2>
       <div class="flex gap-2 text-xs flex-wrap">
         <span class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300">${esc(meta.harness) || '?'} · ${esc(meta.model) || '?'}</span>
         <span class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300">${esc(meta.user)}</span>
         <span class="px-2.5 py-1 rounded-lg ${meta.status === 'done' ? 'bg-emerald-50 dark:bg-emerald-950 ring-1 ring-emerald-200 dark:ring-emerald-800 text-emerald-700 dark:text-emerald-300' : meta.status === 'error' ? 'bg-rose-50 dark:bg-rose-950 ring-1 ring-rose-200 dark:ring-rose-800 text-rose-700 dark:text-rose-300' : 'bg-slate-100 dark:bg-slate-950 ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300'} font-medium">${esc(meta.status)}</span>
-        <span class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300">原子 <b class="tabular-nums">${meta.atoms}</b></span>
+        <span class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300">Атомы <b class="tabular-nums">${meta.atoms}</b></span>
         <span class="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300">${fdate(meta.discovered_at)}</span>
       </div>
     </div>
-    <h3 class="font-semibold text-sm mt-6">原子时间线 <span class="font-normal text-[11px] text-slate-400 ml-2">按链表序 pre/post_atom_id · 点击节点查看详情</span></h3>
+    <h3 class="font-semibold text-sm mt-6">Хронология атомов <span class="font-normal text-[11px] text-slate-400 ml-2">порядок цепочки pre/post_atom_id · клик по узлу — детали</span></h3>
     ${list.length ? `<div class="relative mt-6 overflow-x-auto pb-2">
       <div class="relative flex gap-2 min-w-max px-2">
         <div class="absolute left-6 right-6 top-[17px] h-0.5 bg-slate-200 dark:bg-slate-700"></div>
         ${steps}
-      </div></div>` : '<div class="text-slate-400 text-xs mt-3">该轨迹还没有拆出原子</div>'}
+      </div></div>` : '<div class="text-slate-400 text-xs mt-3">Из этой траектории атомы ещё не извлечены</div>'}
     ${relationGraph(trajId, list)}
     <div id="atom-detail" class="mt-4"></div>
   </div>`;
@@ -1085,8 +1085,8 @@ function relationGraph(trajId, atoms) {
       <rect x="300" y="${sy(i) - 15}" width="150" height="30" rx="9" fill="var(--ui-teal-50)" stroke="var(--ui-teal-200)"/>
       <text x="375" y="${sy(i) + 4}" font-size="10.5" text-anchor="middle" fill="var(--ui-teal-700)" font-weight="600">${esc(sk.length > 22 ? sk.slice(0, 21) + '…' : sk)}</text>
     </g>`).join('');
-  return `<h3 class="font-semibold text-sm mt-6">关系图 <span class="font-normal text-[11px] text-slate-400 ml-2">traj — atom — skill · 贡献边标 weightscore · 点节点跳转</span></h3>
-    ${skills.length ? '' : '<div class="text-[11px] text-slate-400 mt-1">该轨迹的原子尚未进入任何 skill（无贡献边）</div>'}
+  return `<h3 class="font-semibold text-sm mt-6">Граф связей <span class="font-normal text-[11px] text-slate-400 ml-2">traj — atom — skill · рёбра помечены weightscore · клик по узлу — переход</span></h3>
+    ${skills.length ? '' : '<div class="text-[11px] text-slate-400 mt-1">Атомы этой траектории ещё не вошли ни в один навык (нет рёбер вклада)</div>'}
     <svg viewBox="0 0 470 ${H}" class="mt-2" style="max-width:470px">
       <rect x="10" y="${midY - 16}" width="86" height="32" rx="9" fill="#134e4a"/>
       <text x="53" y="${midY + 4}" font-size="10" fill="#fff" text-anchor="middle" font-family="ui-monospace,monospace">${esc(trajId.length > 12 ? trajId.slice(0, 11) + '…' : trajId)}</text>
@@ -1097,7 +1097,7 @@ function relationGraph(trajId, atoms) {
 async function openAtom(trajId, atomId) {
   const el = document.getElementById('atom-detail');
   if (!el) return;
-  el.innerHTML = '<div class="text-slate-400 text-xs">加载原子…</div>';
+  el.innerHTML = '<div class="text-slate-400 text-xs">Загрузка атомов…</div>';
   // 高亮选中节点
   document.querySelectorAll('.atom-step .atom-dot').forEach(d => {
     d.classList.remove('bg-teal-600', 'ring-4', 'ring-teal-100', 'dark:ring-teal-900', 'text-white');
@@ -1112,7 +1112,7 @@ async function openAtom(trajId, atomId) {
   try {
     a = await jc('api/v1/dashboard/traj/' + encodeURIComponent(trajId) + '/atom/' + encodeURIComponent(atomId));
   } catch (e) {
-    el.innerHTML = `<div class="text-rose-600 dark:text-rose-300 text-xs">原子加载失败:${esc(e.message)}</div>`;
+    el.innerHTML = `<div class="text-rose-600 dark:text-rose-300 text-xs">Ошибка загрузки атома: ${esc(e.message)}</div>`;
     return;
   }
   const chips = arr => (arr || []).map(t =>
@@ -1121,11 +1121,11 @@ async function openAtom(trajId, atomId) {
     `<span class="skill-jump px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950 ring-1 ring-teal-200 dark:ring-teal-800 text-teal-700 dark:text-teal-300 text-[11px] font-medium cursor-pointer" data-skill="${esc(s)}">${esc(s)}</span>`).join(' ') || '<span class="text-slate-300 dark:text-slate-400">—</span>';
   const dest = (a.destinations || []).map(d =>
     `<span class="skill-jump text-teal-700 dark:text-teal-300 font-medium underline decoration-teal-200 dark:decoration-teal-800 underline-offset-2 cursor-pointer" data-skill="${esc(d.skill)}">${esc(d.skill)}</span>
-     <span class="text-slate-500 dark:text-slate-400">（weightscore ${d.weightscore != null ? esc(d.weightscore) : '—'} · ${d.state === 'adopted' ? '已采纳' : '候选中'}）</span>`).join('<br>')
-    || '<span class="text-slate-400">未进入任何 skill</span>';
+     <span class="text-slate-500 dark:text-slate-400">(weightscore ${d.weightscore != null ? esc(d.weightscore) : '—'} · ${d.state === 'adopted' ? 'Принято' : 'Кандидат'})</span>`).join('<br>')
+    || '<span class="text-slate-400">Ещё не входит ни в один навык</span>';
   const rawBlock = a.raw_status === 'source_cleaned'
-    ? '<div class="rounded-xl bg-slate-900 p-4 font-mono text-[11.5px] text-rose-400 dark:text-rose-300">源已清理（轨迹原文已过期回收，保留原子记录）</div>'
-    : `<div class="rounded-xl bg-slate-900 p-4 font-mono text-[11.5px] leading-relaxed text-slate-300 dark:text-slate-400 whitespace-pre-wrap max-h-80 overflow-auto">${esc(a.raw || '')}${a.raw_total_chars > 8000 ? `\n<span class="text-slate-500 dark:text-slate-400">（截取 8000/${a.raw_total_chars} 字符）</span>` : ''}</div>`;
+    ? '<div class="rounded-xl bg-slate-900 p-4 font-mono text-[11.5px] text-rose-400 dark:text-rose-300">Источник очищен (исходный текст траектории удалён, записи атомов сохранены)</div>'
+    : `<div class="rounded-xl bg-slate-900 p-4 font-mono text-[11.5px] leading-relaxed text-slate-300 dark:text-slate-400 whitespace-pre-wrap max-h-80 overflow-auto">${esc(a.raw || '')}${a.raw_total_chars > 8000 ? `\n<span class="text-slate-500 dark:text-slate-400">(показано 8000/${a.raw_total_chars} символов)</span>` : ''}</div>`;
   el.innerHTML = `
   <div class="rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
     <div class="flex items-center justify-between">
@@ -1137,10 +1137,10 @@ async function openAtom(trajId, atomId) {
       <div class="flex gap-4"><dt class="w-20 text-slate-400 shrink-0">summary</dt><dd class="text-slate-800 dark:text-slate-100">${esc(a.summary) || '—'}</dd></div>
       <div class="flex gap-4"><dt class="w-20 text-slate-400 shrink-0">tags</dt><dd class="flex gap-1.5 flex-wrap">${chips(a.tags)}</dd></div>
       <div class="flex gap-4"><dt class="w-20 text-slate-400 shrink-0">used_skills</dt><dd class="flex gap-1.5 flex-wrap">${skillChips}</dd></div>
-      <div class="flex gap-4"><dt class="w-20 text-slate-400 shrink-0">去向</dt><dd class="text-slate-800 dark:text-slate-100">${dest}</dd></div>
-      <div class="flex gap-4"><dt class="w-20 text-slate-400 shrink-0">offset</dt><dd class="tabular-nums text-slate-600 dark:text-slate-300">行 ${a.offset_start} – ${a.offset_end}</dd></div>
+      <div class="flex gap-4"><dt class="w-20 text-slate-400 shrink-0">Назначение</dt><dd class="text-slate-800 dark:text-slate-100">${dest}</dd></div>
+      <div class="flex gap-4"><dt class="w-20 text-slate-400 shrink-0">offset</dt><dd class="tabular-nums text-slate-600 dark:text-slate-300">строки ${a.offset_start} – ${a.offset_end}</dd></div>
     </dl>
-    <div class="text-[11px] text-slate-400 mt-5 mb-1.5">原文切片（按 offset 行号定位 · 只读）</div>
+    <div class="text-[11px] text-slate-400 mt-5 mb-1.5">Фрагмент исходника (строки по offset · только чтение)</div>
     ${rawBlock}
   </div>`;
 }
@@ -1151,15 +1151,15 @@ async function loadDirs() {
     `<tr><td class="py-2"><span class="px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 text-[11px] font-medium">${esc(x.ecosystem || 'manual')}</span></td>`
     + `<td class="text-right tabular-nums">${x.traj_count}</td>`
     + `<td class="text-right tabular-nums">${x.indexed_count}</td>`
-    + `<td class="pl-6 text-slate-500 dark:text-slate-400 font-mono text-[11px]">${x.path ? esc(x.path) : '独立只读实例隐藏路径'}</td></tr>`).join(''),
-    '还没有注册目录');
+    + `<td class="pl-6 text-slate-500 dark:text-slate-400 font-mono text-[11px]">${x.path ? esc(x.path) : 'путь скрыт (изолированный инстанс только чтение)'}</td></tr>`).join(''),
+    'Зарегистрированных каталогов пока нет');
 }
 
 // ── 用户 & 画像 ──────────────────────────────────────────────────
 async function loadUsersStatus() {
   const d = await jc('api/v1/dashboard/users/status');
   const users = d.users || [];
-  put('users.online', `在线 ${d.online} / ${users.length}`);
+  put('users.online', `В сети ${d.online} / ${users.length}`);
   const rEl = document.getElementById('users-reason');
   if (d.reason) rEl.innerHTML = `<div class="mt-2 rounded-xl bg-slate-50 dark:bg-slate-800 ring-1 ring-slate-100 dark:ring-slate-800 px-3.5 py-2 text-[11px] text-slate-400">${esc(d.reason)}</div>`;
   rows('ustatus-body', users.map(u => {
@@ -1167,21 +1167,21 @@ async function loadUsersStatus() {
       `<span class="px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 text-[10.5px]">${esc(h.harness)} ${h.pct}%</span>`).join(' ') || '<span class="text-slate-300 dark:text-slate-400">—</span>';
     const topM = (u.models || [])[0];
     const model = u.trajs <= 1
-      ? '<span class="text-slate-400">样本不足</span>'
+      ? '<span class="text-slate-400">Мало данных</span>'
       : topM ? `${esc(topM.model)} <span class="text-slate-400">${topM.pct}%</span>` : '<span class="text-slate-300 dark:text-slate-400">—</span>';
     return `<tr data-uid="${esc(u.user)}" class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
       <td class="py-2.5"><span class="flex items-center gap-2">${avatar(u.user)}<b>${esc(u.user)}</b></span></td>
       <td>${u.online
-        ? '<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-300 font-medium text-xs"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>在线</span>'
-        : '<span class="inline-flex items-center gap-1.5 text-slate-400 text-xs"><span class="w-2 h-2 rounded-full bg-slate-300"></span>离线</span>'}</td>
+        ? '<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-300 font-medium text-xs"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>в сети</span>'
+        : '<span class="inline-flex items-center gap-1.5 text-slate-400 text-xs"><span class="w-2 h-2 rounded-full bg-slate-300"></span>не в сети</span>'}</td>
       <td class="text-slate-500 dark:text-slate-400 text-xs">${fdate(u.last_seen)}</td>
       <td class="text-xs">${u.client_version
-        ? `${esc(u.client_version)}${u.version_stale ? ' <span class="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300 text-[10px]">落后</span>' : ''}`
-        : '<span class="text-slate-300 dark:text-slate-400">未上报</span>'}</td>
+        ? `${esc(u.client_version)}${u.version_stale ? ' <span class="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300 text-[10px]">отстаёт</span>' : ''}`
+        : '<span class="text-slate-300 dark:text-slate-400">не сообщалась</span>'}</td>
       <td class="text-right tabular-nums text-slate-600 dark:text-slate-300">${u.trajs} · ${u.atoms}</td>
       <td class="pl-6">${hs}</td>
       <td class="text-slate-600 dark:text-slate-300 text-xs">${model}</td></tr>`;
-  }).join(''), '暂无团队用户（非 team server 或尚无 client 连接）');
+  }).join(''), 'Нет пользователей команды (не team server или клиенты ещё не подключались)');
 }
 
 async function loadTags() {
@@ -1189,12 +1189,12 @@ async function loadTags() {
   const el = document.getElementById('tagcloud');
   const tags = d.tags || [];
   if (!el) return;
-  if (!tags.length) { el.innerHTML = '<span class="text-slate-400">暂无标签（轨迹还没拆出带 tags 的原子）</span>'; return; }
+  if (!tags.length) { el.innerHTML = '<span class="text-slate-400">Нет тегов (в траекториях ещё нет атомов с tags)</span>'; return; }
   const max = Math.max(...tags.map(t => t.count)), min = Math.min(...tags.map(t => t.count));
   el.innerHTML = tags.map(t => {
     const sz = (12 + (max > min ? (t.count - min) / (max - min) * 16 : 4)).toFixed(0);
     const users = (t.users || []).map(esc).join(' ');
-    return `<span class="tagchip inline-block px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 mr-2 mb-1" data-users="${users}" title="${esc(t.count)} 次" style="font-size:${sz}px">${esc(t.tag)}</span>`;
+    return `<span class="tagchip inline-block px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 mr-2 mb-1" data-users="${users}" title="${esc(t.count)} раз" style="font-size:${sz}px">${esc(t.tag)}</span>`;
   }).join(' ');
 }
 
@@ -1231,7 +1231,7 @@ async function loadCanary() {
       : `<span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300 text-[11px] font-medium">${esc(s.side)}</span>`}</td>`
     + `<td class="text-right tabular-nums">${s.uses}</td>`
     + `<td class="text-right tabular-nums">${ux(s.avg_ux)}</td></tr>`).join(''),
-    '还没有灰度使用记录');
+    'Использований canary пока нет');
 }
 
 // ═════════════ 流水线 Monitor（四栏固定席位：后两栏共用 edit 池） ═════════════
@@ -1239,16 +1239,16 @@ async function loadCanary() {
 // 点选席位/任务后 pipeline/log 轮询日志尾巴。禁止 fallback：状态文件缺失、
 // 日志不存在、席位已腾空一律显式空态，绝不编造。
 const PM_POOLS = [
-  { key: 'split', title: 'Split', subtitle: '轨迹', weight: true, batch: false },
-  { key: 'cluster', title: 'Cluster', subtitle: 'atom 批', weight: true, batch: true },
-  { key: 'edit', title: 'SkillEditAgent', subtitle: 'A→B 转移', weight: true, batch: true },
-  { key: 'generate', title: 'GenerateAgent', subtitle: '与 SkillEdit 共用席位', weight: true, batch: false, shared: 'edit' },
+  { key: 'split', title: 'Split', subtitle: 'Траектории', weight: true, batch: false },
+  { key: 'cluster', title: 'Cluster', subtitle: 'партии атомов', weight: true, batch: true },
+  { key: 'edit', title: 'SkillEditAgent', subtitle: 'переходы A→B', weight: true, batch: true },
+  { key: 'generate', title: 'GenerateAgent', subtitle: 'общие слоты со SkillEdit', weight: true, batch: false, shared: 'edit' },
 ];
 const PM_XFER = {
-  baby_main: { from: 'baby', to: 'main', tip: '冷启动消化后 graduate' },
-  main_staging: { from: 'main', to: 'staging', tip: '产灰度候选' },
-  staging_main: { from: 'staging', to: 'main', tip: 'Jam 强砍回 main' },
-  main_scripting: { from: 'main', to: 'scripting', tip: '把主干技能脚本化（实验性）', label: 'main scripting' },
+  baby_main: { from: 'baby', to: 'main', tip: 'graduate после усвоения накопленного' },
+  main_staging: { from: 'main', to: 'staging', tip: 'производит canary-кандидатов' },
+  staging_main: { from: 'staging', to: 'main', tip: 'Jam принудительно откатывает в main' },
+  main_scripting: { from: 'main', to: 'scripting', tip: 'Скриптование навыков main (экспериментально)', label: 'main scripting' },
 };
 const PM_POLL_MS = 3000, PM_LOG_MS = 2500;
 let pmState = null;      // 最近一次 live 响应
@@ -1283,8 +1283,8 @@ function pmRenderBubbles() {
   const d = pmState, el = document.getElementById('pm-bubbles');
   if (!d) { el.innerHTML = ''; return; }
   if (!d.pools) {  // running:false 的显式空态（无状态文件 / 空上报）
-    el.innerHTML = `<div class="pm-bubble bad ring-1 ring-slate-200 dark:ring-slate-700"><span class="pm-dot"></span><span class="k">心跳</span><span class="v">已停</span></div>`
-      + `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">${esc(d.message || 'agent-worker 未在运行')}</span></div>`;
+    el.innerHTML = `<div class="pm-bubble bad ring-1 ring-slate-200 dark:ring-slate-700"><span class="pm-dot"></span><span class="k">heartbeat</span><span class="v">остановлен</span></div>`
+      + `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">${esc(d.message || 'agent-worker не запущен')}</span></div>`;
     return;
   }
   const llm = d.llm || {};
@@ -1293,18 +1293,18 @@ function pmRenderBubbles() {
     (n, p) => n + ((d.pools[p.key] || {}).failed || 0), 0);
   const hbAge = Math.max(0, Date.now() / 1000 - (d.heartbeat_at || 0));
   let html = `<div class="pm-bubble ${d.running && d.ok !== false ? '' : 'bad'} ring-1 ring-slate-200 dark:ring-slate-700">`
-    + `<span class="pm-dot"></span><span class="k">心跳</span>`
-    + `<span class="v">${d.running ? pmAgeText(hbAge) + '前' : '已停'}</span></div>`;
-  html += `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">模型请求</span><span class="v">${llm.inflight || 0}</span></div>`;
-  if (quotaWait > 0) html += `<div class="pm-bubble warn ring-1 ring-slate-200 dark:ring-slate-700"><span class="pm-dot"></span><span class="k">配额排队</span><span class="v">${quotaWait}</span></div>`;
-  html += `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">未归类原子</span><span class="v">${d.pending_atoms || 0}</span></div>`;
+    + `<span class="pm-dot"></span><span class="k">heartbeat</span>`
+    + `<span class="v">${d.running ? pmAgeText(hbAge) + ' назад' : 'остановлен'}</span></div>`;
+  html += `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">запросы к LLM</span><span class="v">${llm.inflight || 0}</span></div>`;
+  if (quotaWait > 0) html += `<div class="pm-bubble warn ring-1 ring-slate-200 dark:ring-slate-700"><span class="pm-dot"></span><span class="k">ожидание квоты</span><span class="v">${quotaWait}</span></div>`;
+  html += `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">атомы без кластера</span><span class="v">${d.pending_atoms || 0}</span></div>`;
   const reverseSync = d.reverse_sync || {};
   const reverseFailures = Array.isArray(reverseSync.failures) ? reverseSync.failures : [];
   if (reverseFailures.length > 0) {
-    const detail = reverseFailures.map(f => `${f.skill || '未知技能'} · ${f.ecosystem || '未知生态'} · ${f.error_type || 'REVERSE_SYNC_FAILED'}`).join('\n');
-    html += `<div class="pm-bubble bad ring-1 ring-slate-200 dark:ring-slate-700" title="${esc(detail)}"><span class="pm-dot"></span><span class="k">回流受阻</span><span class="v">${reverseFailures.length}</span></div>`;
+    const detail = reverseFailures.map(f => `${f.skill || 'неизвестный навык'} · ${f.ecosystem || 'неизвестная экосистема'} · ${f.error_type || 'REVERSE_SYNC_FAILED'}`).join('\n');
+    html += `<div class="pm-bubble bad ring-1 ring-slate-200 dark:ring-slate-700" title="${esc(detail)}"><span class="pm-dot"></span><span class="k">сбои реверса</span><span class="v">${reverseFailures.length}</span></div>`;
   }
-  if (failed > 0) html += `<div class="pm-bubble bad ring-1 ring-slate-200 dark:ring-slate-700"><span class="pm-dot"></span><span class="k">异常</span><span class="v">${failed}</span></div>`;
+  if (failed > 0) html += `<div class="pm-bubble bad ring-1 ring-slate-200 dark:ring-slate-700"><span class="pm-dot"></span><span class="k">ошибки</span><span class="v">${failed}</span></div>`;
   for (const p of PM_POOLS) {
     const pool = d.pools[p.key] || {};
     html += `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">${p.title}</span><span class="v">${pmOccupied(pool).length}/${pool.workers || 0}</span></div>`;
@@ -1328,15 +1328,15 @@ function pmTaskCard(task, poolKey, selKey) {
     return `<div class="pm-card${sel}"${open}${style}>
       <div class="nm font-mono">${esc(task.skill_name)}</div>
       ${xferHtml}
-      <div class="inf">${task.candidates != null ? `cand <b>${esc(task.candidates)}</b> · ` : ''}${task.weightscore != null ? `ws <b>${esc(task.weightscore)}</b> · ` : ''}${task._age != null ? pmAgeText(task._age) : '排队中'}</div>
+      <div class="inf">${task.candidates != null ? `cand <b>${esc(task.candidates)}</b> · ` : ''}${task.weightscore != null ? `ws <b>${esc(task.weightscore)}</b> · ` : ''}${task._age != null ? pmAgeText(task._age) : 'в очереди'}</div>
     </div>`;
   }
   if (task.kind === 'atom_batch') {
     const ids = task.atom_ids || [];
     const preview = ids.slice(0, 4).map(a => `<code class="font-mono" style="font-size:10px;color:var(--ui-teal-700)">${esc(a)}</code>`).join(' ');
     return `<div class="pm-card${sel}"${open}${style}>
-      <div class="nm">本批 ${ids.length} 个原子</div>
-      <div class="inf">${task._age != null ? pmAgeText(task._age) : '排队中'}</div>
+      <div class="nm">В партии ${ids.length} атомов</div>
+      <div class="inf">${task._age != null ? pmAgeText(task._age) : 'в очереди'}</div>
       <div class="mt-1 flex flex-wrap gap-1">${preview}${ids.length > 4 ? `<span class="inf">+${ids.length - 4}</span>` : ''}</div>
     </div>`;
   }
@@ -1344,13 +1344,13 @@ function pmTaskCard(task, poolKey, selKey) {
     const preview = task.instruction || '';
     return `<div class="pm-card${sel}"${open}${style}>
       <div class="nm font-mono">${esc(task.user_id || task.job_id || '?')}</div>
-      <div class="inf">${preview ? esc(preview) + ' · ' : ''}${task._age != null ? pmAgeText(task._age) : '排队中'}</div>
+      <div class="inf">${preview ? esc(preview) + ' · ' : ''}${task._age != null ? pmAgeText(task._age) : 'в очереди'}</div>
     </div>`;
   }
   // traj（拆分代理没有任务名，只有轨迹 id）
   return `<div class="pm-card${sel}"${open}${style}>
     <div class="nm font-mono">${esc(task.traj_id || '?')}</div>
-    <div class="inf">${esc(task.watch_dir || '')}${task._age != null ? ' · ' + pmAgeText(task._age) : ' · 排队中'}</div>
+    <div class="inf">${esc(task.watch_dir || '')}${task._age != null ? ' · ' + pmAgeText(task._age) : ' · в очереди'}</div>
   </div>`;
 }
 
@@ -1359,7 +1359,7 @@ function pmRenderStages() {
   const d = pmState;
   if (!d || !d.pools) {
     wrap.innerHTML = `<div class="pm-stage ring-1 ring-slate-200 dark:ring-slate-700" style="align-items:center;justify-content:center;min-height:160px">
-      <span class="text-slate-400 text-xs">${esc((d && d.message) || 'agent-worker 未在运行')}</span></div>`;
+      <span class="text-slate-400 text-xs">${esc((d && d.message) || 'agent-worker не запущен')}</span></div>`;
     return;
   }
   wrap.innerHTML = PM_POOLS.map(def => {
@@ -1370,34 +1370,34 @@ function pmRenderStages() {
     const admin = typeof IDENT !== 'undefined' && IDENT && IDENT.role === 'admin' && !def.shared;
     const seatOn = pmChipEdit && pmChipEdit.pool === def.key && pmChipEdit.field === 'workers' ? ' on' : '';
     const seatChip = admin
-      ? `<button type="button" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-950${seatOn}" data-pm-pool="${def.key}" data-pm-field="workers" title="点击修改席位">席位 ${pool.workers ?? '—'}</button>`
-      : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300" title="${def.shared ? '与 SkillEdit 共用座位' : 'pools.' + def.key + '.workers'}">席位 ${pool.workers ?? '—'}</span>`;
+      ? `<button type="button" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-950${seatOn}" data-pm-pool="${def.key}" data-pm-field="workers" title="Кликните, чтобы изменить число слотов">Слотов ${pool.workers ?? '—'}</button>`
+      : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300" title="${def.shared ? 'общие слоты со SkillEdit' : 'pools.' + def.key + '.workers'}">Слотов ${pool.workers ?? '—'}</span>`;
     chips.push(seatChip);
     if (def.shared) {
-      chips.push(`<span class="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300" title="有 generate 在等时，大模型名额先给它">大模型优先</span>`);
+      chips.push(`<span class="text-[10px] px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300" title="Когда есть ожидающий Generate, слот LLM сначала ему">приоритет LLM</span>`);
     } else if (def.weight && pool.llm_weight != null) {
       const weightOn = pmChipEdit && pmChipEdit.pool === def.key && pmChipEdit.field === 'llm_weight' ? ' on' : '';
       const weightChip = admin
-        ? `<button type="button" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-950${weightOn}" data-pm-pool="${def.key}" data-pm-field="llm_weight" title="点击修改配额比">配额比 ${esc(pool.llm_weight)}</button>`
-        : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300" title="pools.${def.key}.llm_weight">配额比 ${esc(pool.llm_weight)}</span>`;
+        ? `<button type="button" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-950${weightOn}" data-pm-pool="${def.key}" data-pm-field="llm_weight" title="Кликните, чтобы изменить соотношение квот">Доля квоты ${esc(pool.llm_weight)}</button>`
+        : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300" title="pools.${def.key}.llm_weight">Доля квоты ${esc(pool.llm_weight)}</span>`;
       chips.push(weightChip);
     }
-    if (def.batch && pool.batch_size != null) chips.push(`<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300" title="pools.${def.key}.batch_size（暂只读）">批量 ${esc(pool.batch_size)}</span>`);
+    if (def.batch && pool.batch_size != null) chips.push(`<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300" title="pools.${def.key}.batch_size (пока только чтение)">Партия ${esc(pool.batch_size)}</span>`);
     const seatHtml = seats.map((seat, i) => {
-      if (!seat) return `<button type="button" class="pm-seat" title="席位 ${i + 1} · 空闲"></button>`;
+      if (!seat) return `<button type="button" class="pm-seat" title="Слот ${i + 1} · свободен"></button>`;
       const task = { ...(seat.task || {}), _seat: i, _age: pmSeatAge(seat) };
       const sel = pmSelected && pmSelected.pool === def.key && pmSelected.seat === i;
       const color = pmSeatColor(task._age);
       return `<button type="button" class="pm-seat busy${sel ? ' sel' : ''}" data-pm-open="${def.key}:${i}"
-        title="席位 ${i + 1} · 已跑 ${pmAgeText(task._age)}" style="background:${color};border-color:${color}"></button>`;
+        title="Слот ${i + 1} · в работе ${pmAgeText(task._age)}" style="background:${color};border-color:${color}"></button>`;
     }).join('');
     const activeCards = seats.map((seat, i) => seat && { ...(seat.task || {}), _seat: i, _age: pmSeatAge(seat) })
       .filter(Boolean).map(t => pmTaskCard(t, def.key,
         pmSelected && pmSelected.pool === def.key && pmSelected.seat === t._seat)).join('');
     const queueCards = queue.map((t, i) => pmTaskCard({ ...t, _seat: 'q' + i, _age: null }, def.key, false)).join('');
     const qlabel = def.key === 'cluster'
-      ? `未归类 ${d.pending_atoms || 0} · 排队 ${pool.queued || queue.length}`
-      : `排队 ${pool.queued || queue.length}`;
+      ? `без кластера ${d.pending_atoms || 0} · в очереди ${pool.queued || queue.length}`
+      : `в очереди ${pool.queued || queue.length}`;
     return `<section class="pm-stage ring-1 ring-slate-200 dark:ring-slate-700">
       <div class="flex items-baseline justify-between gap-1.5">
         <div><div class="font-semibold text-[13px]">${def.title}</div>
@@ -1405,11 +1405,11 @@ function pmRenderStages() {
         <div class="flex flex-wrap gap-1 justify-end">${chips.join('')}</div>
       </div>
       <div class="pm-seats">${seatHtml}</div>
-      <div class="text-[10.5px] text-slate-400 font-medium">进行中 ${pmOccupied(pool).length}</div>
+      <div class="text-[10.5px] text-slate-400 font-medium">В работе ${pmOccupied(pool).length}</div>
       <div class="pm-lane">${activeCards || '<div class="text-[11px] text-slate-400">—</div>'}</div>
       <div class="text-[10.5px] text-slate-400 font-medium">${qlabel}</div>
       <div class="pm-lane">${queueCards || '<div class="text-[11px] text-slate-400">—</div>'}</div>
-      <div class="pm-foot"><span>完成 ${pool.completed || 0}</span><span>失败 ${pool.failed || 0}</span></div>
+      <div class="pm-foot"><span>Готово ${pool.completed || 0}</span><span>Ошибок ${pool.failed || 0}</span></div>
     </section>`;
   }).join('');
 }
@@ -1434,8 +1434,8 @@ function pmRenderDrawer() {
     pmStopLog();
     dr.className = 'pm-drawer empty ring-1 ring-slate-200 dark:ring-slate-700';
     dr.innerHTML = pmSelected
-      ? '该席位任务已结束 <button type="button" class="pm-btn ghost" data-pm-close>关闭</button>'
-      : '点选进行中的任务看实时日志';
+      ? 'Задача в этом слоте завершена <button type="button" class="pm-btn ghost" data-pm-close>Закрыть</button>'
+      : 'Кликните по задаче в работе, чтобы увидеть живой журнал';
     if (pmSelected) pmSelected = null;
     return;
   }
@@ -1448,7 +1448,7 @@ function pmRenderDrawer() {
   const existingLog = existingEl ? existingEl.innerHTML : '';
   const stickBottom = pmLogNearBottom(existingEl);
   const savedScroll = existingEl ? existingEl.scrollTop : 0;
-  const logPane = `<div class="pm-log" id="pm-log">${existingLog || '<div class="dim">日志加载中…</div>'}</div>`;
+  const logPane = `<div class="pm-log" id="pm-log">${existingLog || '<div class="dim">Загрузка журнала…</div>'}</div>`;
   let head = '', logHtml = '';
   if (task.kind === 'skill') {
     const x = PM_XFER[task.xfer];
@@ -1458,29 +1458,29 @@ function pmRenderDrawer() {
         : `<span class="pm-xfer pm-xfer-${task.xfer}" style="margin-top:0">${x.from} <span class="arrow">→</span> ${x.to}</span>`)
       : '';
     head = `<h2 class="font-mono text-sm font-semibold break-all">${esc(task.skill_name)}</h2>
-      <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · 席位 ${pmSelected.seat + 1} · 已跑 ${age}</div>
+      <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · слот ${pmSelected.seat + 1} · в работе ${age}</div>
       ${x ? `<div class="flex items-center gap-2 flex-wrap mt-1">${xferHead}<span class="text-xs text-slate-500 dark:text-slate-400">${x.tip}</span>
       <span class="text-[11px] text-slate-400">${task.candidates != null ? `cand ${esc(task.candidates)} · ` : ''}${task.weightscore != null ? `ws ${esc(task.weightscore)}` : ''}</span></div>` : ''}`;
     logHtml = logPane;
   } else if (task.kind === 'traj') {
     head = `<h2 class="font-mono text-sm font-semibold break-all">${esc(task.traj_id || '?')}</h2>
-      <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · ${esc(task.watch_dir || '')} · 席位 ${pmSelected.seat + 1} · 已跑 ${age}</div>`;
+      <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · ${esc(task.watch_dir || '')} · слот ${pmSelected.seat + 1} · в работе ${age}</div>`;
     logHtml = logPane;
   } else if (task.kind === 'generate') {
     head = `<h2 class="font-mono text-sm font-semibold break-all">${esc(task.user_id || task.job_id || '?')}</h2>
-      <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · 席位 ${pmSelected.seat + 1} · 已跑 ${age}</div>
+      <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · слот ${pmSelected.seat + 1} · в работе ${age}</div>
       <div class="text-xs text-slate-600 dark:text-slate-300 mt-1">${esc(task.instruction || '')}</div>`;
     logHtml = logPane;
   } else {  // atom_batch：Cluster 批没有独立日志，展示本批原子名单（概念稿语义）
     const ids = (task.atom_ids || []).map(a => `<code class="font-mono text-[11px] text-teal-700 dark:text-teal-300">${esc(a)}</code>`).join(' · ');
-    head = `<h2 class="text-sm font-semibold">本批 ${(task.atom_ids || []).length} 个原子</h2>
-      <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · 席位 ${pmSelected.seat + 1} · 已跑 ${age}</div>
+    head = `<h2 class="text-sm font-semibold">В партии ${(task.atom_ids || []).length} атомов</h2>
+      <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · слот ${pmSelected.seat + 1} · в работе ${age}</div>
       <div class="flex flex-wrap gap-1.5 mt-1">${ids || '<span class="text-[11px] text-slate-400">—</span>'}</div>`;
-    logHtml = '<div class="pm-log" style="min-height:60px"><div class="dim">Cluster 批没有独立日志文件（逐轮 trace 在 split/edit 任务上）</div></div>';
+    logHtml = '<div class="pm-log" style="min-height:60px"><div class="dim">У партий Cluster нет отдельного журнала (trace по раундам — у задач split/edit)</div></div>';
   }
   dr.className = 'pm-drawer ring-1 ring-slate-200 dark:ring-slate-700';
   dr.innerHTML = `<div class="flex items-start justify-between gap-2"><div class="min-w-0">${head}</div>
-    <button type="button" class="pm-btn ghost shrink-0" data-pm-close>关闭</button></div>${logHtml}`;
+    <button type="button" class="pm-btn ghost shrink-0" data-pm-close>Закрыть</button></div>${logHtml}`;
   const newLog = document.getElementById('pm-log');
   if (newLog && existingLog) {
     newLog.scrollTop = stickBottom ? newLog.scrollHeight : savedScroll;
@@ -1504,17 +1504,17 @@ async function pmPollLog() {
       + '&name=' + encodeURIComponent(name) + '&tail=300');
     const log = document.getElementById('pm-log');
     if (!log) return;
-    if (!r.exists) { log.innerHTML = `<div class="dim">${esc(r.message || '该任务暂无日志文件')}</div>`; return; }
+    if (!r.exists) { log.innerHTML = `<div class="dim">${esc(r.message || 'Для этой задачи нет журнала')}</div>`; return; }
     const stickBottom = pmLogNearBottom(log);
     log.innerHTML = (r.lines || []).map(l => {
       const cls = pmLogClassify(l);
       return cls ? `<div class="${cls}">${esc(l)}</div>` : `<div>${esc(l)}</div>`;
-    }).join('') || '<div class="dim">（日志为空）</div>';
-    if (r.truncated) log.insertAdjacentHTML('afterbegin', '<div class="dim">…（仅显示日志尾部）</div>');
+    }).join('') || '<div class="dim">(журнал пуст)</div>';
+    if (r.truncated) log.insertAdjacentHTML('afterbegin', '<div class="dim">… (показан только хвост журнала)</div>');
     if (stickBottom) log.scrollTop = log.scrollHeight;
   } catch (e) {
     const log = document.getElementById('pm-log');
-    if (log) log.innerHTML = `<div class="err">日志读取失败：${esc(e.message)}</div>`;
+    if (log) log.innerHTML = `<div class="err">Ошибка чтения журнала: ${esc(e.message)}</div>`;
   }
 }
 function pmStartLog(kind, name) {
@@ -1532,19 +1532,19 @@ function pmStopLog() {
 
 const PM_CHIP_COPY = {
   workers: {
-    title: '席位',
+    title: 'Слоты',
     hint: {
-      split: '这一栏同时拆几条轨迹。占满后新轨迹先等。下一轮扫描生效，不用重启。',
-      cluster: '这一栏同时归几批原子。占满后新批次先等。下一轮扫描生效，不用重启。',
-      edit: 'SkillEdit 和 Generate 共用这些座位。占满后新任务先等。下一轮扫描生效，不用重启。',
+      split: 'Сколько траекторий разбиваются одновременно. Когда всё занято, новые траектории ждут. Применяется на следующем проходе, без перезапуска.',
+      cluster: 'Сколько партий атомов обрабатываются одновременно. Когда всё занято, новые партии ждут. Применяется на следующем проходе, без перезапуска.',
+      edit: 'SkillEdit и Generate используют эти слоты совместно. Когда всё занято, новые задачи ждут. Применяется на следующем проходе, без перезапуска.',
     },
   },
   llm_weight: {
-    title: '配额比',
+    title: 'Соотношение квот',
     hint: {
-      split: '拆分、归类、编辑共用大模型并发。数字越大越先拿到空闲名额。有 Generate 在等时仍先给它。',
-      cluster: '拆分、归类、编辑共用大模型并发。数字越大越先拿到空闲名额。有 Generate 在等时仍先给它。',
-      edit: '拆分、归类、编辑共用大模型并发。数字越大越先拿到空闲名额。有 Generate 在等时仍先给它。',
+      split: 'Разбиение, кластеризация и редактирование делят общий лимит параллельных запросов к LLM. Чем больше число, тем раньше получает свободный слот. Ожидающий Generate всё равно обслуживается первым.',
+      cluster: 'Разбиение, кластеризация и редактирование делят общий лимит параллельных запросов к LLM. Чем больше число, тем раньше получает свободный слот. Ожидающий Generate всё равно обслуживается первым.',
+      edit: 'Разбиение, кластеризация и редактирование делят общий лимит параллельных запросов к LLM. Чем больше число, тем раньше получает свободный слот. Ожидающий Generate всё равно обслуживается первым.',
     },
   },
 };
@@ -1611,7 +1611,7 @@ function pmOpenChipPop(pool, field) {
     (copy.hint && copy.hint[pool]) || '';
   pmChipSetError('');
   const saveBtn = pop.querySelector('[data-pm-chip-save]');
-  if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存'; }
+  if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Сохранить'; }
   input.disabled = false;
   input.value = current == null ? '' : String(current);
   pop.hidden = false;
@@ -1632,7 +1632,7 @@ async function pmSaveChipPop() {
   if (!pmChipEdit || pmChipEdit.saving) return;
   const n = pmChipReadValue();
   if (n == null) {
-    pmChipSetError('请填写大于 0 的整数');
+    pmChipSetError('Укажите целое число больше 0');
     const input = pmChipInput();
     if (input) input.focus();
     return;
@@ -1648,7 +1648,7 @@ async function pmSaveChipPop() {
   const saveBtn = pop && pop.querySelector('[data-pm-chip-save]');
   if (input) input.disabled = true;
   pop.querySelectorAll('button').forEach(b => { b.disabled = true; });
-  if (saveBtn) saveBtn.textContent = '保存中…';
+  if (saveBtn) saveBtn.textContent = 'Сохранение…';
   try {
     const r = await fetch('api/v1/dashboard/admin/pipeline/pools', {
       method: 'PATCH',
@@ -1667,8 +1667,8 @@ async function pmSaveChipPop() {
     pmChipEdit.saving = false;
     if (input) input.disabled = false;
     pop.querySelectorAll('button').forEach(b => { b.disabled = false; });
-    if (saveBtn) saveBtn.textContent = '保存';
-    pmChipSetError('没保存上：' + (err && err.message ? err.message : err));
+    if (saveBtn) saveBtn.textContent = 'Сохранить';
+    pmChipSetError('Не удалось сохранить: ' + (err && err.message ? err.message : err));
   }
 }
 
@@ -1677,7 +1677,7 @@ async function pmFetchLive() {
     pmState = await j('api/v1/dashboard/pipeline/live');  // 不走 jc：每轮都要新数据
     pmFetchAt = Date.now();
   } catch (e) {
-    pmState = { running: false, message: '流水线状态读取失败：' + e.message };
+    pmState = { running: false, message: 'Не удалось прочитать статус конвейера: ' + e.message };
   }
   pmRenderBubbles();
   if (pmChipEdit) {
@@ -1764,7 +1764,7 @@ document.addEventListener('keydown', e => {
 window.addEventListener('resize', pmPlaceChipPop);
 
 // ── SPA-lite 路由（hash）─────────────────────────────────────────
-const NAMES = { overview: '总览', skills: '技能库', pipeline: '流水线', distillation: '蒸馏模式', traj: '轨迹 & 原子', users: '用户 & 画像', canary: '灰度 Canary', my: '我的', admin: '管理', settings: '设置' };
+const NAMES = { overview: 'Обзор', skills: 'Библиотека навыков', pipeline: 'Конвейер', distillation: 'Режим дистилляции', traj: 'Траектории и атомы', users: 'Пользователи и профили', canary: 'Canary', my: 'Моё', admin: 'Управление', settings: 'Настройки' };
 function showPage(pg) {
   if (!document.getElementById('pg-' + pg)) pg = 'overview';
   document.querySelectorAll('.sec-page').forEach(s => s.classList.remove('on'));
@@ -1779,7 +1779,7 @@ function showPage(pg) {
     n.classList.toggle('text-slate-500', !on);
     n.classList.toggle('dark:text-slate-400', !on);
   });
-  document.getElementById('pgname').textContent = NAMES[pg] || '总览';
+  document.getElementById('pgname').textContent = NAMES[pg] || 'Обзор';
   window.scrollTo(0, 0);
   pmSetActive(pg === 'pipeline');   // 只在流水线页轮询，离开即停
 }
@@ -1843,7 +1843,7 @@ document.addEventListener('click', async e => {
     }
     const pv = document.getElementById('skill-preview');
     if (pv) {
-      pv.innerHTML = '<span class="text-slate-400 text-xs">加载 diff…</span>';
+      pv.innerHTML = '<span class="text-slate-400 text-xs">Загрузка diff…</span>';
       try {
         const r = await j('api/v1/dashboard/skill/' + encodeURIComponent(_curSkill) + '/diff?sha=' + encodeURIComponent(gn.dataset.gnode));
         pv.innerHTML = renderDiff(r.diff);
@@ -1873,36 +1873,36 @@ document.addEventListener('click', async e => {
   // 逐 case"重跑"：用当前描述真跑一轮探针，结果回填按钮
   const rb = e.target.closest('.trig-rerun');
   if (rb) {
-    rb.disabled = true; rb.textContent = '跑…';
+    rb.disabled = true; rb.textContent = 'Запуск…';
     try {
       const resp = await fetch('api/v1/dashboard/skill/' + encodeURIComponent(rb.dataset.skill) + '/trigger/rerun',
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: rb.dataset.query }) });
       const data = await resp.json();
       rb.classList.remove('ring-slate-200', 'dark:ring-slate-700', 'text-slate-600', 'dark:text-slate-300');
       if (data.error) {
-        rb.textContent = '错误';
+        rb.textContent = 'Ошибка';
         rb.classList.add('ring-rose-200', 'dark:ring-rose-800', 'text-rose-600', 'dark:text-rose-300');
       } else if (data.did_trigger) {
-        rb.textContent = '已触发';
+        rb.textContent = 'Сработал';
         rb.classList.add('ring-emerald-200', 'dark:ring-emerald-800', 'text-emerald-700', 'dark:text-emerald-300');
       } else {
-        rb.textContent = '未触发';
+        rb.textContent = 'Не сработал';
         rb.classList.add('ring-slate-200', 'dark:ring-slate-700', 'text-slate-400');
       }
-      rb.title = '诱饵清单: ' + ((data.catalog || []).join(', ') || '空');
-    } catch (err) { rb.textContent = '错误'; }
+      rb.title = 'Приманки: ' + ((data.catalog || []).join(', ') || 'пусто');
+    } catch (err) { rb.textContent = 'Ошибка'; }
     rb.disabled = false;
     return;
   }
   const scriptBtn = e.target.closest('[data-skill-scripting]');
   if (scriptBtn && !scriptBtn.disabled) {
     scriptBtn.disabled = true;
-    scriptBtn.textContent = '已排队…';
+    scriptBtn.textContent = 'В очереди…';
     jpost('api/v1/dashboard/skill/' + encodeURIComponent(scriptBtn.dataset.skillScripting) + '/scripting', {})
-      .then(() => { scriptBtn.textContent = '脚本化进行中'; })
+      .then(() => { scriptBtn.textContent = 'Скриптование идёт'; })
       .catch(err => {
         scriptBtn.disabled = false;
-        scriptBtn.textContent = '脚本化（实验性）';
+        scriptBtn.textContent = 'Скриптование (экспериментально)';
         scriptBtn.title = String(err && err.message ? err.message : err);
       });
     return;
@@ -2030,16 +2030,16 @@ let _feedExhausted = false;
 
 function bucketLabel(s) {
   if (s.bucket !== 'pinned') return s.bucket;
-  return s.pin_scope === 'global' ? 'pinned·全局' : (s.user_removable ? 'pinned·自己' : 'pinned·admin');
+  return s.pin_scope === 'global' ? 'pinned·глобальный' : (s.user_removable ? 'pinned·свой' : 'pinned·admin');
 }
 function mySourceBadge(s, withDetail) {
   const src = s.source || 'native';
-  let b = `<span class="src-badge src-native">自产</span>`;
-  if (src === 'skillhub') b = `<span class="src-badge src-hub">第三方</span>`;
-  else if (src === 'upload') b = `<span class="src-badge src-upload">上传</span>`;
+  let b = `<span class="src-badge src-native">свой</span>`;
+  if (src === 'skillhub') b = `<span class="src-badge src-hub">сторонний</span>`;
+  else if (src === 'upload') b = `<span class="src-badge src-upload">загружено</span>`;
   if (src === 'native' && s.producer) {
-    b += ` <span class="text-[10px] text-slate-500 dark:text-slate-400">主要贡献人 <b class="font-medium text-slate-700 dark:text-slate-200">${esc(s.producer)}</b></span>`;
-    if (withDetail && s.producer_trajs != null) b += ` <span class="src-path">${s.producer_trajs} 条轨迹</span>`;
+    b += ` <span class="text-[10px] text-slate-500 dark:text-slate-400">Основной автор <b class="font-medium text-slate-700 dark:text-slate-200">${esc(s.producer)}</b></span>`;
+    if (withDetail && s.producer_trajs != null) b += ` <span class="src-path">${s.producer_trajs} траекторий</span>`;
   } else if (withDetail) {
     if (s.source_path) b += ` <span class="src-path">${esc(s.source_path)}</span>`;
   }
@@ -2061,7 +2061,7 @@ function sparkline(vals, w, h) {
 }
 
 function contribRelationGraph(trajId, atoms) {
-  if (!atoms.length) return { svg: '<span class="text-slate-400 text-xs">暂无原子</span>', skills: [], H: 40, top: 18, rowH: 78, chipH: 68, atomN: 0, skillN: 0 };
+  if (!atoms.length) return { svg: '<span class="text-slate-400 text-xs">Нет атомов</span>', skills: [], H: 40, top: 18, rowH: 78, chipH: 68, atomN: 0, skillN: 0 };
   const skills = [];
   atoms.forEach(a => (a.destinations || []).forEach(d => {
     if (d.skill && !skills.includes(d.skill)) skills.push(d.skill);
@@ -2098,7 +2098,7 @@ function contribRelationGraph(trajId, atoms) {
   return { svg, skills, H, top, rowH, chipH, atomN: atoms.length, skillN: skills.length };
 }
 function contribSkillChips(skills, layout, metaMap) {
-  if (!skills.length) return '<span class="text-[11px] text-slate-400 px-1">暂无关联 skill</span>';
+  if (!skills.length) return '<span class="text-[11px] text-slate-400 px-1">Нет связанных навыков</span>';
   const top = layout.top + (Math.max(0, layout.atomN - layout.skillN) * layout.rowH) / 2;
   const chipH = layout.chipH || 68;
   return `<div style="position:relative;height:${layout.H}px;width:268px">${skills.map((sk, i) => {
@@ -2110,7 +2110,7 @@ function contribSkillChips(skills, layout, metaMap) {
       <div class="min-w-0 flex-1">
         <div class="nm">${esc(sk)}</div>
         <div class="meta">${mySourceBadge(m)}<span class="text-[10px] text-slate-500 dark:text-slate-400">ux <b class="tabular-nums text-slate-700 dark:text-slate-200">${m.ux != null ? esc(m.ux) : '—'}</b></span></div>
-        <div class="text-[10px] text-slate-400 truncate leading-tight">最近 ${recent || '—'} · 最多 ${esc(topU.user || '—')}×${topU.count != null ? topU.count : 0}</div>
+        <div class="text-[10px] text-slate-400 truncate leading-tight">Недавно ${recent || '—'} · макс. ${esc(topU.user || '—')}×${topU.count != null ? topU.count : 0}</div>
       </div>
       <div class="shrink-0 opacity-90">${sparkline(m.trend || [0])}</div>
     </button>`;
@@ -2141,7 +2141,7 @@ async function renderContribDetail() {
   if (_trajPage >= pages) _trajPage = pages - 1;
   const trajs = d.trajs || [];
   if (!trajs.find(t => t.traj_id === _contribTraj) && trajs[0]) _contribTraj = trajs[0].traj_id;
-  document.getElementById('traj-page-sum').textContent = `${total} 条`;
+  document.getElementById('traj-page-sum').textContent = `${total} шт.`;
   document.getElementById('traj-page-label').textContent = `${_trajPage + 1}/${pages}`;
   document.getElementById('traj-up').disabled = _trajPage === 0;
   document.getElementById('traj-down').disabled = _trajPage >= pages - 1;
@@ -2150,9 +2150,9 @@ async function renderContribDetail() {
     const on = t.traj_id === _contribTraj;
     return `<a href="javascript:void(0)" class="contrib-traj ${on ? 'on' : ''}" data-traj="${esc(t.traj_id)}">
       <code class="text-[11px]">${esc(t.traj_id)}</code>
-      <span class="text-slate-400 ml-1">${t.atoms.length} 原子 · ${adopted} 采纳</span>
+      <span class="text-slate-400 ml-1">${t.atoms.length} атомов · ${adopted} принято</span>
     </a>`;
-  }).join('') || '<span class="text-[11px] text-slate-400">暂无轨迹</span>';
+  }).join('') || '<span class="text-[11px] text-slate-400">Нет траекторий</span>';
   const cur = trajs.find(t => t.traj_id === _contribTraj) || trajs[0];
   if (!cur) {
     graphEl.innerHTML = '';
@@ -2169,24 +2169,24 @@ let _myUploadSelected = null;
 function renderMyUploadsList() {
   const box = document.getElementById('my-uploads-list');
   const sum = document.getElementById('my-uploads-sum');
-  if (sum) sum.textContent = `${_myUploads.length} 个`;
+  if (sum) sum.textContent = `${_myUploads.length} шт.`;
   if (!box) return;
   if (!_myUploads.length) {
-    box.innerHTML = '<div class="text-[11px] text-slate-400 py-2">还没有上传过 skill</div>';
+    box.innerHTML = '<div class="text-[11px] text-slate-400 py-2">Вы ещё не загружали навыки</div>';
     return;
   }
   box.innerHTML = _myUploads.map(s => {
     const on = _myUploadSelected === s.name;
     return `<div class="flex items-stretch gap-1 rounded-lg ring-1 ${on ? 'ring-teal-200 dark:ring-teal-800 bg-teal-50 dark:bg-teal-950' : 'ring-slate-100 dark:ring-slate-800'}">
-      <button type="button" class="skill-jump min-w-0 flex-1 text-left px-2.5 py-2 rounded-lg hover:bg-white/60 dark:hover:bg-slate-900/60" data-skill="${esc(s.name)}" title="打开技能详情">
+      <button type="button" class="skill-jump min-w-0 flex-1 text-left px-2.5 py-2 rounded-lg hover:bg-white/60 dark:hover:bg-slate-900/60" data-skill="${esc(s.name)}" title="Открыть детали навыка">
         <div class="text-[12.5px] font-medium text-teal-700 dark:text-teal-300 truncate">${esc(s.name)}</div>
         <div class="text-[10.5px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
-          <span class="src-badge src-upload">上传</span>
-          <span>${s.uses_30d ?? 0} 次 · ${s.users_30d ?? 0} 人</span>
+          <span class="src-badge src-upload">загружено</span>
+          <span>${s.uses_30d ?? 0} раз · ${s.users_30d ?? 0} польз.</span>
           <span>ux <b class="text-slate-600 dark:text-slate-300 tabular-nums">${s.avg_ux != null ? esc(s.avg_ux) : '—'}</b></span>
         </div>
       </button>
-      <button type="button" class="my-upload-usage shrink-0 px-2 text-[10.5px] text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 hover:bg-white/70 dark:hover:bg-slate-900/70 rounded-r-lg" data-skill="${esc(s.name)}" title="查看使用情况">使用</button>
+      <button type="button" class="my-upload-usage shrink-0 px-2 text-[10.5px] text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300 hover:bg-white/70 dark:hover:bg-slate-900/70 rounded-r-lg" data-skill="${esc(s.name)}" title="Показать использование">Использ.</button>
     </div>`;
   }).join('');
 }
@@ -2195,12 +2195,12 @@ async function loadMyUploadUsage(name) {
   const box = document.getElementById('my-uploads-usage');
   if (!box) return;
   if (!name) {
-    box.innerHTML = '<div class="text-[11px] text-slate-400">点左侧旁的「使用」查看谁在用、评分原子</div>';
+    box.innerHTML = '<div class="text-[11px] text-slate-400">Кнопка «Использ.» слева покажет, кто пользуется и атомы оценок</div>';
     return;
   }
   _myUploadSelected = name;
   renderMyUploadsList();
-  box.innerHTML = `<div class="text-[11px] text-slate-400">加载 ${esc(name)} 使用情况…</div>`;
+  box.innerHTML = `<div class="text-[11px] text-slate-400">Загрузка использования ${esc(name)}…</div>`;
   try {
     const d = await j('/api/v1/dashboard/my/uploads/' + encodeURIComponent(name) + '/usage');
     if (_myUploadSelected !== name) return;
@@ -2212,26 +2212,26 @@ async function loadMyUploadUsage(name) {
           <span class="font-mono font-normal text-[10px] opacity-70">${esc(String(a.atom_id || '').slice(-4))}</span>
           <span>${a.score != null ? esc(a.score) : '—'}</span>
         </button>`;
-      }).join(' ') || '<span class="text-[10.5px] text-slate-300 dark:text-slate-400">无原子明细</span>';
+      }).join(' ') || '<span class="text-[10.5px] text-slate-300 dark:text-slate-400">Нет детализации по атомам</span>';
       return `<div class="py-2 border-b border-slate-100 dark:border-slate-800 last:border-0">
         <div class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-2 min-w-0">${avatar(u.user, 'sm')}<span class="font-medium truncate">${esc(u.user)}</span></span>
-          <span class="text-[11px] text-slate-400 shrink-0 tabular-nums">${u.uses} 次 · 均 ${u.avg_ux != null ? esc(u.avg_ux) : '—'}</span>
+          <span class="text-[11px] text-slate-400 shrink-0 tabular-nums">${u.uses} раз · сред. ${u.avg_ux != null ? esc(u.avg_ux) : '—'}</span>
         </div>
         <div class="mt-1.5 flex flex-wrap gap-1.5">${atoms}</div>
         <div class="mt-1 text-[10.5px] text-slate-400">${fdate(u.last_used).slice(0, 10)}</div>
       </div>`;
-    }).join('') || '<div class="py-3 text-slate-400 text-[11px]">近 30 天暂无使用</div>';
+    }).join('') || '<div class="py-3 text-slate-400 text-[11px]">За последние 30 дней использований нет</div>';
     box.innerHTML = `
       <div class="flex items-baseline justify-between flex-wrap gap-2">
         <div>
           <button type="button" class="skill-jump text-[13px] font-semibold text-teal-700 dark:text-teal-300 underline decoration-teal-200 dark:decoration-teal-800 underline-offset-2" data-skill="${esc(name)}">${esc(name)}</button>
-          <div class="text-[11px] text-slate-400 mt-0.5">近 ${s.days || 30} 天 · 点评分徽章进原子页</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">За ${s.days || 30} дн. · клик по бейджу оценки — страница атома</div>
         </div>
         <div class="flex gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-          <span>使用 <b class="text-slate-800 dark:text-slate-100 tabular-nums">${s.uses ?? 0}</b></span>
-          <span>用户 <b class="text-slate-800 dark:text-slate-100 tabular-nums">${s.users ?? 0}</b></span>
-          <span>均分 <b class="text-slate-800 dark:text-slate-100 tabular-nums">${s.avg_ux != null ? esc(s.avg_ux) : '—'}</b></span>
+          <span>Использований <b class="text-slate-800 dark:text-slate-100 tabular-nums">${s.uses ?? 0}</b></span>
+          <span>Пользователей <b class="text-slate-800 dark:text-slate-100 tabular-nums">${s.users ?? 0}</b></span>
+          <span>Средняя оценка <b class="text-slate-800 dark:text-slate-100 tabular-nums">${s.avg_ux != null ? esc(s.avg_ux) : '—'}</b></span>
         </div>
       </div>
       <div class="mt-2 max-h-56 overflow-y-auto">${rowsHtml}</div>`;
@@ -2259,11 +2259,11 @@ function commitStatusPill(c) {
   const st = c.status || 'live';
   let label = c.status_label;
   if (!label) {
-    if (st === 'canary') label = '灰测中';
+    if (st === 'canary') label = 'в canary';
     else if (st === 'absorbed') {
       const into = (c.absorbed_into && c.absorbed_into.label) || ('main@' + String(c.sha || '').slice(0, 7));
-      label = '被吸收到 ' + into;
-    } else label = '已上线';
+      label = 'вошёл в ' + into;
+    } else label = 'в проде';
   }
   const cls = st === 'canary' ? 'canary' : (st === 'absorbed' ? 'absorbed' : 'live');
   return `<span class="commit-pill ${cls}">${esc(label)}</span>`;
@@ -2273,13 +2273,13 @@ async function loadMyCommits() {
   const box = document.getElementById('my-commits-list');
   const sum = document.getElementById('my-commits-sum');
   if (!box) return;
-  box.innerHTML = '<div class="text-[11px] text-slate-400">加载中…</div>';
+  box.innerHTML = '<div class="text-[11px] text-slate-400">Загрузка…</div>';
   try {
     const d = await j('/api/v1/dashboard/my/commits');
     const list = d.commits || [];
-    if (sum) sum.textContent = `${list.length} 条`;
+    if (sum) sum.textContent = `${list.length} шт.`;
     if (!list.length) {
-      box.innerHTML = '<div class="text-[11px] text-slate-400 py-2">还没有线上提交的 skill commit</div>';
+      box.innerHTML = '<div class="text-[11px] text-slate-400 py-2">Коммитов навыков в prod пока нет</div>';
       return;
     }
     box.innerHTML = list.map(c => `
@@ -2288,10 +2288,10 @@ async function loadMyCommits() {
           <div class="flex items-center gap-2 flex-wrap">
             <button type="button" class="skill-jump font-medium text-teal-700 dark:text-teal-300 underline decoration-teal-200 dark:decoration-teal-800 underline-offset-2" data-skill="${esc(c.skill)}">${esc(c.skill)}</button>
             ${commitStatusPill(c)}
-            <button type="button" class="skill-jump font-mono text-[11px] text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300" data-skill="${esc(c.skill)}" title="打开技能详情">${esc(String(c.sha || '').slice(0, 7))}</button>
+            <button type="button" class="skill-jump font-mono text-[11px] text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-300" data-skill="${esc(c.skill)}" title="Открыть детали навыка">${esc(String(c.sha || '').slice(0, 7))}</button>
           </div>
           <div class="mt-1 text-[12.5px] text-slate-700 dark:text-slate-200 truncate" title="${esc(c.subject)}">${esc(c.subject || '—')}</div>
-          <div class="mt-1 text-[10.5px] text-slate-400">${fdate(c.ts)} · 本地改 → 线上提交</div>
+          <div class="mt-1 text-[10.5px] text-slate-400">${fdate(c.ts)} · правка → отправка</div>
         </div>
       </div>`).join('');
   } catch (err) {
@@ -2305,7 +2305,7 @@ function setContribOpen(on) {
   const detail = document.getElementById('contrib-detail');
   const btn = document.getElementById('contrib-toggle');
   if (detail) detail.classList.toggle('hidden', !on);
-  if (btn) btn.textContent = on ? '收起' : '展开';
+  if (btn) btn.textContent = on ? 'Свернуть' : 'Развернуть';
   if (on) {
     renderContribDetail().catch(console.error);
     loadMyUploads().catch(console.error);
@@ -2322,7 +2322,7 @@ function renderRT() {
   const VC = { '高价值': 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300', '正常': 'bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300' };
   const sum = document.getElementById('rt-sum');
   if (!_rtOpen) {
-    if (sum) sum.textContent = `${total} 条`;
+    if (sum) sum.textContent = `${total} шт.`;
     return;
   }
   rows('my-rt-body', slice.map(r => `<tr>
@@ -2330,8 +2330,8 @@ function renderRT() {
     <td class="text-right tabular-nums">${r.exposures}</td><td class="text-right tabular-nums">${r.triggers}</td>
     <td class="text-right tabular-nums">${pctf(r.rate)}</td>
     <td class="pl-6"><span class="text-[10px] px-1.5 py-0.5 rounded ${VC[r.verdict] || 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300'}">${esc(r.verdict)}</span></td></tr>`).join(''),
-    '暂无推荐记录');
-  if (sum) sum.textContent = total ? `${start + 1}–${start + slice.length} / ${total}` : '0 条';
+    'Записей о рекомендациях пока нет');
+  if (sum) sum.textContent = total ? `${start + 1}–${start + slice.length} / ${total}` : '0 шт.';
   const lab = document.getElementById('rt-page-label');
   if (lab) lab.textContent = `${_rtPage + 1} / ${pages}`;
   const prev = document.getElementById('rt-prev');
@@ -2344,7 +2344,7 @@ function setRtOpen(on) {
   const body = document.getElementById('rt-body');
   const btn = document.getElementById('rt-toggle');
   if (body) body.classList.toggle('hidden', !on);
-  if (btn) btn.textContent = on ? '收起' : '展开';
+  if (btn) btn.textContent = on ? 'Свернуть' : 'Развернуть';
   renderRT();
 }
 
@@ -2375,7 +2375,7 @@ function _mySlotRowHtml(s) {
     const sideBtn = (side, label) => {
       const on = curSide === side;
       return `<button type="button" class="my-row-side px-1.5 py-0.5 ${on ? (side === 'staging' ? 'bg-amber-400 text-white' : 'bg-teal-600 text-white') : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'}"
-        data-skill="${esc(s.skill_name)}" data-side="${side}" title="pin 到 ${label}">${label}</button>`;
+        data-skill="${esc(s.skill_name)}" data-side="${side}" title="pin к ${label}">${label}</button>`;
     };
     sideCtl = `<div class="inline-flex rounded-md ring-1 ring-slate-200 dark:ring-slate-700 overflow-hidden text-[10px]">${sideBtn('main', 'main')}${sideBtn('staging', 'staging')}</div>`;
   } else {
@@ -2383,13 +2383,13 @@ function _mySlotRowHtml(s) {
   }
   let starBtn;
   if (locked) {
-    starBtn = `<span class="inline-flex items-center justify-center w-7 h-7 text-amber-400 dark:text-amber-300 opacity-70" title="admin/全局 pin，不可取消">${_myStarSvg(true)}</span>`;
+    starBtn = `<span class="inline-flex items-center justify-center w-7 h-7 text-amber-400 dark:text-amber-300 opacity-70" title="pin админа/глобальный, снять нельзя">${_myStarSvg(true)}</span>`;
   } else if (pinned) {
     starBtn = `<button type="button" class="my-row-unpin inline-flex items-center justify-center w-7 h-7 rounded-md text-amber-400 dark:text-amber-300 hover:text-amber-500 hover:bg-slate-50 dark:hover:bg-slate-800"
-      data-skill="${esc(s.skill_name)}" title="已 pin · 点击取消" aria-label="取消 pin">${_myStarSvg(true)}</button>`;
+      data-skill="${esc(s.skill_name)}" title="pin установлен · кликните, чтобы снять" aria-label="снять pin">${_myStarSvg(true)}</button>`;
   } else {
     starBtn = `<button type="button" class="my-row-pin inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-300 dark:text-slate-400 hover:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-      data-skill="${esc(s.skill_name)}" data-side="${esc(curSide)}" title="未 pin · 点击 pin 到当前 side" aria-label="pin">${_myStarSvg(false)}</button>`;
+      data-skill="${esc(s.skill_name)}" data-side="${esc(curSide)}" title="без pin · кликните, чтобы запинить на текущий side" aria-label="pin">${_myStarSvg(false)}</button>`;
   }
   const rank = s.rank != null
     ? `<span class="text-[10px] text-slate-400 tabular-nums shrink-0">#${s.rank}</span>`
@@ -2404,11 +2404,11 @@ function _mySlotRowHtml(s) {
       </div>
       <div class="mt-1 flex items-center gap-1.5 flex-wrap">${mySourceBadge(s, true)}</div>
     </div>
-    <span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 tabular-nums">我触发 ${s.my_triggers ?? 0} 次</span>
+    <span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 tabular-nums">Мои срабатывания: ${s.my_triggers ?? 0}</span>
     <div class="shrink-0 flex items-center gap-1.5">
       ${sideCtl}
       ${starBtn}
-      ${!pinned ? `<button type="button" class="my-pref text-[11px] px-1.5 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-rose-600 dark:text-rose-300" data-skill="${esc(s.skill_name)}" data-act="block" title="不再推送">✕</button>` : ''}
+      ${!pinned ? `<button type="button" class="my-pref text-[11px] px-1.5 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-rose-600 dark:text-rose-300" data-skill="${esc(s.skill_name)}" data-act="block" title="больше не отправлять">✕</button>` : ''}
     </div>
   </div>`;
 }
@@ -2433,14 +2433,14 @@ function renderMySlots() {
   if (sum) {
     const srv = _myServerPushed || _myServerQueue.length || _myServerPushDefault;
     sum.textContent = q
-      ? `匹配 ${list.length} / ${_mySlotsAll.length} · 已装 ${_mySlotsAll.length} / 服务器 ${srv}`
-      : `已装 ${_mySlotsAll.length} · 服务器推送 ${srv}`;
+      ? `Совпадений ${list.length} / ${_mySlotsAll.length} · установлено ${_mySlotsAll.length} / сервер ${srv}`
+      : `Установлено ${_mySlotsAll.length} · сервер отправляет ${srv}`;
   }
   const box = document.getElementById('my-slots');
   if (box) {
-    let empty = '暂无已安装 skill';
-    if (q) empty = '无匹配技能';
-    else if (_myTotalSlots === 0) empty = '安装个数为 0：服务器仍可能推送，但本机不装 harness';
+    let empty = 'Установленных навыков пока нет';
+    if (q) empty = 'Нет подходящих навыков';
+    else if (_myTotalSlots === 0) empty = 'Установлено 0: сервер может отправлять, но на этой машине ничего не ставится';
     box.innerHTML = list.map(_mySlotRowHtml).join('')
       || `<span class="text-slate-400">${empty}</span>`;
   }
@@ -2459,7 +2459,7 @@ function syncPushStepper(push) {
     val.min = '0';
     if (document.activeElement !== val) val.value = String(n);
   }
-  if (unit) unit.textContent = n === 0 ? '个（不安装）' : '个 SKILL';
+  if (unit) unit.textContent = n === 0 ? 'шт. (без установки)' : 'навыка';
   if (up) up.disabled = n >= _myServerPushDefault;
   if (down) down.disabled = n <= 0;
   return n;
@@ -2482,10 +2482,10 @@ function applyMyPrefForm(st) {
   const maxLabel = document.getElementById('my-push-max-label');
   const take = st.take_n != null ? st.take_n : (st.push_count != null ? st.push_count : max);
   syncPushStepper(take);
-  if (maxLabel) maxLabel.textContent = `服务器 skill_slots=${max} · client 截取安装`;
+  if (maxLabel) maxLabel.textContent = `сервер skill_slots=${max} · клиент устанавливает первые N`;
   const step = document.getElementById('my-push-step');
   if (step) {
-    step.title = `client 从服务器推送队列截取前 N 个安装到 harness（上限=服务器 skill_slots ${max}；0=不安装）`;
+    step.title = `клиент берёт первые N из очереди сервера и устанавливает в harness (максимум = skill_slots сервера ${max}; 0 = не устанавливать)`;
   }
 }
 
@@ -2503,11 +2503,11 @@ async function saveMyPrefs(partial) {
     applyMyPrefForm(saved);
     applyTakeNToSlots(n);
     if (msg) {
-      msg.textContent = n === 0 ? '已保存：不安装' : '已保存';
+      msg.textContent = n === 0 ? 'Сохранено: без установки' : 'Сохранено';
       msg.className = 'text-[11px] text-emerald-600 dark:text-emerald-300';
     }
   } catch (err) {
-    if (msg) { msg.textContent = err.message || '保存失败'; msg.className = 'text-[11px] text-rose-600 dark:text-rose-300'; }
+    if (msg) { msg.textContent = err.message || 'Не удалось сохранить'; msg.className = 'text-[11px] text-rose-600 dark:text-rose-300'; }
   } finally {
     _myPrefSaving = false;
   }
@@ -2546,11 +2546,11 @@ async function loadMy() {
   applyTakeNToSlots(take);
   document.getElementById('my-blocked').innerHTML = _myBlocked.map(b => `
     <span class="inline-flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 ring-1 ring-rose-200 dark:ring-rose-800">${esc(b.skill_name)}
-      <button class="my-pref font-medium" data-skill="${esc(b.skill_name)}" data-act="clear">恢复</button></span>`).join('')
-    || '<span class="text-[11px] text-slate-400">无</span>';
+      <button class="my-pref font-medium" data-skill="${esc(b.skill_name)}" data-act="clear">Восстановить</button></span>`).join('')
+    || '<span class="text-[11px] text-slate-400">нет</span>';
   const st = ct.steps;
   document.getElementById('my-steps').innerHTML =
-    [['轨迹', st.trajs], ['原子', st.atoms], ['被采纳', st.adopted_atoms], ['进入 skill', st.skills]]
+    [['Траектории', st.trajs], ['Атомы', st.atoms], ['Принято', st.adopted_atoms], ['В навыках', st.skills]]
       .map(([k, v], i) => `${i ? '<span class="text-slate-300 dark:text-slate-400 text-xs">→</span>' : ''}
         <div class="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 ring-1 ring-slate-100 dark:ring-slate-800 text-center min-w-[4.5rem]">
           <div class="text-base font-semibold tabular-nums leading-tight">${v}</div><div class="text-[10px] text-slate-400">${k}</div></div>`).join('');
@@ -2612,7 +2612,7 @@ document.getElementById('trigger-rate-toggle')?.addEventListener('click', () => 
   if (!body) return;
   const open = body.classList.toggle('hidden') === false;
   if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  if (chev) chev.textContent = open ? '▼ 收起' : '▶ 展开';
+  if (chev) chev.textContent = open ? '▼ Свернуть' : '▶ Развернуть';
 });
 document.getElementById('skills-q')?.addEventListener('input', e => {
   skillsQ = e.target.value;
@@ -2689,18 +2689,18 @@ async function loadAdmin() {
   ]);
   document.getElementById('admin-gpins').innerHTML = um.global_pinned.map(g => `
     <span class="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300">${g}
-      <button class="gpin-del font-bold" data-skill="${g}" title="移除全局 pin">✕</button></span>`).join('') || '<span class="text-slate-400">无</span>';
+      <button class="gpin-del font-bold" data-skill="${g}" title="Убрать глобальный pin">✕</button></span>`).join('') || '<span class="text-slate-400">нет</span>';
   rows('admin-users-body', um.users.map(u => {
     const pauseDetail = [u.ingest_paused_at, u.ingest_paused_by, u.ingest_pause_reason]
       .filter(Boolean).join(' · ');
     const ingestState = u.ingest_paused
-      ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300" title="${esc(pauseDetail)}">已暂停</span>`
-      : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300">处理中</span>';
+      ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300" title="${esc(pauseDetail)}">приостановлен</span>`
+      : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300">обрабатывается</span>';
     const cur = u.current_slots != null ? u.current_slots : '—';
     const stg = u.staging_slots != null ? u.staging_slots : '—';
     return `<tr>
       <td class="py-2 font-medium">${esc(u.user)}</td>
-      <td>${u.client_version ? esc(u.client_version) : '<span class="text-slate-300 dark:text-slate-400">未上报</span>'}</td>
+      <td>${u.client_version ? esc(u.client_version) : '<span class="text-slate-300 dark:text-slate-400">не сообщалась</span>'}</td>
       <td class="text-right tabular-nums">${cur}</td>
       <td class="text-right tabular-nums ${u.staging_slots ? 'text-amber-700 dark:text-amber-300' : ''}">${stg}</td>
       <td class="text-right tabular-nums">${u.rate === null ? '—' : pctf(u.rate)}</td>
@@ -2708,12 +2708,12 @@ async function loadAdmin() {
       <td class="pl-6">${ingestState}</td>
       <td class="pl-6">${u.stale_advice.map(a => `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300 mr-2">${esc(a.skill)}</span>`).join('') || '<span class="text-slate-300 dark:text-slate-400">—</span>'}</td>
       <td class="text-right whitespace-nowrap">
-        <button class="adm-ingest text-[11px] px-2 py-0.5 rounded ring-1 ${u.ingest_paused ? 'ring-emerald-200 dark:ring-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950' : 'ring-amber-200 dark:ring-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950'}" data-client-id="${esc(u.client_id)}" data-paused="${u.ingest_paused ? '1' : '0'}">${u.ingest_paused ? '恢复轨迹' : '暂停轨迹'}</button>
-        <button class="adm-cfg text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 ml-1" data-user="${esc(u.user)}">配置…</button>
+        <button class="adm-ingest text-[11px] px-2 py-0.5 rounded ring-1 ${u.ingest_paused ? 'ring-emerald-200 dark:ring-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950' : 'ring-amber-200 dark:ring-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950'}" data-client-id="${esc(u.client_id)}" data-paused="${u.ingest_paused ? '1' : '0'}">${u.ingest_paused ? 'Возобновить траектории' : 'Приостановить траектории'}</button>
+        <button class="adm-cfg text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 ml-1" data-user="${esc(u.user)}">Настроить…</button>
       </td></tr>`;
   }).join(''),
-    '暂无 client');
-  const ST = { active: ['在役', 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300'], canary: ['灰度中', 'bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300'], retired: ['已下线', 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300'] };
+    'Клиентов пока нет');
+  const ST = { active: ['в работе', 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300'], canary: ['canary', 'bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300'], retired: ['выведен', 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300'] };
   rows('admin-skills-body', sk.skills.map(s => {
     const [label, cls] = ST[s.state];
     return `<tr><td class="py-2 font-medium">${s.name}</td>
@@ -2721,11 +2721,11 @@ async function loadAdmin() {
       <td class="text-right tabular-nums">${s.usage_30d}</td>
       <td class="text-right">
         ${s.state === 'retired'
-          ? `<button class="adm-life text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800" data-skill="${s.name}" data-act="unretire">恢复在役</button>
-             <button class="adm-life text-[11px] px-2 py-0.5 rounded ring-1 ring-rose-200 dark:ring-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950 ml-1" data-skill="${s.name}" data-act="delete">删除…</button>`
-          : `<button class="adm-life text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800" data-skill="${s.name}" data-act="retire">下线</button>`}
+          ? `<button class="adm-life text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800" data-skill="${s.name}" data-act="unretire">Вернуть в работу</button>
+             <button class="adm-life text-[11px] px-2 py-0.5 rounded ring-1 ring-rose-200 dark:ring-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950 ml-1" data-skill="${s.name}" data-act="delete">Удалить…</button>`
+          : `<button class="adm-life text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800" data-skill="${s.name}" data-act="retire">Вывести</button>`}
       </td></tr>`;
-  }).join(''), '暂无 skill');
+  }).join(''), 'Навыков пока нет');
 }
 async function openAdminDrawer(user) {
   const d = document.getElementById('admin-drawer');
@@ -2749,26 +2749,26 @@ async function openAdminDrawer(user) {
           <button class="adm-side px-2 py-0.5 ${s.side === 'staging' ? 'bg-teal-600 text-white' : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'}" data-user="${esc(user)}" data-skill="${esc(s.skill_name)}" data-side="staging">staging</button>
         </div>` : ''}
     </div>`).join('')
-    || '<span class="text-[11px] text-slate-400">暂无当前推送记录</span>';
+    || '<span class="text-[11px] text-slate-400">Текущих отправок пока нет</span>';
   d.classList.remove('hidden');
   d.innerHTML = `<div class="flex items-baseline justify-between">
-      <h3 class="font-medium text-[12.5px]">${esc(user)} 的当前推送 <span class="text-[10.5px] text-slate-400 font-normal ml-1">${(assign.slots || []).length} 槽 · pinned=${p.effective.pinned.length} blocked=${p.effective.blocked.length}</span></h3>
+      <h3 class="font-medium text-[12.5px]">${esc(user)} · текущие отправки <span class="text-[10.5px] text-slate-400 font-normal ml-1">${(assign.slots || []).length} слотов · pinned=${p.effective.pinned.length} blocked=${p.effective.blocked.length}</span></h3>
       <div class="flex items-center gap-2">
-        <button class="adm-history-toggle text-[11px] text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950 px-1.5 rounded" data-user="${esc(user)}" aria-expanded="false">历史曝光</button>
-        <button id="adm-drawer-x" class="text-[11px] text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-950 px-1.5 rounded">收起</button>
+        <button class="adm-history-toggle text-[11px] text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950 px-1.5 rounded" data-user="${esc(user)}" aria-expanded="false">История показов</button>
+        <button id="adm-drawer-x" class="text-[11px] text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-950 px-1.5 rounded">Свернуть</button>
       </div></div>
     <div class="mt-2 space-y-1.5 max-h-72 overflow-y-auto">${slotRows}</div>
     <div id="adm-history-panel" data-user="${esc(user)}" class="hidden mt-3 pt-3 border-t border-slate-200 dark:border-slate-700"></div>
     <div class="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700">
-      <div class="text-[11px] text-slate-400 mb-1.5">偏好（pin / 屏蔽）</div>
+      <div class="text-[11px] text-slate-400 mb-1.5">Предпочтения (pin / блокировка)</div>
       <div class="flex flex-wrap gap-1.5">${p.prefs.map(r => `
       <span class="inline-flex items-center gap-1 text-[10.5px] px-2 py-1 rounded-lg ${r.pref === 'pinned' ? 'bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300' : 'bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300'} ring-1 ring-slate-200 dark:ring-slate-700">
         ${esc(r.skill_name)} <span class="opacity-60">${esc(r.pref)}·${esc(r.set_by)}</span>
-        <button class="adm-pref font-bold" data-user="${esc(user)}" data-skill="${esc(r.skill_name)}" data-act="clear">✕</button></span>`).join('') || '<span class="text-[11px] text-slate-400">无</span>'}</div>
+        <button class="adm-pref font-bold" data-user="${esc(user)}" data-skill="${esc(r.skill_name)}" data-act="clear">✕</button></span>`).join('') || '<span class="text-[11px] text-slate-400">нет</span>'}</div>
       <div class="mt-3 flex gap-2">
-        <input id="adm-skill-in" class="ring-1 ring-slate-200 dark:ring-slate-700 rounded-lg px-2 py-1 outline-none focus:ring-teal-500 font-mono text-[11px] w-36" placeholder="skill 名">
-        <button class="adm-pref px-2 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px]" data-user="${esc(user)}" data-act="pin">代 pin</button>
-        <button class="adm-pref px-2 py-1 rounded-lg ring-1 ring-rose-200 dark:ring-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950 text-[11px]" data-user="${esc(user)}" data-act="block">代屏蔽</button>
+        <input id="adm-skill-in" class="ring-1 ring-slate-200 dark:ring-slate-700 rounded-lg px-2 py-1 outline-none focus:ring-teal-500 font-mono text-[11px] w-36" placeholder="имя навыка">
+        <button class="adm-pref px-2 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px]" data-user="${esc(user)}" data-act="pin">pin за юзера</button>
+        <button class="adm-pref px-2 py-1 rounded-lg ring-1 ring-rose-200 dark:ring-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950 text-[11px]" data-user="${esc(user)}" data-act="block">блок за юзера</button>
       </div>
     </div>`;
 }
@@ -2778,7 +2778,7 @@ async function loadAdminRecommendationHistory(user, offset = 0) {
   if (!panel || panel.dataset.user !== user) return;
   const limit = 20;
   panel.classList.remove('hidden');
-  panel.innerHTML = '<span class="text-[11px] text-slate-400">历史曝光加载中…</span>';
+  panel.innerHTML = '<span class="text-[11px] text-slate-400">Загрузка истории показов…</span>';
   const history = await j(
     '/api/v1/dashboard/admin/user/' + encodeURIComponent(user)
       + '/recommendations?offset=' + offset + '&limit=' + limit,
@@ -2795,15 +2795,15 @@ async function loadAdminRecommendationHistory(user, offset = 0) {
         </div>
       </div>
       <time class="shrink-0 text-[10px] text-slate-400" title="${esc(row.ts)} UTC">${fdate(row.ts)}</time>
-    </div>`).join('') || '<span class="text-[11px] text-slate-400">暂无历史曝光</span>';
+    </div>`).join('') || '<span class="text-[11px] text-slate-400">Истории показов пока нет</span>';
   const exposureCount = (history.exposures || []).length;
   const start = exposureCount ? history.offset + 1 : 0;
   const end = exposureCount ? history.offset + exposureCount : 0;
   panel.innerHTML = `<div class="flex items-baseline justify-between gap-2">
-      <div><span class="text-[11px] text-slate-500 dark:text-slate-400">历史曝光</span><span class="text-[10px] text-slate-400 ml-1">按首次曝光时间倒序 · ${start}-${end}/${history.total}</span></div>
+      <div><span class="text-[11px] text-slate-500 dark:text-slate-400">История показов</span><span class="text-[10px] text-slate-400 ml-1">по времени первого показа, по убыванию · ${start}-${end}/${history.total}</span></div>
       <div class="flex gap-1">
-        <button class="adm-history-page text-[10px] px-1.5 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 ${history.offset > 0 ? 'hover:bg-slate-50 dark:hover:bg-slate-800' : 'text-slate-300 dark:text-slate-400 cursor-not-allowed'}" data-user="${esc(user)}" data-offset="${Math.max(0, history.offset - history.limit)}" ${history.offset > 0 ? '' : 'disabled'}>上一页</button>
-        <button class="adm-history-page text-[10px] px-1.5 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 ${history.has_more ? 'hover:bg-slate-50 dark:hover:bg-slate-800' : 'text-slate-300 dark:text-slate-400 cursor-not-allowed'}" data-user="${esc(user)}" data-offset="${history.offset + history.limit}" ${history.has_more ? '' : 'disabled'}>下一页</button>
+        <button class="adm-history-page text-[10px] px-1.5 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 ${history.offset > 0 ? 'hover:bg-slate-50 dark:hover:bg-slate-800' : 'text-slate-300 dark:text-slate-400 cursor-not-allowed'}" data-user="${esc(user)}" data-offset="${Math.max(0, history.offset - history.limit)}" ${history.offset > 0 ? '' : 'disabled'}>Назад</button>
+        <button class="adm-history-page text-[10px] px-1.5 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 ${history.has_more ? 'hover:bg-slate-50 dark:hover:bg-slate-800' : 'text-slate-300 dark:text-slate-400 cursor-not-allowed'}" data-user="${esc(user)}" data-offset="${history.offset + history.limit}" ${history.has_more ? '' : 'disabled'}>Вперёд</button>
       </div>
     </div>
     <div class="mt-2 space-y-1.5 max-h-72 overflow-y-auto">${exposureRows}</div>`;
@@ -2815,10 +2815,10 @@ document.addEventListener('click', async e => {
     const nextPaused = !paused;
     let reason = '';
     if (nextPaused) {
-      const entered = prompt('暂停后仍会接收并保存轨迹，恢复后自动补处理。可填写暂停原因：', '');
+      const entered = prompt('После приостановки траектории по-прежнему принимаются и сохраняются, после возобновления обрабатываются автоматически. Можно указать причину: ', '');
       if (entered === null) return;
       reason = entered.trim();
-    } else if (!confirm('恢复该用户的轨迹处理？暂停期间积压的轨迹将在下一轮自动处理。')) {
+    } else if (!confirm('Возобновить обработку траекторий этого пользователя? Накопленные за паузу траектории будут обработаны автоматически на следующем проходе.')) {
       return;
     }
     try {
@@ -2840,7 +2840,7 @@ document.addEventListener('click', async e => {
     if (!panel) return;
     const opening = panel.classList.contains('hidden');
     historyToggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
-    historyToggle.textContent = opening ? '收起历史' : '历史曝光';
+    historyToggle.textContent = opening ? 'Свернуть историю' : 'История показов';
     if (opening) loadAdminRecommendationHistory(historyToggle.dataset.user).catch(err => alert(err.message));
     else panel.classList.add('hidden');
     return;
@@ -2903,7 +2903,7 @@ document.addEventListener('click', async e => {
     const name = lf.dataset.skill, act = lf.dataset.act;
     try {
       if (act === 'delete') {
-        const typed = prompt(`删除不可逆：skill 目录与 git 历史将被移除。\n请输入 skill 名确认: ${name}`);
+        const typed = prompt(`Удаление необратимо: каталог навыка и git-история будут удалены.\nВведите имя навыка для подтверждения: ${name}`);
         if (typed === null) return;
         await jpost('/api/v1/dashboard/admin/skill/' + encodeURIComponent(name), { confirm_name: typed }, 'DELETE');
       } else {
@@ -2932,11 +2932,11 @@ async function cfgAction(endpoint) {
   res.className = 'text-[12.5px] text-slate-500 dark:text-slate-400'; res.textContent = '…';
   try {
     const r = await jpost('/api/v1/dashboard/admin/config/' + endpoint, { raw: document.getElementById('cfg-editor').value });
-    if (endpoint === 'validate') { res.className = 'text-[12.5px] text-emerald-700 dark:text-emerald-300'; res.textContent = '✓ 校验通过'; }
+    if (endpoint === 'validate') { res.className = 'text-[12.5px] text-emerald-700 dark:text-emerald-300'; res.textContent = '✓ Проверка пройдена'; }
     else {
       res.className = 'text-[12.5px] text-emerald-700 dark:text-emerald-300';
-      res.textContent = `✓ 已生效 ${r.hot_reloaded.join('/') || '无变更'}` +
-        (r.needs_restart.length ? `;⚠ ${r.needs_restart.join('/')} 段需重启 serve` : '');
+      res.textContent = `✓ Применено ${r.hot_reloaded.join('/') || 'без изменений'}` +
+        (r.needs_restart.length ? `;⚠ ${r.needs_restart.join('/')} — нужна перезагрузка serve` : '');
       if (r.needs_restart.length) res.className = 'text-[12.5px] text-amber-700 dark:text-amber-300';
     }
   } catch (err) { res.className = 'text-[12.5px] text-rose-600 dark:text-rose-300'; res.textContent = '✗ ' + err.message; }
@@ -2946,8 +2946,8 @@ document.getElementById('cfg-reload').addEventListener('click', () => cfgAction(
 
 // ── 单人控制台蒸馏模式 ───────────────────────────────────────────
 const distillationUrl = '/api/v1/dashboard/distillation';
-const distillationModes = { auto: '自动蒸馏', create_one: '新建指定技能', update_only: '更新指定技能' };
-const distillationPhases = { draining: '正在等待在途任务完成…', stopping: '正在停止旧任务…', applying: '正在应用配置…', starting: '正在启动蒸馏…' };
+const distillationModes = { auto: 'Автодистилляция', create_one: 'Создать указанный навык', update_only: 'Обновить указанный навык' };
+const distillationPhases = { draining: 'Ожидаем завершения текущих задач…', stopping: 'Останавливаем старые задачи…', applying: 'Применяем настройки…', starting: 'Запускаем дистилляцию…' };
 const distillationEl = name => document.getElementById('distillation-' + name);
 const distillationForm = distillationEl('form');
 let distillationState = null;
@@ -2988,15 +2988,15 @@ function searchDistillationSkills() {
   const hint = distillationEl('search-status');
   const options = distillationEl('options');
   options.replaceChildren();
-  hint.textContent = '正在搜索技能…';
+  hint.textContent = 'Ищем навыки…';
   const query = new URLSearchParams({ q: input.value.trim() });
   fetch(distillationUrl + '/skills?' + query, { signal: request.signal, cache: 'no-store' })
     .then(async response => {
-      if (!response.ok) throw new Error('技能列表暂不可用');
+      if (!response.ok) throw new Error('Список навыков временно недоступен');
       const data = await response.json();
       if (request.signal.aborted) return;
       options.replaceChildren(...data.skills.map(name => new Option(name, name)));
-      hint.textContent = data.has_more ? '继续输入以缩小搜索范围。' : data.skills.length ? '' : '未找到匹配的本地技能。';
+      hint.textContent = data.has_more ? 'Продолжайте ввод, чтобы сузить поиск.' : data.skills.length ? '' : 'Подходящих локальных навыков не найдено.';
     })
     .catch(error => {
       if (!request.signal.aborted) hint.textContent = error.message;
@@ -3012,10 +3012,10 @@ async function refreshDistillation(resetForm) {
   const response = await fetch(distillationUrl, { cache: 'no-store' });
   if (session !== distillationSession || request !== distillationStatusRequest) return;
   if (response.status === 404) {
-    distillationEl('access').textContent = '蒸馏模式仅在单人原生模式下可用。';
+    distillationEl('access').textContent = 'Режим дистилляции доступен только в одиночном нативном режиме.';
     return;
   }
-  if (!response.ok) throw new Error('无法读取蒸馏状态，请刷新页面重试');
+  if (!response.ok) throw new Error('Не удалось прочитать статус дистилляции, обновите страницу и повторите');
   const status = await response.json();
   if (session !== distillationSession || request !== distillationStatusRequest) return;
   distillationState = status;
@@ -3040,16 +3040,16 @@ async function refreshDistillation(resetForm) {
   cancel.disabled = status.phase !== 'draining';
   if (phaseText) {
     const waiting = status.phase === 'draining' && status.waiting?.length
-      ? ' 正在等待：' + status.waiting.join('、') : '';
+      ? ' · ожидают: ' + status.waiting.join(', ') : '';
     distillationProgress(phaseText + waiting);
     if (location.hash === '#distillation') {
       distillationPoll = setTimeout(() => refreshDistillation(false).catch(showDistillationError), 750);
     }
   } else if (status.phase === 'failed') {
-    distillationProgress('切换失败 · ' + status.error, true);
+    distillationProgress('Переключение не удалось · ' + status.error, true);
   } else {
-    const message = status.phase === 'ready' ? '蒸馏已按当前模式启动。'
-      : status.phase === 'cancelled' ? '已取消切换，后台继续按当前模式处理。' : '';
+    const message = status.phase === 'ready' ? 'Дистилляция запущена в текущем режиме.'
+      : status.phase === 'cancelled' ? 'Переключение отменено, фон продолжает работу в текущем режиме.' : '';
     distillationProgress(message);
   }
 }
@@ -3076,7 +3076,7 @@ function onDistillationIdentity(admin) {
   distillationEl('current').classList.add('hidden');
   distillationForm.classList.add('hidden');
   distillationEl('access').classList.remove('hidden');
-  distillationEl('access').textContent = admin ? '正在加载蒸馏模式…' : '请以管理员身份登录。';
+  distillationEl('access').textContent = admin ? 'Загружаем режим дистилляции…' : 'Войдите как администратор.';
   if (admin) refreshDistillation(true).catch(showDistillationError);
 }
 
@@ -3134,7 +3134,7 @@ distillationForm.addEventListener('submit', async event => {
   distillationStatusRequest += 1;
   clearTimeout(distillationPoll);
   setDistillationBusy(true);
-  distillationProgress('正在提交蒸馏配置…');
+  distillationProgress('Отправляем настройки дистилляции…');
   try {
     const response = await fetch(distillationUrl, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
@@ -3143,7 +3143,7 @@ distillationForm.addEventListener('submit', async event => {
     if (session !== distillationSession) return;
     if (!response.ok) {
       const detail = Array.isArray(data.detail) ? data.detail[0]?.msg : data.detail;
-      throw new Error(detail || '无法应用蒸馏模式');
+      throw new Error(detail || 'Не удалось применить режим дистилляции');
     }
     distillationSubmitting = false;
     await refreshDistillation(false);
@@ -3162,32 +3162,32 @@ initIdent().catch(console.error);
 // ── 事件语义渲染:铃铛/toast/世界消息共用同一措辞口径 ──────────────
 const BAND_CLS = { '好评': 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300', '差劲': 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300', '一般': 'bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300' };
 const CANARY_TXT = {
-  promoted: ['晋升', 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300'],
-  rejected: ['回滚', 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300'],
-  timeout_discarded: ['超时丢弃', 'bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300'],
+  promoted: ['Повышен', 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300'],
+  rejected: ['Откачен', 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300'],
+  timeout_discarded: ['Сброшен (таймаут)', 'bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300'],
 };
 function evParts(ev) {
   const p = ev.payload || {};
   const chip = `<span class="skill-jump px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 text-[11px] font-medium cursor-pointer" data-skill="${esc(ev.skill)}">${esc(ev.skill)}</span>`;
   if (ev.kind === 'feedback') {
     const badge = `<span class="px-1.5 py-0.5 rounded text-[10px] font-medium ${BAND_CLS[p.band] || BAND_CLS['一般']}">${esc(p.band || '')}</span>`;
-    return { html: `${esc(ev.actor || '匿名')} 触发了 ${chip} ${badge} <span class="text-slate-400">均分 ${esc(p.score_avg)} · ${esc(p.n_atoms)} 原子</span>`,
-             plain: `${ev.actor || '匿名'} 触发了 ${ev.skill}:${p.band}(均分 ${p.score_avg})` };
+    return { html: `${esc(ev.actor || 'Аноним')} сработал на ${chip} ${badge} <span class="text-slate-400">сред. ${esc(p.score_avg)} · атомов ${esc(p.n_atoms)}</span>`,
+             plain: `${ev.actor || 'Аноним'} сработал на ${ev.skill}:${p.band} (сред. ${p.score_avg})` };
   }
   if (ev.kind === 'push_edit') {
-    const diff = p.ref_sha ? ` <a href="javascript:void(0)" class="ev-diff text-teal-700 dark:text-teal-300 underline decoration-teal-200 dark:decoration-teal-800 underline-offset-2" data-skill="${esc(ev.skill)}" data-sha="${esc(p.ref_sha)}">看 diff</a>` : '';
-    return { html: `${esc(ev.actor)} 手改了 ${chip} <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300">修改意见</span> <span class="text-slate-400">${esc(p.branch || '')}</span>${diff}`,
-             plain: `${ev.actor} 对 ${ev.skill} 提交了修改意见` };
+    const diff = p.ref_sha ? ` <a href="javascript:void(0)" class="ev-diff text-teal-700 dark:text-teal-300 underline decoration-teal-200 dark:decoration-teal-800 underline-offset-2" data-skill="${esc(ev.skill)}" data-sha="${esc(p.ref_sha)}">смотреть diff</a>` : '';
+    return { html: `${esc(ev.actor)} правил ${chip} вручную <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300">правки</span> <span class="text-slate-400">${esc(p.branch || '')}</span>${diff}`,
+             plain: `${ev.actor} отправил правки к ${ev.skill}` };
   }
   if (ev.kind === 'canary') {
     const [t, cls] = CANARY_TXT[p.action] || [p.action, 'bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300'];
-    return { html: `${chip} 灰度裁决 <span class="px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}">${esc(t)}</span> <span class="text-slate-400">staging ${esc(p.staging_avg)} vs main ${esc(p.main_avg)}</span>`,
-             plain: `${ev.skill} 灰度${t}` };
+    return { html: `${chip} · canary-решение <span class="px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}">${esc(t)}</span> <span class="text-slate-400">staging ${esc(p.staging_avg)} vs main ${esc(p.main_avg)}</span>`,
+             plain: `${ev.skill} · canary: ${t}` };
   }
   if (ev.kind === 'pin') {
-    const tgt = p.scope === 'global' ? '全局' : (p.target_user && p.target_user !== ev.actor ? `给 ${p.target_user}` : '');
-    return { html: `${esc(ev.actor)} pin 了 ${chip} <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300">pin${tgt ? '·' + esc(tgt) : ''}</span>`,
-             plain: `${ev.actor} pin 了 ${ev.skill}${tgt ? '(' + tgt + ')' : ''}` };
+    const tgt = p.scope === 'global' ? 'глобально' : (p.target_user && p.target_user !== ev.actor ? `для ${p.target_user}` : '');
+    return { html: `${esc(ev.actor)} запинил ${chip} <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300">pin${tgt ? '·' + esc(tgt) : ''}</span>`,
+             plain: `${ev.actor} запинил ${ev.skill}${tgt ? '(' + tgt + ')' : ''}` };
   }
   return { html: esc(ev.kind), plain: ev.kind };
 }
@@ -3195,9 +3195,9 @@ function evParts(ev) {
 const evDate = ev => new Date(String(ev.ts || '').replace(' ', 'T') + 'Z');
 function relTime(ev) {
   const m = Math.max(0, (Date.now() - evDate(ev).getTime()) / 60000);
-  if (m < 1) return '刚刚';
-  if (m < 60) return Math.floor(m) + ' 分钟前';
-  if (m < 1440) return Math.floor(m / 60) + ' 小时前';
+  if (m < 1) return 'только что';
+  if (m < 60) return Math.floor(m) + ' мин назад';
+  if (m < 1440) return Math.floor(m / 60) + ' ч назад';
   return fdate(evDate(ev).toISOString());
 }
 
@@ -3246,18 +3246,18 @@ function toast(ev) {
 function sysNotify(ev) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   if (!document.hidden) return; // 页面在前台时 toast 已足够,不重复打扰
-  const n = new Notification('xskill 控制台', { body: evParts(ev).plain, tag: 'xskill-ev-' + ev.id });
+  const n = new Notification('консоль xskill', { body: evParts(ev).plain, tag: 'xskill-ev-' + ev.id });
   n.onclick = () => { window.focus(); if (ev.skill) location.hash = 'skill/' + encodeURIComponent(ev.skill); n.close(); };
 }
 function updateSysNotifBtn() {
   const b = document.getElementById('bell-sysnotif');
   if (!b) return;
   b.classList.remove('hidden');
-  if (!('Notification' in window)) { b.textContent = '系统通知需 HTTPS 部署'; b.disabled = true; return; }
-  if (Notification.permission === 'granted') { b.textContent = '✓ 系统通知已开启'; b.disabled = true; }
-  else if (Notification.permission === 'denied') { b.textContent = '系统通知被浏览器拒绝'; b.disabled = true; }
+  if (!('Notification' in window)) { b.textContent = 'Системные уведомления требуют HTTPS'; b.disabled = true; return; }
+  if (Notification.permission === 'granted') { b.textContent = '✓ Системные уведомления включены'; b.disabled = true; }
+  else if (Notification.permission === 'denied') { b.textContent = 'Системные уведомления отклонены браузером'; b.disabled = true; }
   else {
-    b.textContent = '开启系统通知'; b.disabled = false;
+    b.textContent = 'Включить системные уведомления'; b.disabled = false;
     b.onclick = () => Notification.requestPermission().then(updateSysNotifBtn);
   }
 }
@@ -3275,7 +3275,7 @@ async function openBell() {
       ${avatar(ev.actor || 'xs', 'sm')}
       <div class="min-w-0 flex-1">${evParts(ev).html}
         <div class="text-[10.5px] text-slate-400 mt-0.5">${relTime(ev)}</div></div>
-    </div>`).join('') || '<div class="text-[11px] text-slate-400 px-1 py-2">还没有通知</div>';
+    </div>`).join('') || '<div class="text-[11px] text-slate-400 px-1 py-2">Уведомлений пока нет</div>';
   const maxId = Math.max(0, ...(d.events || []).map(ev => ev.id));
   if (maxId) {
     await jpost('/api/v1/dashboard/events/read', { last_id: maxId }).catch(() => {});
@@ -3302,7 +3302,7 @@ document.addEventListener('click', async e => {
     await new Promise(r => setTimeout(r, 250));
     const pv = document.getElementById('skill-preview');
     if (pv) {
-      pv.innerHTML = '<span class="text-slate-400 text-xs">加载修改意见 diff…</span>';
+      pv.innerHTML = '<span class="text-slate-400 text-xs">Загрузка diff правок…</span>';
       try {
         const r = await j('api/v1/dashboard/skill/' + encodeURIComponent(ed.dataset.skill) + '/diff?sha=' + encodeURIComponent(ed.dataset.sha));
         pv.innerHTML = renderDiff(r.diff);
@@ -3318,7 +3318,7 @@ function dayLabel(d) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const day = new Date(d); day.setHours(0, 0, 0, 0);
   const diff = Math.round((today - day) / 86400000);
-  return diff <= 0 ? '今天' : diff === 1 ? '昨天' : `${day.getMonth() + 1}-${String(day.getDate()).padStart(2, '0')}`;
+  return diff <= 0 ? 'сегодня' : diff === 1 ? 'вчера' : `${day.getMonth() + 1}-${String(day.getDate()).padStart(2, '0')}`;
 }
 function paintFeedPage() {
   const el = document.getElementById('world-feed');
@@ -3329,7 +3329,7 @@ function paintFeedPage() {
   const up = document.getElementById('feed-up');
   const down = document.getElementById('feed-down');
   if (!pages) {
-    el.innerHTML = '<span class="text-slate-400 text-xs">还没有团队动态</span>';
+    el.innerHTML = '<span class="text-slate-400 text-xs">Событий команды пока нет</span>';
     if (sum) sum.textContent = '';
     if (lab) lab.textContent = '0/0';
     if (up) up.disabled = true;
@@ -3434,7 +3434,7 @@ async function openUserProfile(uid, isRetry) {
   _lastProfileUid = uid;
   const box = document.getElementById('user-profile');
   if (!box) return;
-  box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">加载 ${esc(uid)} 的画像…</div>`;
+  box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">Загрузка профиля ${esc(uid)}…</div>`;
   let d;
   try { d = await j('api/v1/dashboard/user/' + encodeURIComponent(uid) + '/scatter?method=' + SCATTER_METHOD); }
   catch (e) {
@@ -3443,14 +3443,14 @@ async function openUserProfile(uid, isRetry) {
   }
   // #106 端点只读:未物化时返回 pending,显示占位并在 5s 后自动重试一次(不做复杂轮询)。
   if (d && d.status === 'pending') {
-    box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400 text-xs">${esc(uid)} 的画像散点计算中…${isRetry ? '' : '（约几秒后自动刷新）'}</div>`;
+    box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400 text-xs">Пересчёт проекции профиля ${esc(uid)}…${isRetry ? '' : '(обновится через пару секунд)'}</div>`;
     if (!isRetry) setTimeout(() => { if (_lastProfileUid === uid) openUserProfile(uid, true).catch(console.error); }, 5000);
     return;
   }
   if (!(d.points || []).length) {
     box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-      <h2 class="font-semibold text-sm">${esc(uid)} 的兴趣画像</h2>
-      <div class="mt-2 text-xs text-slate-400">${esc(d.note || '暂无可投影的原子')}</div></div>`;
+      <h2 class="font-semibold text-sm">Профиль интересов ${esc(uid)}</h2>
+      <div class="mt-2 text-xs text-slate-400">${esc(d.note || 'Нет атомов для проекции')}</div></div>`;
     return;
   }
   const W = 680, H = 400, pad = 34;
@@ -3483,19 +3483,19 @@ async function openUserProfile(uid, isRetry) {
   const labByCluster = Object.fromEntries((d.clusters || []).map(cl => [cl.cluster, cl.label]));
   const ctEls = (d.centers || []).map(ct => {
     const c = sc(ct), col = CLUSTER_COLORS[ct.cluster % CLUSTER_COLORS.length];
-    const lab = labByCluster[ct.cluster] || `簇 ${ct.cluster}`;
+    const lab = labByCluster[ct.cluster] || `кластер ${ct.cluster}`;
     return `<g class="sc-center">
       <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="11" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="1.5"/>
       <text x="${c.x.toFixed(1)}" y="${(c.y + 4.5).toFixed(1)}" font-size="12" text-anchor="middle">💡</text>
       <text x="${c.x.toFixed(1)}" y="${(c.y + 26).toFixed(1)}" font-size="10.5" font-weight="700" fill="${col}" text-anchor="middle">${esc(lab)}</text>
-      <title>兴趣点 · ${esc(lab)}</title></g>`;
+      <title>Центр интересов · ${esc(lab)}</title></g>`;
   }).join('');
   const skEls = (d.skills || []).map(s => {
     const c = sc(s);
     const short = s.name.length > 14 ? s.name.slice(0, 13) + '…' : s.name;
     const hub = s.source === 'skillhub';         // 三方 skill 区分:琥珀色 ▲ + tooltip 标"第三方"
     const fill = hub ? 'var(--ui-chart-amber)' : 'var(--ui-slate-900)';
-    const tip = `${hub ? '第三方 ' : ''}SKILL:${esc(s.name)} · 触发 ${esc(s.use_count)} 次`;
+    const tip = `${hub ? 'сторонний ' : ''}SKILL: ${esc(s.name)} · срабатываний ${esc(s.use_count)}`;
     return `<g class="skill-jump cursor-pointer" data-skill="${esc(s.name)}">
       <path d="M${c.x.toFixed(1)} ${(c.y - 7).toFixed(1)} l6.2 11 h-12.4 z" fill="${fill}"><title>${tip}</title></path>
       <text x="${c.x.toFixed(1)}" y="${(c.y + 17).toFixed(1)}" font-size="9.5" font-weight="600" fill="var(--ui-slate-700)" text-anchor="middle">SKILL:${esc(short)}</text></g>`;
@@ -3507,18 +3507,18 @@ async function openUserProfile(uid, isRetry) {
     `<button class="scatter-method px-2 py-0.5 rounded-md text-[11px] font-medium ${m === cur ? 'bg-teal-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'}" data-method="${m}">${METHOD_LABEL[m]}</button>`).join('');
   box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
     <div class="flex items-baseline justify-between flex-wrap gap-2">
-      <h2 class="font-semibold text-sm flex items-center gap-2">${avatar(uid)} ${esc(uid)} 的兴趣画像
-        <span class="font-normal text-[11px] text-slate-400">${METHOD_LABEL[cur]} 2D 投影 · 悬停原子预览,点击跳详情</span></h2>
+      <h2 class="font-semibold text-sm flex items-center gap-2">${avatar(uid)} Профиль интересов ${esc(uid)}
+        <span class="font-normal text-[11px] text-slate-400">${METHOD_LABEL[cur]} 2D-проекция · наведение — превью атома, клик — детали</span></h2>
       <div class="flex gap-3 flex-wrap items-center">
         <span class="inline-flex items-center gap-1 ring-1 ring-slate-200 dark:ring-slate-700 rounded-lg px-1 py-0.5">${seg}</span>
         ${legend}
-        <span class="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300"><svg width="11" height="11"><path d="M5.5 1 l4.5 8 h-9 z" fill="var(--ui-slate-900)"/></svg>SKILL:技能名</span></div>
+        <span class="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300"><svg width="11" height="11"><path d="M5.5 1 l4.5 8 h-9 z" fill="var(--ui-slate-900)"/></svg>SKILL: имя навыка</span></div>
     </div>
     <svg viewBox="0 0 ${W} ${H}" class="w-full mt-2" style="max-height:440px" id="scatter-svg">
       <rect x="0" y="0" width="${W}" height="${H}" rx="14" fill="var(--ui-slate-50)"/>
       ${hullEls}${ptEls}${ctEls}${skEls}
     </svg>
-    <div class="text-[10.5px] text-slate-400 mt-1.5">画像更新于 ${fdate(d.updated_at)} · ${d.sampled ? `显示 ${d.shown}/${d.total} 个原子（按兴趣中心分层抽样）` : `${d.points.length} 个原子点`}${(d.skills || []).length ? '' : ' · skill 向量索引缺失,不显示 ▲(不现算)'}</div>
+    <div class="text-[10.5px] text-slate-400 mt-1.5">Профиль обновлён ${fdate(d.updated_at)} · ${d.sampled ? `показано ${d.shown}/${d.total} атомов (стратифицированная выборка по центрам интересов)` : `${d.points.length} точек атомов`}${(d.skills || []).length ? '' : ' · индекс векторов навыков отсутствует, ▲ не показывается'}</div>
   </div>`;
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
@@ -3590,14 +3590,14 @@ async function loadClusterGraph() {
   let g;
   try { g = await j('/api/v1/dashboard/admin/cluster-graph'); }
   catch (e) { el.innerHTML = `<span class="text-slate-400 text-xs">${esc(e.message)}</span>`; return; }
-  if (!(g.nodes || []).length) { el.innerHTML = '<span class="text-slate-400 text-xs">还没有任何用户画像</span>'; return; }
+  if (!(g.nodes || []).length) { el.innerHTML = '<span class="text-slate-400 text-xs">Профилей пользователей пока нет</span>'; return; }
   const W = 680, H = 380;
   forceLayout(g.nodes, g.edges || [], W, H);
   const at = Object.fromEntries(g.nodes.map(nd => [nd.user, nd]));
   const edgeEls = (g.edges || []).map(e2 => {
     const a = at[e2.source], b = at[e2.target];
     const wpx = 1.5 + (e2.sim - g.threshold) / Math.max(0.001, 1 - g.threshold) * 6;
-    const tipTxt = `相似度 ${e2.sim}${e2.common_tags.length ? ' · 共同标签:' + e2.common_tags.join('/') : ''}${e2.common_skills.length ? ' · 共同 skill:' + e2.common_skills.join('/') : ''}`;
+    const tipTxt = `Схожесть ${e2.sim}${e2.common_tags.length ? ' · общие теги:' + e2.common_tags.join('/') : ''}${e2.common_skills.length ? ' · общие навыки:' + e2.common_skills.join('/') : ''}`;
     return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"
       stroke="#5eead4" stroke-width="${wpx.toFixed(1)}" stroke-linecap="round" class="cursor-help"><title>${esc(tipTxt)}</title></line>`;
   }).join('');
@@ -3605,16 +3605,16 @@ async function loadClusterGraph() {
   const nodeEls = g.nodes.map(nd => {
     const r = 10 + Math.sqrt(nd.atoms / maxAtoms) * 14;
     const fill = nd.isolated ? 'var(--ui-chart-cold)' : 'var(--ui-chart-node)';
-    const tipTxt = `${nd.user} · ${nd.atoms} 原子${nd.top_tags.length ? ' · ' + nd.top_tags.join('/') : ''}${nd.isolated ? ' · 冷启动(无相似用户)' : ''}`;
+    const tipTxt = `${nd.user} · ${nd.atoms} атомов${nd.top_tags.length ? ' · ' + nd.top_tags.join('/') : ''}${nd.isolated ? ' · холодный старт (нет похожих пользователей)' : ''}`;
     return `<g class="cg-node cursor-pointer" data-user="${esc(nd.user)}">
       <circle cx="${nd.x.toFixed(1)}" cy="${nd.y.toFixed(1)}" r="${r.toFixed(1)}" fill="${fill}" fill-opacity="0.88"><title>${esc(tipTxt)}</title></circle>
       <text x="${nd.x.toFixed(1)}" y="${(nd.y + 4).toFixed(1)}" font-size="10" fill="#fff" text-anchor="middle" font-weight="600">${esc(String(nd.user).slice(0, 2))}</text>
-      <text x="${nd.x.toFixed(1)}" y="${(nd.y + r + 12).toFixed(1)}" font-size="9.5" fill="${nd.isolated ? 'var(--ui-slate-400)' : 'var(--ui-slate-600)'}" text-anchor="middle">${esc(nd.user)}${nd.isolated ? ' · 冷启动' : ''}</text>
+      <text x="${nd.x.toFixed(1)}" y="${(nd.y + r + 12).toFixed(1)}" font-size="9.5" fill="${nd.isolated ? 'var(--ui-slate-400)' : 'var(--ui-slate-600)'}" text-anchor="middle">${esc(nd.user)}${nd.isolated ? ' · холодный старт' : ''}</text>
     </g>`;
   }).join('');
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full" style="max-height:420px">
     <rect x="0" y="0" width="${W}" height="${H}" rx="14" fill="var(--ui-slate-50)"/>${edgeEls}${nodeEls}</svg>
-    <div class="text-[10.5px] text-slate-400 mt-1.5">点节点看该用户画像散点 · 边阈值 ${g.threshold}</div>`;
+    <div class="text-[10.5px] text-slate-400 mt-1.5">Клик по узлу — проекция профиля пользователя · порог рёбер ${g.threshold}</div>`;
 }
 document.addEventListener('click', e => {
   const nd = e.target.closest('.cg-node');

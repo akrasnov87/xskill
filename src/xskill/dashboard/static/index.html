@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>xskill 控制台</title>
+<title>консоль xskill</title>
 <script id="theme-init">
 // Apply before styles paint; theme preferences belong to this browser, not an account.
 (() => {
@@ -230,56 +230,56 @@
   <aside class="w-52 shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-700 flex flex-col sticky top-0 h-screen">
     <div class="px-5 pt-5 pb-4 flex items-center gap-2.5">
       <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-teal-500 to-cyan-700 flex items-center justify-center text-white font-bold text-base">x</div>
-      <div><div class="font-bold text-[15px] leading-4 text-slate-900 dark:text-slate-100">xskill</div><div class="text-[10.5px] text-slate-400 mt-0.5">控制台</div></div>
+      <div><div class="font-bold text-[15px] leading-4 text-slate-900 dark:text-slate-100">xskill</div><div class="text-[10.5px] text-slate-400 mt-0.5">консоль</div></div>
     </div>
     <nav class="px-3 space-y-0.5 mt-1 text-[13px]" id="nav">
-      <a href="#overview" data-pg="overview" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="1.5" width="5.4" height="5.4" rx="1.5"/><rect x="9.1" y="1.5" width="5.4" height="5.4" rx="1.5"/><rect x="1.5" y="9.1" width="5.4" height="5.4" rx="1.5"/><rect x="9.1" y="9.1" width="5.4" height="5.4" rx="1.5"/></svg>总览</a>
-      <a href="#skills" data-pg="skills" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5l5.5 3v7l-5.5 3-5.5-3v-7l5.5-3z"/><path d="M2.5 4.5L8 7.5l5.5-3M8 7.5v7"/></svg>技能库</a>
-      <a href="#pipeline" data-pg="pipeline" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="6" width="3.2" height="4" rx="1"/><rect x="6.4" y="6" width="3.2" height="4" rx="1"/><rect x="11.3" y="6" width="3.2" height="4" rx="1"/><path d="M4.7 8h1.7M9.6 8h1.7"/></svg>流水线</a>
-      <a href="#distillation" data-pg="distillation" id="nav-distillation" class="nav-link hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M5 2v4m6 0v4m-5 0v4"/></svg>蒸馏模式</a>
-      <a href="#traj" data-pg="traj" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h9M2 8h12M2 12h7"/><circle cx="13.5" cy="4" r="1.4" fill="currentColor" stroke="none"/></svg>轨迹 &amp; 原子</a>
-      <a href="#users" data-pg="users" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="5.5" cy="5" r="2.4"/><circle cx="11.5" cy="6" r="1.9"/><path d="M1.5 13.5c0-2.4 1.8-4 4-4s4 1.6 4 4M10 13.5c0-1.9 1.3-3.2 3-3.2s3 1.3 3 3.2" transform="scale(0.92)"/></svg>用户 &amp; 画像</a>
-      <a href="#canary" data-pg="canary" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 1.5h4M7 1.5v4.2L3 12a2 2 0 001.8 3h6.4A2 2 0 0013 12L9 5.7V1.5"/><path d="M4.5 10.5h7"/></svg>灰度 Canary</a>
-      <a href="#my" data-pg="my" class="nav-link auth-user hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.2" r="2.7"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/></svg>我的</a>
-      <a href="#admin" data-pg="admin" class="nav-link auth-admin hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5l5.5 2v3.6c0 3.6-2.3 6-5.5 7.4-3.2-1.4-5.5-3.8-5.5-7.4V3.5l5.5-2z"/></svg>管理</a>
-      <a href="#settings" data-pg="settings" class="nav-link auth-admin hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2M3.8 3.8l1.5 1.5M10.7 10.7l1.5 1.5M12.2 3.8l-1.5 1.5M5.3 10.7l-1.5 1.5"/></svg>设置</a>
+      <a href="#overview" data-pg="overview" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="1.5" width="5.4" height="5.4" rx="1.5"/><rect x="9.1" y="1.5" width="5.4" height="5.4" rx="1.5"/><rect x="1.5" y="9.1" width="5.4" height="5.4" rx="1.5"/><rect x="9.1" y="9.1" width="5.4" height="5.4" rx="1.5"/></svg>Обзор</a>
+      <a href="#skills" data-pg="skills" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5l5.5 3v7l-5.5 3-5.5-3v-7l5.5-3z"/><path d="M2.5 4.5L8 7.5l5.5-3M8 7.5v7"/></svg>Библиотека навыков</a>
+      <a href="#pipeline" data-pg="pipeline" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="6" width="3.2" height="4" rx="1"/><rect x="6.4" y="6" width="3.2" height="4" rx="1"/><rect x="11.3" y="6" width="3.2" height="4" rx="1"/><path d="M4.7 8h1.7M9.6 8h1.7"/></svg>Конвейер</a>
+      <a href="#distillation" data-pg="distillation" id="nav-distillation" class="nav-link hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12M5 2v4m6 0v4m-5 0v4"/></svg>Режим дистилляции</a>
+      <a href="#traj" data-pg="traj" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h9M2 8h12M2 12h7"/><circle cx="13.5" cy="4" r="1.4" fill="currentColor" stroke="none"/></svg>Траектории и атомы</a>
+      <a href="#users" data-pg="users" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="5.5" cy="5" r="2.4"/><circle cx="11.5" cy="6" r="1.9"/><path d="M1.5 13.5c0-2.4 1.8-4 4-4s4 1.6 4 4M10 13.5c0-1.9 1.3-3.2 3-3.2s3 1.3 3 3.2" transform="scale(0.92)"/></svg>Пользователи и профили</a>
+      <a href="#canary" data-pg="canary" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 1.5h4M7 1.5v4.2L3 12a2 2 0 001.8 3h6.4A2 2 0 0013 12L9 5.7V1.5"/><path d="M4.5 10.5h7"/></svg>Canary</a>
+      <a href="#my" data-pg="my" class="nav-link auth-user hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.2" r="2.7"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/></svg>Моё</a>
+      <a href="#admin" data-pg="admin" class="nav-link auth-admin hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5l5.5 2v3.6c0 3.6-2.3 6-5.5 7.4-3.2-1.4-5.5-3.8-5.5-7.4V3.5l5.5-2z"/></svg>Управление</a>
+      <a href="#settings" data-pg="settings" class="nav-link auth-admin hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2M3.8 3.8l1.5 1.5M10.7 10.7l1.5 1.5M12.2 3.8l-1.5 1.5M5.3 10.7l-1.5 1.5"/></svg>Настройки</a>
     </nav>
     <div class="mt-auto px-4 py-4 border-t border-slate-100 dark:border-slate-800">
-      <div id="who-anon"><button id="btn-login" class="w-full py-1.5 rounded-lg ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-[12.5px]">登录</button></div>
+      <div id="who-anon"><button id="btn-login" class="w-full py-1.5 rounded-lg ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-[12.5px]">Войти</button></div>
       <div id="who-user" class="hidden flex items-center justify-between gap-2">
         <span class="text-[12.5px] text-slate-700 dark:text-slate-200 truncate"><b id="who-name"></b> <span id="who-role" class="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300"></span></span>
-        <button id="btn-logout" class="text-[11px] text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 px-1.5 py-0.5 rounded">退出</button>
+        <button id="btn-logout" class="text-[11px] text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 px-1.5 py-0.5 rounded">Выйти</button>
       </div>
-      <div class="mt-2 text-[10.5px] text-slate-400">connect --name 后终端打印登录 token</div>
+      <div class="mt-2 text-[10.5px] text-slate-400">токен входа печатается в терминале после connect --name</div>
     </div>
   </aside>
 
   <!-- 主区 -->
   <main class="flex-1 p-7 min-w-0">
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
-      <h1 class="text-xl font-bold tracking-tight shrink-0" id="pgname">总览</h1>
+      <h1 class="text-xl font-bold tracking-tight shrink-0" id="pgname">Обзор</h1>
       <div class="flex items-center flex-wrap gap-3">
-        <div id="theme-toggle" class="theme-toggle" role="group" aria-label="主题">
-          <button type="button" data-theme="light" aria-label="浅色主题" aria-pressed="true" title="浅色主题">
+        <div id="theme-toggle" class="theme-toggle" role="group" aria-label="Тема">
+          <button type="button" data-theme="light" aria-label="Светлая тема" aria-pressed="true" title="Светлая тема">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
           </button>
-          <button type="button" data-theme="dark" aria-label="深色主题" aria-pressed="false" title="深色主题">
+          <button type="button" data-theme="dark" aria-label="Тёмная тема" aria-pressed="false" title="Тёмная тема">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13.1A9 9 0 0 1 10.9 3.1 9 9 0 1 0 20.9 13.1Z"/></svg>
           </button>
         </div>
-        <span class="text-[11px] text-slate-400">指标口径见 docs/dashboard-metrics.md（卡片 ⓘ 同源）</span>
+        <span class="text-[11px] text-slate-400">Определения метрик — docs/dashboard-metrics.md (ⓘ на карточках — тот же источник)</span>
         <!-- P3 全局铃铛:所有页面可见(登录后),未读数轮询 -->
         <div class="relative auth-user hidden" id="bell-wrap">
-          <button id="bell-btn" class="relative w-8 h-8 rounded-lg ring-1 ring-slate-200 dark:ring-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center" title="通知">
+          <button id="bell-btn" class="relative w-8 h-8 rounded-lg ring-1 ring-slate-200 dark:ring-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center" title="Уведомления">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" class="text-slate-600 dark:text-slate-300"><path d="M8 1.8a4.2 4.2 0 00-4.2 4.2c0 3.2-1.3 4.4-1.3 4.4h11s-1.3-1.2-1.3-4.4A4.2 4.2 0 008 1.8z"/><path d="M6.6 13.2a1.5 1.5 0 002.8 0"/></svg>
             <span id="bell-badge" class="hidden rounded-full bg-rose-500 text-white text-[10px] font-semibold text-center px-1"></span>
           </button>
           <div id="bell-dd" class="hidden bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-3">
             <div class="flex items-center justify-between px-1">
-              <span class="text-[12.5px] font-semibold">通知</span>
+              <span class="text-[12.5px] font-semibold">Уведомления</span>
               <button id="bell-sysnotif" class="hidden text-[10.5px] text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 px-1.5 py-0.5 rounded"></button>
             </div>
-            <div id="bell-list" class="mt-2 space-y-1"><span class="text-[11px] text-slate-400 px-1">加载中…</span></div>
+            <div id="bell-list" class="mt-2 space-y-1"><span class="text-[11px] text-slate-400 px-1">Загрузка…</span></div>
           </div>
         </div>
       </div>
@@ -289,63 +289,63 @@
     <div class="sec-page on" id="pg-overview">
       <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 px-5 py-4">
-          <div class="text-[11px] text-slate-400 font-medium">轨迹 <span class="hint" title="registry 中已入库的轨迹行数。">ⓘ</span></div>
+          <div class="text-[11px] text-slate-400 font-medium">Траектории <span class="hint" title="Строки траекторий, принятые в registry.">ⓘ</span></div>
           <div class="mt-1 text-[26px] font-semibold tracking-tight tabular-nums" data-m="overview.trajs">—</div>
         </div>
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 px-5 py-4">
-          <div class="text-[11px] text-slate-400 font-medium">原子 <span class="hint" title="所有轨迹拆出的 AtomTask 总数。">ⓘ</span></div>
+          <div class="text-[11px] text-slate-400 font-medium">Атомы <span class="hint" title="Общее число AtomTask, извлечённых из всех траекторий.">ⓘ</span></div>
           <div class="mt-1 text-[26px] font-semibold tracking-tight tabular-nums" data-m="overview.atoms">—</div>
-          <div class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">单轨迹均 <span class="tabular-nums" data-m="overview.avg_atoms_per_traj">—</span> <span class="hint" title="已成功拆分轨迹的原子数之和 ÷ 已成功拆分轨迹数。">ⓘ</span></div>
+          <div class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">В среднем на траекторию <span class="tabular-nums" data-m="overview.avg_atoms_per_traj">—</span> <span class="hint" title="Сумма атомов успешно разделённых траекторий ÷ число успешно разделённых траекторий.">ⓘ</span></div>
         </div>
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 px-5 py-4">
-          <div class="text-[11px] text-slate-400 font-medium">平均 ux <span class="hint" title="所有轨迹的平均用户体验分（1–10）。">ⓘ</span></div>
+          <div class="text-[11px] text-slate-400 font-medium">Средний ux <span class="hint" title="Средняя UX-оценка по всем траекториям (1–10).">ⓘ</span></div>
           <div class="mt-1 flex items-baseline gap-1"><span class="text-[26px] font-semibold tracking-tight tabular-nums" data-m="overview.avg_ux">—</span><span class="text-xs text-slate-400">/10</span></div>
           <div class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400" data-m="overview.ux_n"></div>
         </div>
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 px-5 py-4">
-          <div class="text-[11px] text-slate-400 font-medium">处理成功率 <span class="hint" title="处理到 done 的轨迹占比。终态口径：done ÷ (done+error+filtered)，在途轨迹不进分母。">ⓘ</span></div>
+          <div class="text-[11px] text-slate-400 font-medium">Доля успешной обработки <span class="hint" title="Доля траекторий, дошедших до done. Итоговое состояние: done ÷ (done+error+filtered), траектории в работе в знаменатель не входят.">ⓘ</span></div>
           <div class="mt-1 text-[26px] font-semibold tracking-tight tabular-nums" data-m="overview.success_rate">—</div>
           <div class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400" data-m="overview.filtered"></div>
         </div>
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 px-5 py-4">
-          <div class="text-[11px] text-slate-400 font-medium">重试率 <span class="hint" title="处理中发生过重试的轨迹占比。">ⓘ</span></div>
+          <div class="text-[11px] text-slate-400 font-medium">Доля повторных попыток <span class="hint" title="Доля траекторий, у которых при обработке случались повторы.">ⓘ</span></div>
           <div class="mt-1 text-[26px] font-semibold tracking-tight tabular-nums" data-m="overview.retry_rate">—</div>
         </div>
       </div>
 
       <div class="grid grid-cols-12 gap-4 mt-4">
         <div class="col-span-12 xl:col-span-7 bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-          <h2 class="font-semibold text-sm">蒸馏管线 <span class="font-normal text-[11px] text-slate-400 ml-2">轨迹状态实时计数</span></h2>
-          <div id="pipe-stages" class="mt-4 flex items-stretch gap-2 overflow-x-auto"><span class="text-slate-400">加载中…</span></div>
+          <h2 class="font-semibold text-sm">Конвейер дистилляции <span class="font-normal text-[11px] text-slate-400 ml-2">Живые счётчики состояний траекторий</span></h2>
+          <div id="pipe-stages" class="mt-4 flex items-stretch gap-2 overflow-x-auto"><span class="text-slate-400">Загрузка…</span></div>
           <div id="pipe-cold"></div>
           <div id="pipe-cands" class="mt-4"></div>
         </div>
         <div class="col-span-12 xl:col-span-5 space-y-4">
           <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-            <h2 class="font-semibold text-sm">关键比率</h2>
+            <h2 class="font-semibold text-sm">Ключевые показатели</h2>
             <div class="mt-3 grid grid-cols-3 gap-3 text-center">
-              <div><div class="text-lg font-semibold tabular-nums" data-m="rates.trigger">—</div><div class="text-[11px] text-slate-400 mt-0.5">推荐触发率 <span class="hint" title="被推荐给用户的 skill 中、随后被实际采用的占比。">ⓘ</span></div></div>
-              <div><div class="text-lg font-semibold tabular-nums" data-m="rates.adoption">—</div><div class="text-[11px] text-slate-400 mt-0.5">原子采纳率 <span class="hint" title="拆出的原子中被聚合进某个 skill 的比例。">ⓘ</span></div></div>
-              <div><div class="text-lg font-semibold tabular-nums" data-m="rates.promotion">—</div><div class="text-[11px] text-slate-400 mt-0.5">canary 晋升率 <span class="hint" title="灰度候选裁决中晋升为正式版的比例 = 晋升 ÷ 已裁决（晋升+拒绝+超时丢弃）。">ⓘ</span></div></div>
+              <div><div class="text-lg font-semibold tabular-nums" data-m="rates.trigger">—</div><div class="text-[11px] text-slate-400 mt-0.5">Частота срабатывания рекомендаций <span class="hint" title="Доля рекомендованных пользователю навыков, которые затем были фактически приняты.">ⓘ</span></div></div>
+              <div><div class="text-lg font-semibold tabular-nums" data-m="rates.adoption">—</div><div class="text-[11px] text-slate-400 mt-0.5">Доля принятия атомов <span class="hint" title="Доля извлечённых атомов, вошедших в состав какого-либо навыка.">ⓘ</span></div></div>
+              <div><div class="text-lg font-semibold tabular-nums" data-m="rates.promotion">—</div><div class="text-[11px] text-slate-400 mt-0.5">Доля повышений canary <span class="hint" title="Доля canary-кандидатов, повышенных до основной версии = повышены ÷ решены (повышены + отклонены + сброшены по таймауту).">ⓘ</span></div></div>
             </div>
           </div>
           <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-            <h2 class="font-semibold text-sm">生态分布 <span class="font-normal text-[11px] text-slate-400 ml-1">按轨迹来源</span></h2>
-            <div id="eco-bars" class="mt-3 space-y-2.5"><span class="text-slate-400">加载中…</span></div>
+            <h2 class="font-semibold text-sm">Распределение по экосистемам <span class="font-normal text-[11px] text-slate-400 ml-1">По источникам траекторий</span></h2>
+            <div id="eco-bars" class="mt-3 space-y-2.5"><span class="text-slate-400">Загрузка…</span></div>
           </div>
           <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-            <h2 class="font-semibold text-sm">用户模型分布</h2>
-            <div id="model-bars" class="mt-3 space-y-2.5"><span class="text-slate-400">加载中…</span></div>
+            <h2 class="font-semibold text-sm">Распределение моделей пользователей</h2>
+            <div id="model-bars" class="mt-3 space-y-2.5"><span class="text-slate-400">Загрузка…</span></div>
           </div>
         </div>
       </div>
 
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
         <div class="flex items-baseline justify-between">
-          <h2 class="font-semibold text-sm">成本 &amp; 用量 <span class="font-normal text-[11px] text-slate-400 ml-2">流水线 LLM/embedding 调用</span></h2>
+          <h2 class="font-semibold text-sm">Затраты и объёмы <span class="font-normal text-[11px] text-slate-400 ml-2">Вызовы LLM/embedding конвейера</span></h2>
           <div class="flex gap-5 text-[11px] text-slate-500 dark:text-slate-400">
-            <span>今日 <b class="text-slate-800 dark:text-slate-100 tabular-nums" data-m="cost.today">—</b></span>
-            <span>累计 <b class="text-slate-800 dark:text-slate-100 tabular-nums" data-m="cost.total">—</b></span>
+            <span>Сегодня <b class="text-slate-800 dark:text-slate-100 tabular-nums" data-m="cost.today">—</b></span>
+            <span>Всего <b class="text-slate-800 dark:text-slate-100 tabular-nums" data-m="cost.total">—</b></span>
             <span>tokens <b class="text-slate-800 dark:text-slate-100 tabular-nums" data-m="cost.tokens">—</b></span>
             <span>calls <b class="text-slate-800 dark:text-slate-100 tabular-nums" data-m="cost.calls">—</b></span>
           </div>
@@ -354,13 +354,13 @@
         <div class="grid grid-cols-12 gap-4 mt-3">
           <div class="col-span-12 md:col-span-7 overflow-x-auto">
             <table class="w-full text-[12.5px]">
-              <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">模型</th><th class="text-right font-medium">tokens</th><th class="text-right font-medium">calls</th><th class="text-right font-medium">成本</th></tr></thead>
-              <tbody id="cost-model-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="4" class="py-2 text-slate-400">加载中…</td></tr></tbody></table>
+              <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Модель</th><th class="text-right font-medium">tokens</th><th class="text-right font-medium">calls</th><th class="text-right font-medium">Стоимость</th></tr></thead>
+              <tbody id="cost-model-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="4" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table>
           </div>
           <div class="col-span-12 md:col-span-5 overflow-x-auto">
             <table class="w-full text-[12.5px]">
-              <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">步骤</th><th class="text-right font-medium">tokens</th><th class="text-right font-medium">成本</th></tr></thead>
-              <tbody id="cost-step-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="3" class="py-2 text-slate-400">加载中…</td></tr></tbody></table>
+              <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Шаг</th><th class="text-right font-medium">tokens</th><th class="text-right font-medium">Стоимость</th></tr></thead>
+              <tbody id="cost-step-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="3" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table>
           </div>
         </div>
       </div>
@@ -370,9 +370,9 @@
     <div class="sec-page" id="pg-skills">
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
         <div class="flex items-baseline justify-between gap-3 flex-wrap">
-          <h2 class="font-semibold text-sm">技能库</h2>
+          <h2 class="font-semibold text-sm">Библиотека навыков</h2>
           <div class="flex items-center gap-2">
-            <input id="skills-q" autocomplete="off" placeholder="检索技能名 / 描述"
+            <input id="skills-q" autocomplete="off" placeholder="Поиск по названию / описанию навыка"
               class="ring-1 ring-slate-200 dark:ring-slate-700 rounded-lg px-2.5 py-1 text-[12px] outline-none focus:ring-teal-500 w-52 bg-white dark:bg-slate-900">
             <span class="text-[11px] text-slate-400" data-m="skills.summary">—</span>
           </div>
@@ -381,24 +381,24 @@
         <table class="w-full mt-2 text-[12.5px]">
           <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800">
             <th class="text-left font-medium py-2 w-8"></th>
-            <th class="text-left font-medium py-2">技能</th><th class="text-left font-medium">状态 <span class="hint" title="baby=cluster 刚建的草稿；main=已正式产出；staging=灰度候选并存。">ⓘ</span></th>
-            <th class="text-left font-medium">描述</th><th class="text-right font-medium">版本</th>
-            <th class="text-right font-medium">候选 <span class="hint" title=".candidates.yml 里待攒分的 atom 数。">ⓘ</span></th></tr></thead>
-          <tbody id="skills-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="6" class="py-2 text-slate-400">加载中…</td></tr></tbody></table>
+            <th class="text-left font-medium py-2">Навык</th><th class="text-left font-medium">Статус <span class="hint" title="baby=черновик, только что созданный cluster; main=официально выпущен; staging=существует как canary-кандидат.">ⓘ</span></th>
+            <th class="text-left font-medium">Описание</th><th class="text-right font-medium">Версия</th>
+            <th class="text-right font-medium">Кандидаты <span class="hint" title="Число атомов в .candidates.yml, ожидающих накопления баллов.">ⓘ</span></th></tr></thead>
+          <tbody id="skills-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="6" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table>
           <div id="skills-pager" class="flex items-center justify-end gap-2 mt-2 text-[11px] text-slate-500 dark:text-slate-400"></div>
         </div>
       </div>
 
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4" id="trigger-rate-card">
         <button type="button" id="trigger-rate-toggle" class="w-full flex items-center justify-between gap-2 text-left" aria-expanded="false">
-          <h2 class="font-semibold text-sm">单 skill 触发率 <span class="font-normal text-[11px] text-slate-400 ml-2">去重 (client, skill) 推荐对 → 之后被采用</span></h2>
-          <span id="trigger-rate-chevron" class="text-[11px] text-slate-400 shrink-0">▶ 展开</span>
+          <h2 class="font-semibold text-sm">Частота срабатывания навыка <span class="font-normal text-[11px] text-slate-400 ml-2">Уникальные пары (client, skill) → затем принятые</span></h2>
+          <span id="trigger-rate-chevron" class="text-[11px] text-slate-400 shrink-0">▶ Развернуть</span>
         </button>
         <div id="trigger-rate-body" class="hidden overflow-x-auto mt-2">
         <table class="w-full text-[12.5px]">
           <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800">
-            <th class="text-left font-medium py-2">技能</th><th class="text-right font-medium">曝光对</th><th class="text-right font-medium">采用对</th><th class="text-right font-medium">触发率</th></tr></thead>
-          <tbody id="trigger-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="4" class="py-2 text-slate-400">加载中…</td></tr></tbody></table>
+            <th class="text-left font-medium py-2">Навык</th><th class="text-right font-medium">Показы</th><th class="text-right font-medium">Принятия</th><th class="text-right font-medium">Частота срабатываний</th></tr></thead>
+          <tbody id="trigger-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="4" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table>
         </div>
       </div>
 
@@ -409,28 +409,28 @@
     <div class="sec-page" id="pg-pipeline">
       <div id="pm-bubbles" class="pm-bubbles"></div>
       <div id="pm-stages" class="pm-stages"></div>
-      <div id="pm-drawer" class="pm-drawer empty ring-1 ring-slate-200 dark:ring-slate-700">点选进行中的任务看实时日志</div>
+      <div id="pm-drawer" class="pm-drawer empty ring-1 ring-slate-200 dark:ring-slate-700">Кликните по задаче в работе, чтобы увидеть живой журнал</div>
     </div>
 
     <!-- ══ 轨迹 & 原子 ══ -->
     <div class="sec-page" id="pg-traj">
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
-        <h2 class="font-semibold text-sm">打开轨迹</h2>
+        <h2 class="font-semibold text-sm">Открыть траекторию</h2>
         <div class="mt-3 flex gap-2.5">
-          <input id="traj-input" class="flex-1 bg-white dark:bg-slate-900 ring-1 ring-slate-200 dark:ring-slate-700 rounded-xl px-3.5 py-2 outline-none focus:ring-teal-500 font-mono text-xs" placeholder="输入 traj_id（文件名去 .md 后缀）——暂无全轨迹列表端点，也可从技能血缘的贡献原子跳转进入">
-          <button id="traj-open" class="px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-medium">打开</button>
+          <input id="traj-input" class="flex-1 bg-white dark:bg-slate-900 ring-1 ring-slate-200 dark:ring-slate-700 rounded-xl px-3.5 py-2 outline-none focus:ring-teal-500 font-mono text-xs" placeholder="Введите traj_id (имя файла без .md) — общего списка траекторий пока нет; можно перейти из атомов-вкладов">
+          <button id="traj-open" class="px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-medium">Открыть</button>
         </div>
       </div>
 
       <div id="traj-detail" class="mt-4"></div>
 
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
-        <h2 class="font-semibold text-sm">生态目录 <span class="font-normal text-[11px] text-slate-400 ml-2">已注册的轨迹来源目录</span></h2>
+        <h2 class="font-semibold text-sm">Каталог экосистем <span class="font-normal text-[11px] text-slate-400 ml-2">Зарегистрированные каталоги источников траекторий</span></h2>
         <div class="overflow-x-auto">
         <table class="w-full mt-2 text-[12.5px]">
           <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800">
-            <th class="text-left font-medium py-2">生态</th><th class="text-right font-medium">轨迹</th><th class="text-right font-medium">已索引</th><th class="text-left font-medium pl-6">路径</th></tr></thead>
-          <tbody id="dirs-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="4" class="py-2 text-slate-400">加载中…</td></tr></tbody></table>
+            <th class="text-left font-medium py-2">Экосистема</th><th class="text-right font-medium">Траектории</th><th class="text-right font-medium">Проиндексировано</th><th class="text-left font-medium pl-6">Путь</th></tr></thead>
+          <tbody id="dirs-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="4" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table>
         </div>
       </div>
     </div>
@@ -439,17 +439,17 @@
     <div class="sec-page" id="pg-users">
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
         <div class="flex items-baseline justify-between">
-          <h2 class="font-semibold text-sm">用户连接状态</h2>
+          <h2 class="font-semibold text-sm">Состояние подключений пользователей</h2>
           <span class="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400"><span class="w-2 h-2 rounded-full bg-emerald-500"></span><span data-m="users.online">—</span></span>
         </div>
         <div id="users-reason"></div>
         <div class="overflow-x-auto">
         <table class="w-full mt-2 text-[12.5px]">
           <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800">
-            <th class="text-left font-medium py-2">用户</th><th class="text-left font-medium">状态</th>
-            <th class="text-left font-medium">上次活跃</th><th class="text-left font-medium">版本 <span class="hint" title="client 上报的 xskill 版本;低于 server 当前版本标‘落后’;空=旧 client 未上报。">ⓘ</span></th><th class="text-right font-medium">轨迹 · 原子</th>
-            <th class="text-left font-medium pl-6">harness</th><th class="text-left font-medium">主力模型</th></tr></thead>
-          <tbody id="ustatus-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="7" class="py-2 text-slate-400">加载中…</td></tr></tbody></table>
+            <th class="text-left font-medium py-2">Пользователь</th><th class="text-left font-medium">Статус</th>
+            <th class="text-left font-medium">Последняя активность</th><th class="text-left font-medium">Версия <span class="hint" title="Версия xskill, о которой сообщил клиент; ниже текущей версии сервера — помечается «отстаёт»; пусто=старый клиент не сообщает.">ⓘ</span></th><th class="text-right font-medium">Траектории · атомы</th>
+            <th class="text-left font-medium pl-6">harness</th><th class="text-left font-medium">Основная модель</th></tr></thead>
+          <tbody id="ustatus-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="7" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table>
         </div>
       </div>
 
@@ -458,10 +458,10 @@
 
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
         <div class="flex items-baseline justify-between">
-          <h2 class="font-semibold text-sm">标签云 / 关键词</h2>
-          <span class="text-[11px] text-slate-400">来自原子 tags 聚合，字号 ∝ 出现次数 · 悬浮/点击用户行高亮其标签</span>
+          <h2 class="font-semibold text-sm">Облако тегов / ключевые слова</h2>
+          <span class="text-[11px] text-slate-400">Агрегация тегов атомов, размер шрифта ∝ числу появлений · наведение/клик по строке пользователя подсвечивает его теги</span>
         </div>
-        <div class="mt-3 leading-[2.4]" id="tagcloud"><span class="text-slate-400">加载中…</span></div>
+        <div class="mt-3 leading-[2.4]" id="tagcloud"><span class="text-slate-400">Загрузка…</span></div>
       </div>
     </div>
 
@@ -469,63 +469,63 @@
     <div class="sec-page" id="pg-canary">
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 px-5 py-4">
-          <div class="text-[11px] text-slate-400 font-medium">canary 晋升率 <span class="hint" title="灰度候选裁决中晋升为正式版的比例 = 晋升 ÷ 已裁决（晋升+拒绝+超时丢弃）。">ⓘ</span></div>
+          <div class="text-[11px] text-slate-400 font-medium">Доля повышений canary <span class="hint" title="Доля canary-кандидатов, повышенных до основной версии = повышены ÷ решены (повышены + отклонены + сброшены по таймауту).">ⓘ</span></div>
           <div class="mt-1 text-[26px] font-semibold tracking-tight tabular-nums" data-m="rates.promotion2">—</div>
           <div class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400" data-m="promotion.detail">—</div>
         </div>
       </div>
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
-        <h2 class="font-semibold text-sm">灰度分桶分布 <span class="font-normal text-[11px] text-slate-400 ml-2">使用打分记录按 side 聚合，与灰度裁决同源</span></h2>
+        <h2 class="font-semibold text-sm">Распределение по canary-корзинам <span class="font-normal text-[11px] text-slate-400 ml-2">Оценки использования по side — тот же источник, что и canary-решения</span></h2>
         <div class="overflow-x-auto">
         <table class="w-full mt-2 text-[12.5px]">
           <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800">
-            <th class="text-left font-medium py-2">分桶</th><th class="text-right font-medium">使用</th><th class="text-right font-medium">平均 ux</th></tr></thead>
-          <tbody id="canary-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="3" class="py-2 text-slate-400">加载中…</td></tr></tbody></table>
+            <th class="text-left font-medium py-2">Корзина</th><th class="text-right font-medium">Использование</th><th class="text-right font-medium">Средний ux</th></tr></thead>
+          <tbody id="canary-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="3" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table>
         </div>
       </div>
     </div>
 
     <!-- ══ 我的（P2 + #174） ══ -->
     <div class="sec-page" id="pg-my">
-      <div id="my-guard" class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">请先登录（左下角）。</div>
+      <div id="my-guard" class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">Сначала войдите (в левом нижнем углу).</div>
       <div id="my-body" class="hidden">
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
           <div class="flex items-center justify-between gap-3 flex-wrap">
             <div class="flex items-center gap-3 flex-wrap min-w-0">
-              <div class="push-ctl" id="my-push-step" title="client 截取服务器推送队列前 N 个并安装到 harness">
-                <span class="p">推给我</span>
+              <div class="push-ctl" id="my-push-step" title="Клиент берёт первые N из очереди сервера и устанавливает в harness">
+                <span class="p">мне</span>
                 <div class="push-step">
-                  <input type="number" class="n dark:bg-slate-800" id="my-push-val" value="0" min="0" max="100" step="1" inputmode="numeric" title="点击直接编辑" aria-label="安装个数">
+                  <input type="number" class="n dark:bg-slate-800" id="my-push-val" value="0" min="0" max="100" step="1" inputmode="numeric" title="Кликните для редактирования" aria-label="Число устанавливаемых">
                   <div class="push-step-btns">
-                    <button type="button" id="my-push-up" title="增加" aria-label="增加推送个数">
+                    <button type="button" id="my-push-up" title="Увеличить" aria-label="Увеличить число отправляемых">
                       <svg width="10" height="6" viewBox="0 0 10 6" fill="currentColor"><path d="M5 0l5 6H0z"/></svg>
                     </button>
-                    <button type="button" id="my-push-down" title="减少" aria-label="减少推送个数">
+                    <button type="button" id="my-push-down" title="Уменьшить" aria-label="Уменьшить число отправляемых">
                       <svg width="10" height="6" viewBox="0 0 10 6" fill="currentColor"><path d="M5 6L0 0h10z"/></svg>
                     </button>
                   </div>
                 </div>
-                <span class="u" id="my-push-unit">个 SKILL</span>
+                <span class="u" id="my-push-unit">навыка</span>
               </div>
               <input type="hidden" id="my-push-count" value="0">
               <span id="my-pref-msg" class="text-[11px] text-slate-400"></span>
               <span id="my-push-max-label" class="hidden"></span>
             </div>
             <div class="flex items-center gap-2">
-              <input id="my-slots-q" autocomplete="off" placeholder="检索技能"
+              <input id="my-slots-q" autocomplete="off" placeholder="Поиск навыка"
                 class="ring-1 ring-slate-200 dark:ring-slate-700 rounded-lg px-2.5 py-1 text-[12px] outline-none focus:ring-teal-500 w-44 bg-white dark:bg-slate-900">
               <span class="text-[11px] text-slate-400" id="my-slot-sum">—</span>
             </div>
           </div>
-          <div id="my-slots" class="mt-3 space-y-2"><span class="text-slate-400">加载中…</span></div>
-          <div class="mt-4"><h3 class="text-[12.5px] font-medium text-slate-500 dark:text-slate-400">已屏蔽</h3>
+          <div id="my-slots" class="mt-3 space-y-2"><span class="text-slate-400">Загрузка…</span></div>
+          <div class="mt-4"><h3 class="text-[12.5px] font-medium text-slate-500 dark:text-slate-400">Заблокировано</h3>
             <div id="my-blocked" class="mt-2 flex flex-wrap gap-2"></div></div>
         </div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-4 mt-4" id="contrib-card">
           <div class="flex items-baseline justify-between">
-            <h2 class="font-semibold text-sm">我的贡献去向</h2>
-            <button type="button" id="contrib-toggle" class="text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400">收起</button>
+            <h2 class="font-semibold text-sm">Куда попадают мои вклады</h2>
+            <button type="button" id="contrib-toggle" class="text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400">Свернуть</button>
           </div>
           <div id="my-steps" class="mt-2 flex items-center gap-2 overflow-x-auto"></div>
           <div id="contrib-detail" class="mt-2.5">
@@ -533,16 +533,16 @@
               <div class="grid grid-cols-12 gap-3">
                 <div class="col-span-12 md:col-span-4">
                   <div class="flex items-baseline justify-between px-0.5">
-                    <h3 class="font-semibold text-sm text-slate-700 dark:text-slate-200">轨迹</h3>
+                    <h3 class="font-semibold text-sm text-slate-700 dark:text-slate-200">Траектории</h3>
                     <span class="text-[11px] text-slate-400" id="traj-page-sum"></span>
                   </div>
                   <div class="mt-1 flex gap-2 items-start">
                     <div class="flex flex-col items-center gap-0.5 shrink-0 pt-0.5">
-                      <button type="button" id="traj-up" class="feed-tri" title="上一页" aria-label="上一页">
+                      <button type="button" id="traj-up" class="feed-tri" title="Предыдущая" aria-label="предыдущая страница">
                         <svg width="12" height="8" viewBox="0 0 12 8" fill="currentColor"><path d="M6 0L12 8H0z"/></svg>
                       </button>
                       <span class="text-[10px] text-slate-400 tabular-nums leading-none py-1" id="traj-page-label"></span>
-                      <button type="button" id="traj-down" class="feed-tri" title="下一页" aria-label="下一页">
+                      <button type="button" id="traj-down" class="feed-tri" title="Следующая" aria-label="следующая страница">
                         <svg width="12" height="8" viewBox="0 0 12 8" fill="currentColor"><path d="M6 8L0 0h12z"/></svg>
                       </button>
                     </div>
@@ -550,7 +550,7 @@
                   </div>
                 </div>
                 <div class="col-span-12 md:col-span-8">
-                  <h3 class="font-semibold text-sm text-slate-700 dark:text-slate-200 px-0.5">关系图</h3>
+                  <h3 class="font-semibold text-sm text-slate-700 dark:text-slate-200 px-0.5">Граф связей</h3>
                   <div class="mt-1 overflow-x-auto">
                     <div class="flex items-start gap-1.5 min-w-max">
                       <div id="contrib-graph"></div>
@@ -562,17 +562,17 @@
 
               <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <div class="flex items-baseline justify-between px-0.5">
-                  <h3 class="font-semibold text-sm text-slate-700 dark:text-slate-200">我上传的 skill</h3>
+                  <h3 class="font-semibold text-sm text-slate-700 dark:text-slate-200">Загруженные мною навыки</h3>
                   <span class="text-[11px] text-slate-400" id="my-uploads-sum">—</span>
                 </div>
-                <p class="text-[10.5px] text-slate-400 px-0.5 mt-0.5">点 skill 进详情；右侧可展开用户评分原子</p>
+                <p class="text-[10.5px] text-slate-400 px-0.5 mt-0.5">Клик по навыку — детали; справа можно раскрыть атомы оценок пользователей</p>
                 <div class="grid grid-cols-12 gap-3 mt-2">
                   <div class="col-span-12 md:col-span-4">
                     <div id="my-uploads-list" class="space-y-1.5 max-h-64 overflow-y-auto"></div>
                   </div>
                   <div class="col-span-12 md:col-span-8">
                     <div id="my-uploads-usage" class="rounded-xl ring-1 ring-slate-100 dark:ring-slate-800 bg-slate-50 dark:bg-slate-800 px-3 py-3 min-h-[10rem]">
-                      <div class="text-[11px] text-slate-400">点左侧旁的「使用」查看谁在用、评分原子</div>
+                      <div class="text-[11px] text-slate-400">Кнопка «Использ.» слева покажет, кто пользуется и атомы оценок</div>
                     </div>
                   </div>
                 </div>
@@ -580,10 +580,10 @@
 
               <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <div class="flex items-baseline justify-between px-0.5">
-                  <h3 class="font-semibold text-sm text-slate-700 dark:text-slate-200">我贡献的 skill commit</h3>
+                  <h3 class="font-semibold text-sm text-slate-700 dark:text-slate-200">Мои коммиты навыков</h3>
                   <span class="text-[11px] text-slate-400" id="my-commits-sum">—</span>
                 </div>
-                <p class="text-[10.5px] text-slate-400 px-0.5 mt-0.5">本地改 skill → 线上提交；状态：被吸收 / 灰测中 / 已上线</p>
+                <p class="text-[10.5px] text-slate-400 px-0.5 mt-0.5">Правка навыка локально → отправка; статусы: вошёл в / в canary / в проде</p>
                 <div id="my-commits-list" class="mt-2 space-y-1.5 max-h-72 overflow-y-auto"></div>
               </div>
             </div>
@@ -592,40 +592,40 @@
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
           <div class="flex items-baseline justify-between">
-            <h2 class="font-semibold text-sm">世界消息</h2>
+            <h2 class="font-semibold text-sm">Лента мира</h2>
             <span class="text-[11px] text-slate-400" id="feed-sum"></span>
           </div>
           <div class="mt-3 flex gap-2.5 items-start">
             <div class="flex flex-col items-center gap-0.5 shrink-0 pt-0.5">
-              <button type="button" id="feed-up" class="feed-tri" title="上一页" aria-label="上一页">
+              <button type="button" id="feed-up" class="feed-tri" title="Предыдущая" aria-label="предыдущая страница">
                 <svg width="12" height="8" viewBox="0 0 12 8" fill="currentColor"><path d="M6 0L12 8H0z"/></svg>
               </button>
               <span class="text-[10px] text-slate-400 tabular-nums leading-none py-1" id="feed-page-label"></span>
-              <button type="button" id="feed-down" class="feed-tri" title="下一页" aria-label="下一页">
+              <button type="button" id="feed-down" class="feed-tri" title="Следующая" aria-label="следующая страница">
                 <svg width="12" height="8" viewBox="0 0 12 8" fill="currentColor"><path d="M6 8L0 0h12z"/></svg>
               </button>
             </div>
-            <div id="world-feed" class="min-w-0 flex-1"><span class="text-slate-400">加载中…</span></div>
+            <div id="world-feed" class="min-w-0 flex-1"><span class="text-slate-400">Загрузка…</span></div>
           </div>
         </div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4" id="rt-card">
           <div class="flex items-baseline justify-between">
-            <h2 class="font-semibold text-sm">历史推荐</h2>
+            <h2 class="font-semibold text-sm">История рекомендаций</h2>
             <div class="flex items-center gap-2">
               <span class="text-[11px] text-slate-400" id="rt-sum"></span>
-              <button type="button" id="rt-toggle" class="text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400">展开</button>
+              <button type="button" id="rt-toggle" class="text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400">Развернуть</button>
             </div>
           </div>
           <div id="rt-body" class="hidden mt-2">
             <div class="overflow-x-auto"><table class="w-full text-[12.5px]">
-              <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">技能</th><th class="text-right font-medium">推荐次数</th><th class="text-right font-medium">实际触发</th><th class="text-right font-medium">命中率</th><th class="text-left font-medium pl-6">结论</th></tr></thead>
+              <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Навык</th><th class="text-right font-medium">Число рекомендаций</th><th class="text-right font-medium">Фактических срабатываний</th><th class="text-right font-medium">Доля попаданий</th><th class="text-left font-medium pl-6">Вывод</th></tr></thead>
               <tbody id="my-rt-body" class="divide-y divide-slate-50 dark:divide-slate-800"></tbody></table></div>
             <div class="mt-3 flex items-center justify-between">
               <span class="text-[11px] text-slate-400" id="rt-page-label"></span>
               <div class="flex gap-1.5">
-                <button type="button" id="rt-prev" class="text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">上一页</button>
-                <button type="button" id="rt-next" class="text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">下一页</button>
+                <button type="button" id="rt-prev" class="text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">Назад</button>
+                <button type="button" id="rt-next" class="text-[11px] px-2 py-0.5 rounded ring-1 ring-slate-200 dark:ring-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800">Вперёд</button>
               </div>
             </div>
           </div>
@@ -635,75 +635,75 @@
 
     <!-- ══ 管理（admin） ══ -->
     <div class="sec-page" id="pg-admin">
-      <div id="admin-guard" class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">仅 admin。请先以 admin 登录（左下角）。</div>
+      <div id="admin-guard" class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">Только для admin. Сначала войдите как admin (в левом нижнем углу).</div>
       <div id="admin-body" class="hidden">
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
           <div class="flex items-baseline justify-between">
-            <h2 class="font-semibold text-sm">用户 × 推送/配置</h2>
-            <div class="flex items-center gap-2 text-[11px]"><span class="text-slate-400">全局 pin:</span><span id="admin-gpins" class="flex flex-wrap gap-1"></span>
-              <input id="gpin-input" class="ring-1 ring-slate-200 dark:ring-slate-700 rounded-lg px-2 py-1 outline-none focus:ring-teal-500 font-mono text-[11px] w-36 dark:bg-slate-800" placeholder="skill 名">
-              <button id="gpin-add" class="px-2 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white">+ 全局 pin</button></div>
+            <h2 class="font-semibold text-sm">Пользователи × отправка/настройки</h2>
+            <div class="flex items-center gap-2 text-[11px]"><span class="text-slate-400">Глобальный pin:</span><span id="admin-gpins" class="flex flex-wrap gap-1"></span>
+              <input id="gpin-input" class="ring-1 ring-slate-200 dark:ring-slate-700 rounded-lg px-2 py-1 outline-none focus:ring-teal-500 font-mono text-[11px] w-36 dark:bg-slate-800" placeholder="имя навыка">
+              <button id="gpin-add" class="px-2 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white">+ Глобальный pin</button></div>
           </div>
           <div class="overflow-x-auto"><table class="w-full mt-2 text-[12.5px]">
-            <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">用户</th><th class="text-left font-medium">版本</th><th class="text-right font-medium">当前推送</th><th class="text-right font-medium">灰度</th><th class="text-right font-medium">触发率</th><th class="text-right font-medium">pinned·blocked</th><th class="text-left font-medium pl-6">轨迹处理</th><th class="text-left font-medium pl-6">停推建议</th><th class="text-right font-medium">操作</th></tr></thead>
-            <tbody id="admin-users-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="9" class="py-2 text-slate-400">加载中…</td></tr></tbody></table></div>
+            <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Пользователь</th><th class="text-left font-medium">Версия</th><th class="text-right font-medium">Текущие отправки</th><th class="text-right font-medium">Canary</th><th class="text-right font-medium">Частота срабатываний</th><th class="text-right font-medium">pinned·blocked</th><th class="text-left font-medium pl-6">Обработка траекторий</th><th class="text-left font-medium pl-6">Рекомендации по остановке</th><th class="text-right font-medium">Действия</th></tr></thead>
+            <tbody id="admin-users-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="9" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table></div>
           <div id="admin-drawer" class="hidden mt-3 rounded-xl ring-1 ring-slate-200 dark:ring-slate-700 bg-slate-50 dark:bg-slate-800 p-4"></div>
         </div>
         <!-- P3 画像聚类 graph -->
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
-          <h2 class="font-semibold text-sm">画像聚类 <span class="font-normal text-[11px] text-slate-400 ml-2">节点=用户(大小∝原子) · 边=兴趣相似度&gt;0.6(粗细∝相似度) · 无边灰点=冷启动 · 悬停边看共同标签/skill</span></h2>
-          <div id="cluster-graph" class="mt-3"><span class="text-slate-400">加载中…</span></div>
+          <h2 class="font-semibold text-sm">Кластеризация профилей <span class="font-normal text-[11px] text-slate-400 ml-2">Узлы=пользователи (размер ∝ атомы) · Рёбра=схожесть интересов &gt;0.6 (толщина ∝ схожести) · Серые точки без рёбер=холодный старт · Наведение на ребро — общие теги/навыки</span></h2>
+          <div id="cluster-graph" class="mt-3"><span class="text-slate-400">Загрузка…</span></div>
         </div>
         <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
-          <h2 class="font-semibold text-sm">技能管理 <span class="font-normal text-[11px] text-slate-400 ml-2">两段式:先下线观察,再删除;删除需输入 skill 名确认</span></h2>
+          <h2 class="font-semibold text-sm">Управление навыками <span class="font-normal text-[11px] text-slate-400 ml-2">Два этапа: сначала вывод и наблюдение, затем удаление; для удаления нужно ввести имя навыка</span></h2>
           <div class="overflow-x-auto"><table class="w-full mt-2 text-[12.5px]">
-            <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">技能</th><th class="text-left font-medium">状态</th><th class="text-right font-medium">近 30 日使用</th><th class="text-right font-medium">操作</th></tr></thead>
-            <tbody id="admin-skills-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="4" class="py-2 text-slate-400">加载中…</td></tr></tbody></table></div>
+            <thead><tr class="text-[11px] text-slate-400 border-b border-slate-100 dark:border-slate-800"><th class="text-left font-medium py-2">Навык</th><th class="text-left font-medium">Статус</th><th class="text-right font-medium">Использование за 30 дн.</th><th class="text-right font-medium">Действия</th></tr></thead>
+            <tbody id="admin-skills-body" class="divide-y divide-slate-50 dark:divide-slate-800"><tr><td colspan="4" class="py-2 text-slate-400">Загрузка…</td></tr></tbody></table></div>
         </div>
       </div>
     </div>
 
     <!-- ══ 设置（admin） ══ -->
     <div class="sec-page" id="pg-distillation">
-      <p class="mb-4 text-sm text-slate-500 dark:text-slate-400">选择后台蒸馏的范围。</p>
-      <p id="distillation-access" class="text-sm text-slate-500 dark:text-slate-400">请以管理员身份登录。</p>
+      <p class="mb-4 text-sm text-slate-500 dark:text-slate-400">Выберите диапазон фоновой дистилляции.</p>
+      <p id="distillation-access" class="text-sm text-slate-500 dark:text-slate-400">Войдите как администратор.</p>
       <div id="distillation-current" class="hidden mb-4 rounded-xl ring-1 ring-slate-200 dark:ring-slate-700 bg-white dark:bg-slate-900 px-4 py-3 text-sm">
-        <span class="text-slate-500 dark:text-slate-400">当前模式</span>
+        <span class="text-slate-500 dark:text-slate-400">Текущий режим</span>
         <strong id="distillation-active-mode" class="ml-2"></strong>
       </div>
       <form id="distillation-form" style="max-width:56rem;accent-color:#0d9488" class="hidden rounded-xl ring-1 ring-slate-200 dark:ring-slate-700 bg-white dark:bg-slate-900 p-5 space-y-4">
         <fieldset id="distillation-fields" class="space-y-2">
-          <legend class="mb-2 text-base font-semibold">选择模式</legend>
+          <legend class="mb-2 text-base font-semibold">Выберите режим</legend>
           <label class="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3 cursor-pointer">
             <input type="radio" name="mode" value="auto" checked>
-            <span><strong class="block text-sm">自动蒸馏</strong><span class="text-xs text-slate-500 dark:text-slate-400">由系统决定新建或更新哪些技能。</span></span>
+            <span><strong class="block text-sm">Автодистилляция</strong><span class="text-xs text-slate-500 dark:text-slate-400">Система сама решает, какие навыки создать или обновить.</span></span>
           </label>
           <label class="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3 cursor-pointer">
             <input type="radio" name="mode" value="create_one">
-            <span><strong class="block text-sm">新建指定技能</strong><span class="text-xs text-slate-500 dark:text-slate-400">填写名称和说明，只创建这个技能。</span></span>
+            <span><strong class="block text-sm">Создать указанный навык</strong><span class="text-xs text-slate-500 dark:text-slate-400">Укажите название и описание — будет создан только этот навык.</span></span>
           </label>
           <label class="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-slate-700 p-3 cursor-pointer">
             <input type="radio" name="mode" value="update_only">
-            <span><strong class="block text-sm">更新指定技能</strong><span class="text-xs text-slate-500 dark:text-slate-400">从技能库选择一个已有技能。</span></span>
+            <span><strong class="block text-sm">Обновить указанный навык</strong><span class="text-xs text-slate-500 dark:text-slate-400">Выберите существующий навык из библиотеки.</span></span>
           </label>
           <div id="distillation-create-fields" class="hidden space-y-2 pt-2">
-            <label for="distillation-name" class="block text-sm font-medium">新技能名称</label>
-            <input id="distillation-name" maxlength="255" placeholder="例如 feishu-debug" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm">
-            <label for="distillation-description" class="block text-sm font-medium">技能说明</label>
+            <label for="distillation-name" class="block text-sm font-medium">Название нового навыка</label>
+            <input id="distillation-name" maxlength="255" placeholder="Например feishu-debug" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm">
+            <label for="distillation-description" class="block text-sm font-medium">Описание навыка</label>
             <textarea id="distillation-description" maxlength="4096" rows="3" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"></textarea>
           </div>
           <div id="distillation-update-fields" class="hidden space-y-2 pt-2">
-            <label for="distillation-target" class="block text-sm font-medium">目标技能</label>
-            <input id="distillation-target" list="distillation-options" maxlength="255" placeholder="搜索并选择技能" aria-describedby="distillation-search-status" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm">
+            <label for="distillation-target" class="block text-sm font-medium">Целевой навык</label>
+            <input id="distillation-target" list="distillation-options" maxlength="255" placeholder="Поиск и выбор навыка" aria-describedby="distillation-search-status" class="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm">
             <datalist id="distillation-options"></datalist>
             <p id="distillation-search-status" aria-live="polite" class="text-xs text-slate-500 dark:text-slate-400"></p>
           </div>
         </fieldset>
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <p class="text-xs text-slate-500 dark:text-slate-400">应用时会重启后台蒸馏，控制台保持在线。</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400">При применении фоновая дистилляция перезапустится, консоль останется онлайн.</p>
           <div class="flex items-center gap-2">
-            <button id="distillation-cancel" type="button" class="hidden rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm">取消切换</button>
-            <button id="distillation-apply" type="submit" class="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white">应用并重启蒸馏</button>
+            <button id="distillation-cancel" type="button" class="hidden rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm">Отменить переключение</button>
+            <button id="distillation-apply" type="submit" class="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white">Применить и перезапустить дистилляцию</button>
           </div>
         </div>
         <p id="distillation-progress" role="status" class="text-sm"></p>
@@ -711,16 +711,16 @@
     </div>
 
     <div class="sec-page" id="pg-settings">
-      <div id="settings-guard" class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">仅 admin。请先以 admin 登录（左下角）。</div>
+      <div id="settings-guard" class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">Только для admin. Сначала войдите как admin (в левом нижнем углу).</div>
       <div id="settings-body" class="hidden bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
         <div class="flex items-baseline justify-between">
           <h2 class="font-semibold text-sm">config.yaml <span class="font-normal text-[11px] text-slate-400 ml-2" id="cfg-path"></span></h2>
-          <span class="text-[11px] text-slate-400">dashboard/canary/recommend/skillhub 段热生效;<b>llm/watch_dirs 改动需重启 serve</b></span>
+          <span class="text-[11px] text-slate-400">Секции dashboard/canary/recommend/skillhub применяются на лету; <b>Изменения llm/watch_dirs требуют перезапуска serve</b></span>
         </div>
         <textarea id="cfg-editor" class="w-full mt-3 ring-1 ring-slate-200 dark:ring-slate-700 rounded-xl p-3 outline-none focus:ring-teal-500 font-mono text-xs dark:bg-slate-800" rows="22" spellcheck="false"></textarea>
         <div class="mt-3 flex items-center gap-2.5">
-          <button id="cfg-validate" class="px-4 py-1.5 rounded-xl ring-1 ring-slate-200 dark:ring-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium">仅校验</button>
-          <button id="cfg-reload" class="px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-medium">校验并热加载</button>
+          <button id="cfg-validate" class="px-4 py-1.5 rounded-xl ring-1 ring-slate-200 dark:ring-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium">Только проверка</button>
+          <button id="cfg-reload" class="px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-medium">Проверить и применить на лету</button>
           <span id="cfg-result" class="text-[12.5px]"></span>
         </div>
       </div>
@@ -730,36 +730,36 @@
 </div>
 
 <div id="pm-chip-pop" class="pm-chip-pop" hidden role="dialog" aria-labelledby="pm-chip-pop-title">
-  <div class="pm-chip-pop-title" id="pm-chip-pop-title">席位</div>
+  <div class="pm-chip-pop-title" id="pm-chip-pop-title">Слоты</div>
   <div class="pm-chip-pop-hint" id="pm-chip-pop-hint"></div>
   <div class="push-step">
-    <input id="pm-chip-pop-n" class="n dark:bg-slate-800" type="number" min="1" step="1" inputmode="numeric" aria-label="数值">
+    <input id="pm-chip-pop-n" class="n dark:bg-slate-800" type="number" min="1" step="1" inputmode="numeric" aria-label="Значение">
     <div class="push-step-btns">
-      <button type="button" data-pm-step="1" title="增加" aria-label="增加">
+      <button type="button" data-pm-step="1" title="Увеличить" aria-label="Увеличить">
         <svg width="10" height="6" viewBox="0 0 10 6" fill="currentColor"><path d="M5 0l5 6H0z"/></svg>
       </button>
-      <button type="button" data-pm-step="-1" title="减少" aria-label="减少">
+      <button type="button" data-pm-step="-1" title="Уменьшить" aria-label="Уменьшить">
         <svg width="10" height="6" viewBox="0 0 10 6" fill="currentColor"><path d="M5 6L0 0h10z"/></svg>
       </button>
     </div>
   </div>
   <div class="pm-chip-pop-err" id="pm-chip-pop-err"></div>
   <div class="pm-chip-pop-actions">
-    <button type="button" class="pm-btn" data-pm-chip-cancel>取消</button>
-    <button type="button" class="pm-btn primary" data-pm-chip-save>保存</button>
+    <button type="button" class="pm-btn" data-pm-chip-cancel>Отмена</button>
+    <button type="button" class="pm-btn primary" data-pm-chip-save>Сохранить</button>
   </div>
 </div>
 
 <!-- 登录弹窗 -->
 <div id="login-modal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center">
   <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-6 w-full max-w-[360px]">
-    <h2 class="font-semibold text-base">登录 xskill 控制台</h2>
-    <input id="login-user" class="w-full mt-4 ring-1 ring-slate-200 dark:ring-slate-700 rounded-xl px-3.5 py-2 outline-none focus:ring-teal-500 dark:bg-slate-800" placeholder="用户名（connect --name）">
-    <input id="login-secret" type="password" class="w-full mt-2.5 ring-1 ring-slate-200 dark:ring-slate-700 rounded-xl px-3.5 py-2 outline-none focus:ring-teal-500 font-mono text-xs dark:bg-slate-800" placeholder="dashboard token / admin 口令">
+    <h2 class="font-semibold text-base">Вход в консоль xskill</h2>
+    <input id="login-user" class="w-full mt-4 ring-1 ring-slate-200 dark:ring-slate-700 rounded-xl px-3.5 py-2 outline-none focus:ring-teal-500 dark:bg-slate-800" placeholder="Имя пользователя (connect --name)">
+    <input id="login-secret" type="password" class="w-full mt-2.5 ring-1 ring-slate-200 dark:ring-slate-700 rounded-xl px-3.5 py-2 outline-none focus:ring-teal-500 font-mono text-xs dark:bg-slate-800" placeholder="dashboard token / пароль admin">
     <div id="login-err" class="mt-2 text-[11.5px] text-rose-600 dark:text-rose-300"></div>
     <div class="mt-4 flex justify-end gap-2.5">
-      <button id="login-cancel" class="px-4 py-1.5 rounded-xl ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800">取消</button>
-      <button id="login-submit" class="px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-medium">登录</button>
+      <button id="login-cancel" class="px-4 py-1.5 rounded-xl ring-1 ring-slate-200 dark:ring-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800">Отмена</button>
+      <button id="login-submit" class="px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-medium">Войти</button>
     </div>
   </div>
 </div>
