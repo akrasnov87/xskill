@@ -48,6 +48,7 @@ from xskill.team.server.skill_manifest import (
     repo_search_id,
 )
 from xskill.team.shared.protocol import (
+    EditJobCompleteRequest, EditJobFailRequest,
     GenerateAccepted, GenerateRequest, PushEditResponse, RegisterRequest, RegisterResponse,
     UploadRejection, UploadRequest, UploadResponse,
 )
@@ -1999,3 +2000,131 @@ def team_generate_events(
             "Connection": "keep-alive",
         },
     )
+
+# ── edit-jobs: client-side SkillEditAgent v1 (см. docs/dev-plan/client-side-edit-jobs-design.md) ──
+
+def _edit_jobs_config() -> dict:
+    try:
+        from xskill.api import app as app_mod
+        return (app_mod._config or {}).get("edit_jobs") or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        return {}
+
+
+@router.post("/edit-jobs/claim")
+async def team_edit_jobs_claim(
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    """Атомарно выдать клиенту pending edit-job (owner-first, затем пул)."""
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import edit_jobs as EJ
+    job = await run_in_threadpool(
+        EJ.claim_next, client_id,
+        skill_dir=_ctx.skill_dir,
+        config={"edit_jobs": _edit_jobs_config()},
+    )
+    return {"job": job}
+
+
+@router.get("/edit-jobs/{job_id}")
+async def team_edit_job_detail(
+    job_id: str,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import edit_jobs as EJ
+    job = await run_in_threadpool(EJ.get_job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="edit job not found")
+    return {"job": job}
+
+
+@router.get("/edit-jobs/{job_id}/atom/{atom_id}")
+async def team_edit_job_atom(
+    job_id: str,
+    atom_id: str,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import edit_jobs as EJ
+    job = await run_in_threadpool(EJ.get_job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="edit job not found")
+    for atom in job.get("atoms") or []:
+        if atom.get("atom_id") == atom_id:
+            return {"atom": atom}
+    raise HTTPException(status_code=404, detail="atom not found in job")
+
+
+@router.get("/edit-jobs/{job_id}/traj/{traj_id}")
+async def team_edit_job_traj(
+    job_id: str,
+    traj_id: str,
+    offset_start: int = 1,
+    offset_end: int = 0,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import edit_jobs as EJ
+    job = await run_in_threadpool(EJ.get_job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="edit job not found")
+    try:
+        return await run_in_threadpool(
+            EJ.read_traj_lines, traj_id, offset_start, offset_end,
+            traj_root=_ctx.traj_root)
+    except EJ.EditJobError as err:
+        raise HTTPException(status_code=404, detail=str(err)) from err
+
+
+@router.post("/edit-jobs/{job_id}/heartbeat")
+async def team_edit_job_heartbeat(
+    job_id: str,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import edit_jobs as EJ
+    lease = await run_in_threadpool(
+        EJ.heartbeat_job, job_id, client_id,
+        config={"edit_jobs": _edit_jobs_config()})
+    if lease is None:
+        raise HTTPException(status_code=409, detail="job not leased by this client")
+    return {"ok": True, "lease_until": lease}
+
+
+@router.post("/edit-jobs/{job_id}/complete")
+async def team_edit_job_complete(
+    job_id: str,
+    req: EditJobCompleteRequest,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import edit_jobs as EJ
+    try:
+        return await run_in_threadpool(
+            EJ.complete_job, job_id, client_id, req.files, req.message,
+            skill_dir=_ctx.skill_dir)
+    except EJ.EditJobError as err:
+        raise HTTPException(status_code=409, detail=str(err)) from err
+
+
+@router.post("/edit-jobs/{job_id}/fail")
+async def team_edit_job_fail(
+    job_id: str,
+    req: EditJobFailRequest,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import edit_jobs as EJ
+    ok = await run_in_threadpool(EJ.fail_job, job_id, client_id, req.reason)
+    if not ok:
+        raise HTTPException(status_code=409, detail="job not leased by this client")
+    return {"ok": True}
+

@@ -188,6 +188,18 @@ class TeamClient:
             logger.info("client-split: включён (model=%s @ %s)",
                         (self._split_cfg.get("llm") or {}).get("model"),
                         (self._split_cfg.get("llm") or {}).get("base_url"))
+        # --- client-side edit-jobs (SkillEditAgent v1, design:
+        # docs/dev-plan/client-side-edit-jobs-design.md): секция edit в client.yaml
+        from xskill.team.client.edit_worker import EditWorker, load_edit_config
+        self._edit_cfg = load_edit_config(Path(self.home_root) / ".xskill")
+        self.edit_worker = (
+            EditWorker(Path(self.home_root) / ".xskill", self._edit_cfg,
+                       http=self.http, headers_fn=self._hdr)
+            if self._edit_cfg else None
+        )
+        if self.edit_worker is not None:
+            logger.info("edit-worker: включён (model=%s)",
+                        (self._edit_cfg.get("llm") or {}).get("model"))
         self.auto_update = auto_update
         # updater 的 server 方向请求跟随 connect 的 --use-proxy；默认直连内网 server。
         self.use_proxy = use_proxy
@@ -821,6 +833,8 @@ class TeamClient:
         self.collector.start_ingesters()
         if self.splitter is not None:
             self.splitter.start()
+        if self.edit_worker is not None:
+            self.edit_worker.start()
         # 先同步一次拿最新模式，避免离线期间 server 收紧后首轮按旧模式上传。
         try:
             self.sync()
@@ -842,6 +856,8 @@ class TeamClient:
         finally:
             if self.splitter is not None:
                 self.splitter.stop()
+            if self.edit_worker is not None:
+                self.edit_worker.stop()
             if updater:
                 updater.stop()
             self.collector.stop_ingesters()

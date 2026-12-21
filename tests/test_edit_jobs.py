@@ -1,0 +1,289 @@
+"""Тесты client-side edit-jobs (SkillEditAgent на клиентах, v1).
+
+Дизайн: docs/dev-plan/client-side-edit-jobs-design.md
+"""
+from __future__ import annotations
+
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from xskill.skill import candidates as C
+from xskill.team.server import api as server_api
+from xskill.team.server import edit_jobs as EJ
+from xskill.team.server.client_registry import ClientRegistry
+
+GOOD_SKILL_MD = (
+    "---\n"
+    "name: fix-foo\n"
+    "description: Починить foo\n"
+    "metadata:\n"
+    "  version: 1\n"
+    "---\n"
+    "# fix-foo\n\n"
+    "Делай раз, два, три.\n"
+)
+
+
+def _git(args, cwd):
+    subprocess.run(["git"] + args, cwd=str(cwd), capture_output=True, text=True, check=True)
+
+
+def _make_baby_skill(skill_dir: Path, name: str = "fix-foo") -> Path:
+    d = skill_dir / name
+    d.mkdir(parents=True)
+    _git(["init", "-q"], d)
+    _git(["checkout", "-q", "-b", "baby"], d)
+    _git(["config", "user.email", "t@t"], d)
+    _git(["config", "user.name", "t"], d)
+    (d / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: заглушка\nmetadata:\n  version: 0\n  state: baby\n---\n# {name}\n\n(placeholder)\n",
+        encoding="utf-8")
+    _git(["add", "."], d)
+    _git(["commit", "-q", "-m", "stub"], d)
+    return d
+
+
+def _setup(tmp_path):
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    skill = _make_baby_skill(skill_dir)
+    C.add_atom_contributions(skill, [
+        ("atom_traj_x_0001", 6, "note1"),
+        ("atom_traj_x_0002", 5, ""),
+    ])
+    db = tmp_path / "edit_jobs.db"
+    return skill_dir, skill, db
+
+
+# ── store / lifecycle ─────────────────────────────────────────────
+
+def test_ensure_job_creates_and_is_idempotent(tmp_path):
+    skill_dir, skill, db = _setup(tmp_path)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "active"
+    jobs = EJ.list_jobs(db_path=db)
+    assert len(jobs) == 1
+    j = jobs[0]
+    assert j["skill_name"] == "fix-foo" and j["branch"] == "baby"
+    assert j["state"] == "pending"
+    payload = EJ.get_job(j["job_id"], db_path=db)
+    assert "SKILL.md" in payload["files"]
+    assert len(payload["candidates"]) == 2
+    assert payload["base_sha"]
+
+
+def test_pending_job_expires_to_fallback(tmp_path):
+    skill_dir, skill, db = _setup(tmp_path)
+    cfg = {"edit_jobs": {"fallback_after_seconds": 0.01}}
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config=cfg, db_path=db) == "created"
+    time.sleep(0.05)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config=cfg, db_path=db) == "fallback"
+    jobs = EJ.list_jobs(db_path=db)
+    assert jobs[0]["state"] == "expired"
+
+
+def test_claim_heartbeat_complete_commits_to_main(tmp_path):
+    skill_dir, skill, db = _setup(tmp_path)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    job = EJ.claim_next("cid1", skill_dir=skill_dir, db_path=db)
+    assert job is not None and job["skill_name"] == "fix-foo"
+    # второй клиент не получит арендованную задачу
+    assert EJ.claim_next("cid2", skill_dir=skill_dir, db_path=db) is None
+    assert EJ.heartbeat_job(job["job_id"], "cid1", db_path=db) is not None
+    assert EJ.heartbeat_job(job["job_id"], "cid2", db_path=db) is None
+
+    res = EJ.complete_job(job["job_id"], "cid1",
+                          {"SKILL.md": GOOD_SKILL_MD}, "обновление навыка",
+                          skill_dir=skill_dir, db_path=db)
+    assert res["ok"] and res["branch"] == "baby"
+    from xskill.skill.git import current_branch
+    assert current_branch(str(skill)) == "main"
+    assert "Делай раз" in (skill / "SKILL.md").read_text(encoding="utf-8")
+    assert C.load_candidates(skill).get("candidates") == []
+    jobs = EJ.list_jobs(db_path=db)
+    assert jobs[0]["state"] == "completed" and jobs[0]["result_sha"]
+
+
+def test_complete_rejected_when_base_sha_stale(tmp_path):
+    skill_dir, skill, db = _setup(tmp_path)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    job = EJ.claim_next("cid1", skill_dir=skill_dir, db_path=db)
+    # кто-то изменил скилл (новый коммит) → base_sha устарел
+    (skill / "extra.txt").write_text("x", encoding="utf-8")
+    _git(["add", "."], skill)
+    _git(["commit", "-q", "-m", "other"], skill)
+    with pytest.raises(EJ.EditJobError, match="stale"):
+        EJ.complete_job(job["job_id"], "cid1", {"SKILL.md": GOOD_SKILL_MD},
+                        "m", skill_dir=skill_dir, db_path=db)
+
+
+def test_fail_job_and_max_attempts_fallback(tmp_path):
+    skill_dir, skill, db = _setup(tmp_path)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    # 2 провала: после fail задача возвращается в pending (следующий ensure создаст новую)
+    for _ in range(2):
+        job = EJ.claim_next("cid1", skill_dir=skill_dir, db_path=db)
+        assert job is not None
+        assert EJ.fail_job(job["job_id"], "cid1", "boom", db_path=db) is True
+        assert EJ.fail_job(job["job_id"], "cid2", "x", db_path=db) is False
+        # после fail — новая задача создаётся (attempts < max)
+        assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    # третий провал → лимит попыток → серверный fallback
+    job = EJ.claim_next("cid1", skill_dir=skill_dir, db_path=db)
+    assert job is not None
+    assert EJ.fail_job(job["job_id"], "cid1", "boom3", db_path=db) is True
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "fallback"
+
+
+def test_claim_marks_stale_when_candidates_drained(tmp_path):
+    skill_dir, skill, db = _setup(tmp_path)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    # кандидатов разобрали (например, другой путь/серверный SEA)
+    C.clear_candidates(skill)
+    assert EJ.claim_next("cid1", skill_dir=skill_dir, db_path=db) is None
+    assert EJ.list_jobs(db_path=db)[0]["state"] == "stale"
+
+
+def test_owner_preferred_before_pool(tmp_path, monkeypatch):
+    skill_dir, skill, db = _setup(tmp_path)
+    monkeypatch.setattr(EJ, "_client_id_for_label", lambda label: "owner-cid")
+    watch_dirs = [{"path": str(tmp_path), "label": "owner-name"}]
+    # атомов физически нет в watch_dir → owner не определится, обойдём через owners
+    monkeypatch.setattr(EJ, "_collect_atoms",
+                        lambda ids, wds, mc: ([], {"atom_traj_x_0001": "owner-cid"}))
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=watch_dirs,
+                                     config={}, db_path=db) == "created"
+    jobs = EJ.list_jobs(db_path=db)
+    assert jobs[0]["preferred_client_id"] == "owner-cid"
+    # другой клиент не получает targeted-job, пока окно владельца не истекло
+    assert EJ.claim_next("other-cid", skill_dir=skill_dir, db_path=db) is None
+    job = EJ.claim_next("owner-cid", skill_dir=skill_dir, db_path=db)
+    assert job is not None and job["skill_name"] == "fix-foo"
+
+
+# ── валидация результата ──────────────────────────────────────────
+
+@pytest.mark.parametrize("files,needle", [
+    ({"references/a.md": "x"}, "SKILL.md"),
+    ({"SKILL.md": "без frontmatter"}, "frontmatter"),
+    ({"SKILL.md": "---\nname: other\ndescription: d\n---\n# x\n"}, "name"),
+    ({"SKILL.md": "---\nname: fix-foo\ndescription: ''\n---\n# x\n"}, "description"),
+    ({"SKILL.md": GOOD_SKILL_MD, "../evil.sh": "x"}, "путь"),
+    ({"SKILL.md": GOOD_SKILL_MD, "/abs.md": "x"}, "путь"),
+    ({"SKILL.md": GOOD_SKILL_MD, "other/x.md": "x"}, "путь"),
+])
+def test_validate_result_files_rejects(tmp_path, files, needle):
+    with pytest.raises(EJ.EditJobError) as ei:
+        EJ._validate_result_files("fix-foo", files)
+    assert needle in str(ei.value).lower() or needle in str(ei.value)
+
+
+def test_validate_result_files_accepts_aux():
+    cleaned = EJ._validate_result_files("fix-foo", {
+        "SKILL.md": GOOD_SKILL_MD,
+        "references/guide.md": "гайд",
+        "scripts/run.sh": "echo hi",
+    })
+    assert set(cleaned) == {"SKILL.md", "references/guide.md", "scripts/run.sh"}
+
+
+# ── REST API ──────────────────────────────────────────────────────
+
+@pytest.fixture
+def api_client(tmp_path, monkeypatch):
+    monkeypatch.setattr("xskill.config.XSKILL_HOME", tmp_path)
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    skill = _make_baby_skill(skill_dir)
+    C.add_atom_contributions(skill, [
+        ("atom_traj_x_0001", 10, ""),
+    ])
+    reg = ClientRegistry(tmp_path / "team_clients.db")
+    traj_root = tmp_path / "team_traj"
+    server_api.init_team_context(
+        join_token="secret-token", client_registry=reg,
+        skill_dir=skill_dir, traj_root=traj_root,
+        register_dir=lambda path, label: None)
+    app = FastAPI()
+    app.include_router(server_api.router)
+    return TestClient(app), skill_dir, skill
+
+
+def _hdr(client):
+    r = client.post("/api/v1/team/register", json={"token": "secret-token"})
+    cid = r.json()["client_id"]
+    return {"X-Xskill-Token": "secret-token", "X-Xskill-Client": cid}
+
+
+def test_api_claim_complete_flow(api_client):
+    client, skill_dir, skill = api_client
+    hdr = _hdr(client)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}) == "created"
+    r = client.post("/api/v1/team/edit-jobs/claim", headers=hdr)
+    assert r.status_code == 200
+    job = r.json()["job"]
+    assert job and job["skill_name"] == "fix-foo"
+    jid = job["job_id"]
+    # повторный claim — пусто
+    assert client.post("/api/v1/team/edit-jobs/claim", headers=hdr).json()["job"] is None
+    # detail/atom/traj/heartbeat
+    assert client.get(f"/api/v1/team/edit-jobs/{jid}", headers=hdr).status_code == 200
+    assert client.get(f"/api/v1/team/edit-jobs/{jid}/atom/atom_traj_x_0001",
+                      headers=hdr).status_code == 404  # атома нет в payload (watch_dirs=[])
+    assert client.post(f"/api/v1/team/edit-jobs/{jid}/heartbeat", headers=hdr).status_code == 200
+    # complete
+    r = client.post(f"/api/v1/team/edit-jobs/{jid}/complete", headers=hdr,
+                    json={"files": {"SKILL.md": GOOD_SKILL_MD}, "message": "m"})
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    from xskill.skill.git import current_branch
+    assert current_branch(str(skill)) == "main"
+    # повторный complete — уже не leased
+    r = client.post(f"/api/v1/team/edit-jobs/{jid}/complete", headers=hdr,
+                    json={"files": {"SKILL.md": GOOD_SKILL_MD}, "message": "m"})
+    assert r.status_code == 409
+
+
+def test_api_fail_and_bad_files(api_client):
+    client, skill_dir, skill = api_client
+    hdr = _hdr(client)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}) == "created"
+    job = client.post("/api/v1/team/edit-jobs/claim", headers=hdr).json()["job"]
+    jid = job["job_id"]
+    # невалидные файлы → 409, задача остаётся leased (клиент может fail/retry)
+    r = client.post(f"/api/v1/team/edit-jobs/{jid}/complete", headers=hdr,
+                    json={"files": {"SKILL.md": "bad"}, "message": "m"})
+    assert r.status_code == 409
+    r = client.post(f"/api/v1/team/edit-jobs/{jid}/fail", headers=hdr,
+                    json={"reason": "llm failed"})
+    assert r.status_code == 200
+    assert EJ.list_jobs()[0]["state"] == "failed"
+
+
+# ── дашборд: снимок edit-jobs для экрана «Конвейер» ────────────────
+
+def test_edit_jobs_snapshot_for_dashboard(tmp_path, monkeypatch):
+    from xskill.dashboard import pipeline_live as PL
+    monkeypatch.setattr(EJ, "list_jobs", lambda limit=50, db_path=None: [
+        {"job_id": "j1", "skill_name": "fix-foo", "branch": "baby",
+         "state": "leased", "preferred_client_id": "c-owner",
+         "lease_client_id": "c-worker", "attempts": 1, "error": None,
+         "created_at": 1.0, "updated_at": 2.0, "lease_until": 3.0,
+         "result_sha": None},
+        {"job_id": "j0", "skill_name": "bar", "branch": "main",
+         "state": "completed", "preferred_client_id": "c-worker",
+         "lease_client_id": "c-worker", "attempts": 1, "error": None,
+         "created_at": 1.0, "updated_at": 2.0, "lease_until": None,
+         "result_sha": "abc"},
+    ])
+    snap = PL.edit_jobs_snapshot()
+    assert len(snap["active"]) == 1 and snap["active"][0]["skill_name"] == "fix-foo"
+    # без registry имена = client_id
+    assert snap["active"][0]["client"] == "c-worker"
+    assert snap["active"][0]["owner"] == "c-owner"
+    assert snap["by_client_completed"] == {"c-worker": 1}

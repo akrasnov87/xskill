@@ -1,0 +1,138 @@
+"""Тесты клиентского EditWorker (client-side edit-jobs v1)."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from xskill.team.client.edit_worker import (
+    EditWorker, _parse_json_object, load_edit_config)
+
+
+def _write_cfg(tmp_path, text):
+    (tmp_path / "client.yaml").write_text(text, encoding="utf-8")
+
+
+def test_load_edit_config_disabled_or_missing(tmp_path):
+    assert load_edit_config(tmp_path) is None
+    _write_cfg(tmp_path, "edit:\n  enabled: false\n")
+    assert load_edit_config(tmp_path) is None
+
+
+def test_load_edit_config_falls_back_to_split_llm(tmp_path):
+    _write_cfg(tmp_path,
+               "split:\n  llm:\n    base_url: http://x/v1\n    model: m\n    api_key: k\n"
+               "edit:\n  enabled: true\n")
+    cfg = load_edit_config(tmp_path)
+    assert cfg is not None and cfg["llm"]["model"] == "m"
+
+
+def test_load_edit_config_requires_llm(tmp_path):
+    _write_cfg(tmp_path, "edit:\n  enabled: true\n")
+    assert load_edit_config(tmp_path) is None
+
+
+def test_parse_json_object_variants():
+    assert _parse_json_object('```json\n{"a": 1}\n```') == {"a": 1}
+    assert _parse_json_object('вот: {"files": {"SKILL.md": "x"}} ок')["files"]["SKILL.md"] == "x"
+    assert _parse_json_object("не json") == {}
+    assert _parse_json_object("") == {}
+
+
+class _Resp:
+    def __init__(self, status=200, data=None):
+        self.status_code = status
+        self._data = data or {}
+        self.text = json.dumps(self._data)
+
+    def json(self):
+        return self._data
+
+
+class _FakeHttp:
+    def __init__(self, job):
+        self.job = job
+        self.calls = []
+
+    def post(self, path, headers=None, json=None):  # noqa: A002
+        self.calls.append((path, json))
+        if path.endswith("/claim"):
+            return _Resp(200, {"job": self.job})
+        return _Resp(200, {"ok": True})
+
+
+class _FakeLLM:
+    def __init__(self, reply):
+        self.reply = reply
+        self.prompts = []
+
+    def chat(self, prompt, system=""):
+        self.prompts.append(prompt)
+        return self.reply
+
+
+def _job():
+    return {
+        "job_id": "j1", "skill_name": "fix-foo", "branch": "baby",
+        "files": {"SKILL.md": "---\nname: fix-foo\ndescription: d\n---\n# fix-foo\n"},
+        "candidates": [{"atom_id": "a1", "weightscore": 9, "note": "n"}],
+        "atoms": [{"atom_id": "a1", "intent": "настроить", "summary": "сделал",
+                   "tags": ["deploy"], "raw_segment": "текст атома " * 50}],
+    }
+
+
+def test_tick_claim_run_complete(tmp_path):
+    http = _FakeHttp(_job())
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
+                   http=http, headers_fn=lambda: {"H": "1"})
+    reply = json.dumps({"files": {"SKILL.md": "новый sk"}, "message": "msg"})
+    w._llm = _FakeLLM(reply)
+    assert w.tick() is True
+    paths = [c[0] for c in http.calls]
+    assert paths[0].endswith("/edit-jobs/claim")
+    assert paths[-1].endswith("/edit-jobs/j1/complete")
+    body = http.calls[-1][1]
+    assert body["files"] == {"SKILL.md": "новый sk"}
+    assert body["message"] == "msg"
+    prompt = w._llm.prompts[0]
+    assert "fix-foo" in prompt and "a1" in prompt and "настроить" in prompt
+
+
+def test_tick_llm_failure_sends_fail(tmp_path):
+    http = _FakeHttp(_job())
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
+                   http=http, headers_fn=lambda: {})
+
+    class _Boom:
+        def chat(self, prompt, system=""):
+            raise RuntimeError("llm down")
+
+    w._llm = _Boom()
+    assert w.tick() is False
+    assert http.calls[-1][0].endswith("/edit-jobs/j1/fail")
+    assert "llm down" in http.calls[-1][1]["reason"]
+
+
+def test_tick_no_job_returns_false(tmp_path):
+    http = _FakeHttp(None)
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
+                   http=http, headers_fn=lambda: {})
+    assert w.tick() is False
+    assert len(http.calls) == 1
+
+
+def test_prompt_caps_atoms_and_excerpt(tmp_path):
+    cfg = {"llm": {"base_url": "x", "model": "m", "api_key": "k"},
+           "max_atoms": 2, "atom_chars": 10}
+    job = _job()
+    job["candidates"] = [
+        {"atom_id": f"a{i}", "weightscore": i} for i in range(1, 6)
+    ]
+    job["atoms"] = [{"atom_id": f"a{i}", "intent": "i", "summary": "s",
+                     "raw_segment": "y" * 100} for i in range(1, 6)]
+    http = _FakeHttp(job)
+    w = EditWorker(tmp_path, cfg, http=http, headers_fn=lambda: {})
+    prompt = w._build_prompt(job)
+    # топ-2 по весу (a5, a4), не a1
+    assert "a5" in prompt and "a4" in prompt and "a2" not in prompt
+    assert "y" * 11 not in prompt

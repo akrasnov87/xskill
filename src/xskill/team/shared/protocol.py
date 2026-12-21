@@ -146,6 +146,17 @@ class SyncResponse(BaseModel):
     catalog_block: str = ""
 
 
+class EditJobCompleteRequest(BaseModel):
+    """Результат edit-job от клиента: изменённые/новые файлы + commit message."""
+    files: dict[str, str] = Field(default_factory=dict)
+    message: str = ""
+    summary: str = ""
+
+
+class EditJobFailRequest(BaseModel):
+    reason: str = ""
+
+
 class PushEditResponse(BaseModel):
     branch: str            # user-staging/<client_id>
     ref_sha: str

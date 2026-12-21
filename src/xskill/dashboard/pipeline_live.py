@@ -117,8 +117,61 @@ def pipeline_live(db_path: Optional[Path]) -> dict:
         },
         "pending_atoms": int(cluster.get("pending_atoms") or 0),
         "pools": pools,
+        "client_edit_jobs": edit_jobs_snapshot(),
     }
 
+
+
+def edit_jobs_snapshot() -> dict:
+    """Снимок client-side edit-jobs для экрана «Конвейер»: кто из клиентов
+    выполняет/ожидает задачу (client = user_name из client_registry)."""
+    try:
+        from xskill.team.server import edit_jobs as EJ
+        rows = EJ.list_jobs(limit=50)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.debug("edit jobs snapshot failed", exc_info=True)
+        return {"active": [], "recent": [], "by_client_completed": {}}
+    names: dict[str, str] = {}
+    try:
+        from xskill.config import get_team_clients_db_path
+        from xskill.team.server.client_registry import ClientRegistry
+        for r in ClientRegistry(get_team_clients_db_path()).list():
+            cid = str(r.get("client_id") or "")
+            if cid:
+                names[cid] = str(r.get("user_name") or cid)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+    active, recent = [], []
+    by_client: dict[str, int] = {}
+    for row in rows:
+        lease_id = row.get("lease_client_id")
+        owner_id = row.get("preferred_client_id")
+        state = row.get("state") or ""
+        item = {
+            "job_id": row.get("job_id"),
+            "skill_name": row.get("skill_name"),
+            "branch": row.get("branch"),
+            "state": state,
+            "client": names.get(lease_id or "", lease_id or "") or None,
+            "client_id": lease_id,
+            "owner": names.get(owner_id or "", owner_id or "") or None,
+            "owner_id": owner_id,
+            "attempts": row.get("attempts"),
+            "result_sha": row.get("result_sha"),
+            "error": (row.get("error") or "")[:200] or None,
+            "created_at": row.get("created_at"),
+            "updated_at": row.get("updated_at"),
+            "lease_until": row.get("lease_until"),
+        }
+        if state in ("pending", "leased"):
+            active.append(item)
+        else:
+            recent.append(item)
+        if state == "completed" and lease_id:
+            name = names.get(lease_id, lease_id)
+            by_client[name] = by_client.get(name, 0) + 1
+    return {"active": active, "recent": recent[:10],
+            "by_client_completed": by_client}
 
 def _is_generate_task(task: object) -> bool:
     return isinstance(task, dict) and task.get("kind") == "generate"

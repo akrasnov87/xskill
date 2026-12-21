@@ -1,0 +1,622 @@
+"""edit_jobs.py — клиентский SkillEditAgent: очередь edit-задач (v1).
+
+Дизайн: docs/dev-plan/client-side-edit-jobs-design.md
+
+Идея: последний крупный серверный LLM-этап (skill_edit) выполняется на клиенте.
+Сервер оставляет гейтинг, git-репозиторий скилла (ветки baby/main/staging),
+canary, валидацию результата и коммит.
+
+Распределение ownership-first:
+  - «причина» (автор атома, дотолкнувшего порог / топ-контрибьютор) получает
+    targeted-job с TTL owner_ttl_seconds;
+  - после истечения TTL / если он не забрал — задача открывается пулу (pull);
+  - если задачу никто не взял за fallback_after_seconds (или ≥ max_attempts
+    неудач) — watcher разрешает серверный SkillEditAgent (fallback).
+
+VIP: v1 работает «одна задача = один прогон агента на клиенте → файлы →
+валидация → коммит сервером (baby→main или main→staging) → consume candidates».
+Сложные серверные сценарии (прогрессивные батчи, jam) остаются штатному SEA.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Optional
+
+logger = logging.getLogger("xskill.team.edit_jobs")
+
+EDIT_JOB_DB_NAME = "edit_jobs.db"
+
+DEFAULT_OWNER_TTL = 900          # 15 мин: targeted-окно владельца
+DEFAULT_LEASE_TTL = 1800         # 30 мин: аренда задачи
+DEFAULT_FALLBACK_AFTER = 1800    # 30 мин: pending без claim → серверный SEA
+DEFAULT_MAX_ATTEMPTS = 3         # N неудач (за окно) → серверный SEA
+DEFAULT_MAX_ATOM_CHARS = 1200    # обрезка raw_segment атома в payload
+FAILURES_WINDOW_SECONDS = 3600
+MAX_FILES = 32
+MAX_FILE_BYTES = 65536
+MAX_TOTAL_BYTES = 262144
+ACTIVE_STATES = ("pending", "leased")
+
+
+class EditJobError(ValueError):
+    """Ошибка операции с edit-job (невалидный запрос/состояние)."""
+
+
+def _cfg(config: Optional[dict]) -> dict:
+    c = (config or {}).get("edit_jobs") or {}
+    return {
+        "owner_ttl": float(c.get("owner_ttl_seconds", DEFAULT_OWNER_TTL)),
+        "lease_ttl": float(c.get("lease_ttl_seconds", DEFAULT_LEASE_TTL)),
+        "fallback_after": float(c.get("fallback_after_seconds", DEFAULT_FALLBACK_AFTER)),
+        "max_attempts": int(c.get("max_attempts", DEFAULT_MAX_ATTEMPTS)),
+        "max_atom_chars": int(c.get("max_atom_chars", DEFAULT_MAX_ATOM_CHARS)),
+    }
+
+
+def _db_path() -> Path:
+    from xskill.config import XSKILL_HOME
+    return Path(XSKILL_HOME) / EDIT_JOB_DB_NAME
+
+
+def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
+    p = Path(db_path) if db_path else _db_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(p), timeout=10.0)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA busy_timeout=10000")
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS edit_jobs (
+            job_id TEXT PRIMARY KEY,
+            skill_name TEXT NOT NULL,
+            branch TEXT NOT NULL,
+            base_sha TEXT NOT NULL DEFAULT '',
+            state TEXT NOT NULL DEFAULT 'pending',
+            preferred_client_id TEXT,
+            owner_expires_at REAL,
+            lease_client_id TEXT,
+            lease_until REAL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            result_sha TEXT,
+            error TEXT,
+            payload_json TEXT NOT NULL
+        )
+    """)
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_edit_jobs_skill_state "
+        "ON edit_jobs(skill_name, state)")
+    return con
+
+
+# ── сбор данных для job'а ─────────────────────────────────────────
+
+def _skill_head_sha(skill_path: Path) -> str:
+    try:
+        from xskill.skill.git import run_git
+        code, out, _ = run_git(["rev-parse", "HEAD"], cwd=str(skill_path))
+        if code == 0:
+            return out.strip()
+    except Exception:
+        logger.debug("edit_jobs: rev-parse HEAD failed for %s",
+                     skill_path, exc_info=True)
+    return ""
+
+
+def _skill_files(skill_path: Path) -> dict[str, str]:
+    """Текстовые файлы скилла: SKILL.md + references/ + scripts/."""
+    out: dict[str, str] = {}
+    md = skill_path / "SKILL.md"
+    if md.is_file():
+        try:
+            out["SKILL.md"] = md.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            pass
+    for base in ("references", "scripts"):
+        root = skill_path / base
+        if not root.is_dir():
+            continue
+        for f in sorted(root.rglob("*")):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(skill_path).as_posix()
+            try:
+                if f.stat().st_size > MAX_FILE_BYTES:
+                    continue
+                out[rel] = f.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if len(out) >= MAX_FILES:
+                break
+    return out
+
+
+def _client_id_for_label(label: str) -> Optional[str]:
+    label = (label or "").strip()
+    if not label:
+        return None
+    try:
+        from xskill.config import get_team_clients_db_path
+        from xskill.team.server.client_registry import ClientRegistry
+        reg = ClientRegistry(get_team_clients_db_path())
+        for row in reg.list():
+            if str(row.get("client_id") or "") == label:
+                return label
+            if str(row.get("user_name") or "") == label:
+                return str(row.get("client_id") or "") or None
+    except Exception:
+        logger.debug("edit_jobs: client registry lookup failed", exc_info=True)
+    return None
+
+
+def _collect_atoms(atom_ids: list[str], watch_dirs: Optional[list],
+                   max_chars: int) -> tuple[list[dict], dict[str, str]]:
+    """Загрузить AtomTask'ы кандидатов из watch-dir сторов + карту owner'ов."""
+    from xskill.pipeline.atom import AtomTaskStore
+    remaining = set(atom_ids)
+    atoms: list[dict] = []
+    owners: dict[str, str] = {}
+    label_cache: dict[str, Optional[str]] = {}
+    for wd in watch_dirs or []:
+        if not remaining:
+            break
+        path = Path(str(wd.get("path") or ""))
+        if not path.is_dir():
+            continue
+        try:
+            store = AtomTaskStore(path)
+        except Exception:
+            continue
+        label = str(wd.get("label") or "")
+        for aid in list(remaining):
+            try:
+                a = store.load(aid)
+            except Exception:
+                continue
+            remaining.discard(aid)
+            atoms.append({
+                "atom_id": a.atom_id,
+                "traj_id": a.traj_id,
+                "offset_start": a.offset_start,
+                "offset_end": a.offset_end,
+                "intent": a.intent,
+                "summary": a.summary,
+                "tags": list(a.tags or []),
+                "used_skills": list(a.used_skills or []),
+                "ux_score": a.ux_score,
+                "raw_segment": str(a.raw_segment or "")[:max_chars],
+                "context_prefix": str(a.context_prefix or "")[:400],
+            })
+            if label:
+                if label not in label_cache:
+                    label_cache[label] = _client_id_for_label(label)
+                cid = label_cache[label]
+                if cid:
+                    owners[aid] = cid
+    return atoms, owners
+
+
+def _pick_owner(candidates: list[dict], owner_by_atom: dict[str, str],
+                threshold: int = 10) -> Optional[str]:
+    """Кто «причина»: threshold_crosser → top_contributor → None."""
+    acc = 0
+    for c in candidates:
+        try:
+            ws = int(c.get("weightscore") or 0)
+        except (TypeError, ValueError):
+            ws = 0
+        acc += ws
+        if acc >= threshold:
+            owner = owner_by_atom.get(str(c.get("atom_id") or ""))
+            if owner:
+                return owner
+            break
+    totals: dict[str, int] = {}
+    last_owner: Optional[str] = None
+    for c in candidates:
+        o = owner_by_atom.get(str(c.get("atom_id") or ""))
+        if not o:
+            continue
+        try:
+            ws = int(c.get("weightscore") or 0)
+        except (TypeError, ValueError):
+            ws = 0
+        totals[o] = totals.get(o, 0) + ws
+        last_owner = o
+    if not totals:
+        return None
+    return max(totals.items(), key=lambda kv: (kv[1], 1 if kv[0] == last_owner else 0))[0]
+
+
+def _build_payload(skill_path: Path, watch_dirs: Optional[list],
+                   cfg: dict) -> Optional[tuple[dict, Optional[str]]]:
+    from xskill.skill import candidates as C
+    from xskill.skill.git import current_branch
+    data = C.load_candidates(skill_path)
+    candidates = list(data.get("candidates") or [])
+    if not candidates:
+        return None
+    branch = current_branch(str(skill_path)) or ""
+    if branch not in ("baby", "main"):
+        return None
+    norm_cands = []
+    atom_ids = []
+    for c in candidates:
+        aid = str(c.get("atom_id") or "")
+        if not aid:
+            continue
+        try:
+            ws = int(c.get("weightscore") or 0)
+        except (TypeError, ValueError):
+            ws = 0
+        norm_cands.append({"atom_id": aid, "weightscore": ws,
+                           "note": str(c.get("note") or "")})
+        atom_ids.append(aid)
+    if not norm_cands:
+        return None
+    atoms, owners = _collect_atoms(atom_ids, watch_dirs, cfg["max_atom_chars"])
+    owner = _pick_owner(norm_cands, owners)
+    payload = {
+        "skill_name": skill_path.name,
+        "branch": branch,
+        "base_sha": _skill_head_sha(skill_path),
+        "files": _skill_files(skill_path),
+        "candidates": norm_cands,
+        "atoms": atoms,
+    }
+    return payload, owner
+
+
+# ── жизненный цикл job'ов ─────────────────────────────────────────
+
+def ensure_job_or_fallback(
+    skill_path: Path,
+    *,
+    watch_dirs: Optional[list] = None,
+    config: Optional[dict] = None,
+    db_path: Optional[Path] = None,
+) -> str:
+    """Вызывается watcher'ом для actionable skill.
+
+    Возвращает:
+      "created"  — создан новый pending job (серверный SEA не нужен);
+      "active"   — job уже есть (pending/leased) — ждём клиента;
+      "fallback" — разрешить серверный SkillEditAgent (pending завис/много неудач).
+    """
+    cfg = _cfg(config)
+    name = skill_path.name
+    now = time.time()
+    con = _connect(db_path)
+    try:
+        row = con.execute(
+            "SELECT job_id, state, created_at FROM edit_jobs "
+            "WHERE skill_name=? AND state IN ('pending','leased') "
+            "ORDER BY created_at DESC LIMIT 1", (name,)).fetchone()
+        if row is not None:
+            if (row["state"] == "pending"
+                    and now - float(row["created_at"]) >= cfg["fallback_after"]):
+                con.execute(
+                    "UPDATE edit_jobs SET state='expired', updated_at=? "
+                    "WHERE job_id=?", (now, row["job_id"]))
+                con.commit()
+                logger.info("edit_jobs: %s pending job истёк → server fallback",
+                            name)
+                return "fallback"
+            return "active"
+        failures = con.execute(
+            "SELECT COUNT(*) AS c FROM edit_jobs WHERE skill_name=? "
+            "AND state='failed' AND updated_at >= ?",
+            (name, now - FAILURES_WINDOW_SECONDS)).fetchone()["c"]
+        if int(failures or 0) >= cfg["max_attempts"]:
+            return "fallback"
+        built = _build_payload(skill_path, watch_dirs, cfg)
+        if built is None:
+            return "fallback"
+        payload, owner = built
+        job_id = uuid.uuid4().hex
+        con.execute(
+            "INSERT INTO edit_jobs (job_id, skill_name, branch, base_sha, state, "
+            "preferred_client_id, owner_expires_at, created_at, updated_at, payload_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (job_id, name, payload["branch"], payload.get("base_sha", ""),
+             "pending", owner, (now + cfg["owner_ttl"]) if owner else None,
+             now, now, json.dumps(payload, ensure_ascii=False)))
+        con.commit()
+        logger.info("edit_jobs: создан job %s для %s (branch=%s, owner=%s)",
+                    job_id[:8], name, payload["branch"], owner or "-")
+        return "created"
+    finally:
+        con.close()
+
+
+def _validate_active_row(row: sqlite3.Row, skill_dir: Optional[Path]) -> bool:
+    """Job ещё актуален? (навык существует, ветка/HEAD/candidates не изменились)."""
+    if skill_dir is None:
+        return True
+    skill_path = Path(skill_dir) / row["skill_name"]
+    if not skill_path.is_dir():
+        return False
+    from xskill.skill import candidates as C
+    from xskill.skill.git import current_branch
+    data = C.load_candidates(skill_path)
+    total = 0
+    for c in (data.get("candidates") or []):
+        try:
+            total += int(c.get("weightscore") or 0)
+        except (TypeError, ValueError):
+            pass
+    if total < C.ATOM_PROMOTION_THRESHOLD:
+        return False
+    if (current_branch(str(skill_path)) or "") != row["branch"]:
+        return False
+    base = row["base_sha"] or ""
+    if base and _skill_head_sha(skill_path) != base:
+        return False
+    return True
+
+
+def _job_out(row: sqlite3.Row) -> dict:
+    payload = {}
+    try:
+        payload = json.loads(row["payload_json"] or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    out = dict(payload)
+    out.update({
+        "job_id": row["job_id"],
+        "skill_name": row["skill_name"],
+        "branch": row["branch"],
+        "base_sha": row["base_sha"],
+        "lease_until": row["lease_until"],
+        "attempts": row["attempts"],
+    })
+    return out
+
+
+def claim_next(
+    client_id: str,
+    *,
+    skill_dir: Optional[Path] = None,
+    config: Optional[dict] = None,
+    db_path: Optional[Path] = None,
+) -> Optional[dict]:
+    """Атомарно выдать клиенту pending-job (owner-first, затем пул)."""
+    cfg = _cfg(config)
+    now = time.time()
+    con = _connect(db_path)
+    try:
+        rows = con.execute(
+            "SELECT * FROM edit_jobs WHERE state='pending' "
+            "ORDER BY created_at ASC").fetchall()
+        for row in rows:
+            owner = row["preferred_client_id"]
+            owner_exp = row["owner_expires_at"]
+            eligible = (not owner) or owner == client_id or (
+                owner_exp is not None and float(owner_exp) <= now)
+            if not eligible:
+                continue
+            if not _validate_active_row(row, skill_dir):
+                con.execute(
+                    "UPDATE edit_jobs SET state='stale', updated_at=? WHERE job_id=?",
+                    (now, row["job_id"]))
+                con.commit()
+                continue
+            lease_until = now + cfg["lease_ttl"]
+            cur = con.execute(
+                "UPDATE edit_jobs SET state='leased', lease_client_id=?, "
+                "lease_until=?, attempts=attempts+1, updated_at=? "
+                "WHERE job_id=? AND state='pending'",
+                (client_id, lease_until, now, row["job_id"]))
+            con.commit()
+            if cur.rowcount != 1:
+                continue
+            row = con.execute(
+                "SELECT * FROM edit_jobs WHERE job_id=?", (row["job_id"],)).fetchone()
+            out = _job_out(row)
+            out["lease_until"] = lease_until
+            return out
+        return None
+    finally:
+        con.close()
+
+
+def get_job(job_id: str, db_path: Optional[Path] = None) -> Optional[dict]:
+    con = _connect(db_path)
+    try:
+        row = con.execute(
+            "SELECT * FROM edit_jobs WHERE job_id=?", (job_id,)).fetchone()
+        return _job_out(row) if row is not None else None
+    finally:
+        con.close()
+
+
+def heartbeat_job(job_id: str, client_id: str, *,
+                  config: Optional[dict] = None,
+                  db_path: Optional[Path] = None) -> Optional[float]:
+    cfg = _cfg(config)
+    now = time.time()
+    lease_until = now + cfg["lease_ttl"]
+    con = _connect(db_path)
+    try:
+        cur = con.execute(
+            "UPDATE edit_jobs SET lease_until=?, updated_at=? "
+            "WHERE job_id=? AND state='leased' AND lease_client_id=?",
+            (lease_until, now, job_id, client_id))
+        con.commit()
+        return lease_until if cur.rowcount == 1 else None
+    finally:
+        con.close()
+
+
+def fail_job(job_id: str, client_id: str, reason: str = "", *,
+             db_path: Optional[Path] = None) -> bool:
+    now = time.time()
+    con = _connect(db_path)
+    try:
+        cur = con.execute(
+            "UPDATE edit_jobs SET state='failed', error=?, updated_at=? "
+            "WHERE job_id=? AND state='leased' AND lease_client_id=?",
+            (str(reason or "")[:500], now, job_id, client_id))
+        con.commit()
+        return cur.rowcount == 1
+    finally:
+        con.close()
+
+
+def list_jobs(*, limit: int = 50, db_path: Optional[Path] = None) -> list[dict]:
+    """Последние edit-jobs (для дашборда/наблюдаемости)."""
+    con = _connect(db_path)
+    try:
+        rows = con.execute(
+            "SELECT job_id, skill_name, branch, state, preferred_client_id, "
+            "owner_expires_at, lease_client_id, lease_until, attempts, "
+            "created_at, updated_at, result_sha, error FROM edit_jobs "
+            "ORDER BY updated_at DESC LIMIT ?", (int(limit),)).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        con.close()
+
+
+# ── валидация результата и коммит ─────────────────────────────────
+
+def _validate_result_files(skill_name: str, files: Any) -> dict[str, str]:
+    if not isinstance(files, dict) or not files:
+        raise EditJobError("files пуст")
+    if "SKILL.md" not in files:
+        raise EditJobError("SKILL.md обязателен")
+    if len(files) > MAX_FILES:
+        raise EditJobError(f"слишком много файлов (> {MAX_FILES})")
+    cleaned: dict[str, str] = {}
+    total = 0
+    for path, content in files.items():
+        if not isinstance(path, str) or not isinstance(content, str):
+            raise EditJobError("files: путь и содержимое должны быть строками")
+        p = path.strip().replace("\\", "/")
+        if (not p or p.startswith("/") or "\x00" in p
+                or ".." in Path(p).parts):
+            raise EditJobError(f"недопустимый путь: {path!r}")
+        if p != "SKILL.md" and not (
+                p.startswith("references/") or p.startswith("scripts/")):
+            raise EditJobError(f"недопустимый путь (разрешены только SKILL.md, "
+                               f"references/*, scripts/*): {p!r}")
+        if len(content.encode("utf-8")) > MAX_FILE_BYTES:
+            raise EditJobError(f"файл слишком большой: {p}")
+        total += len(content.encode("utf-8"))
+        if total > MAX_TOTAL_BYTES:
+            raise EditJobError("превышен общий лимит размера файлов")
+        cleaned[p] = content
+    if not cleaned["SKILL.md"].strip():
+        raise EditJobError("пустой SKILL.md")
+    from xskill.skill.frontmatter import parse_strict, FrontmatterError
+    try:
+        fm, _body = parse_strict(cleaned["SKILL.md"])
+    except (FrontmatterError, ValueError, OSError) as err:
+        raise EditJobError(f"SKILL.md frontmatter невалиден: {err}") from err
+    if not isinstance(fm, dict) or str(fm.get("name") or "") != skill_name:
+        raise EditJobError("SKILL.md name не совпадает со skill_name")
+    if not str(fm.get("description") or "").strip():
+        raise EditJobError("SKILL.md: пустой description")
+    return cleaned
+
+
+def complete_job(
+    job_id: str,
+    client_id: str,
+    files: Any,
+    message: str = "",
+    *,
+    skill_dir: Optional[Path] = None,
+    db_path: Optional[Path] = None,
+) -> dict:
+    """Применить результат клиента: валидация → запись → коммит → consume."""
+    now = time.time()
+    con = _connect(db_path)
+    try:
+        row = con.execute(
+            "SELECT * FROM edit_jobs WHERE job_id=?", (job_id,)).fetchone()
+        if row is None:
+            raise EditJobError("job not found")
+        if row["state"] != "leased" or row["lease_client_id"] != client_id:
+            raise EditJobError("job не арендован этим клиентом")
+        skill_name = row["skill_name"]
+        branch = row["branch"]
+        base_sha = row["base_sha"] or ""
+        if skill_dir is None:
+            raise EditJobError("skill_dir не задан")
+        skill_path = Path(skill_dir) / skill_name
+        if not skill_path.is_dir():
+            raise EditJobError(f"skill не найден: {skill_name}")
+        if base_sha and _skill_head_sha(skill_path) != base_sha:
+            raise EditJobError("stale: base_sha скилла изменился")
+        cleaned = _validate_result_files(skill_name, files)
+
+        # запись файлов
+        for rel, content in cleaned.items():
+            dest = skill_path / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding="utf-8")
+
+        commit_message = str(message or "").strip() or \
+            f"skill edit: {skill_name} (client job {job_id[:8]})"
+        from xskill.skill.git import (
+            commit_baby_to_main_branch,
+            commit_to_staging_branch,
+        )
+        if branch == "baby":
+            ok = commit_baby_to_main_branch(str(skill_path), commit_message)
+        elif branch == "main":
+            ok = commit_to_staging_branch(str(skill_path), commit_message)
+        else:
+            raise EditJobError(f"неподдерживаемая ветка: {branch!r}")
+        if not ok:
+            raise EditJobError("git commit failed")
+
+        # consume candidates
+        from xskill.skill import candidates as C
+        try:
+            C.clear_candidates(skill_path)
+        except Exception:
+            logger.warning("edit_jobs: clear_candidates failed for %s",
+                           skill_name, exc_info=True)
+
+        result_sha = _skill_head_sha(skill_path)
+        con.execute(
+            "UPDATE edit_jobs SET state='completed', result_sha=?, updated_at=? "
+            "WHERE job_id=?", (result_sha, time.time(), job_id))
+        con.commit()
+        logger.info("edit_jobs: job %s completed: %s (%s → %s)",
+                    job_id[:8], skill_name, branch,
+                    "main" if branch == "baby" else "staging")
+        return {"job_id": job_id, "skill_name": skill_name, "ok": True,
+                "branch": branch, "result_sha": result_sha}
+    finally:
+        con.close()
+
+
+def read_traj_lines(
+    traj_id: str, offset_start: int, offset_end: int,
+    *, traj_root: Optional[Path] = None,
+) -> dict:
+    """Прочитать строки траектории [offset_start, offset_end) (1-based)."""
+    if not traj_root:
+        raise EditJobError("traj_root не задан")
+    root = Path(traj_root)
+    matches = sorted(root.glob(f"clients/*/sessions/{traj_id}.md"))
+    if not matches:
+        raise EditJobError(f"trajectory not found: {traj_id}")
+    try:
+        lines = matches[0].read_text(encoding="utf-8").splitlines()
+    except OSError as err:
+        raise EditJobError(f"read failed: {err}") from err
+    total = len(lines)
+    start = max(1, int(offset_start or 1))
+    end = min(total + 1, int(offset_end or (total + 1)))
+    return {"traj_id": traj_id, "total_lines": total,
+            "offset_start": start, "offset_end": end,
+            "lines": lines[start - 1:end - 1]}

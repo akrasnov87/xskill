@@ -1116,6 +1116,34 @@ class DirectoryWatcher:
         if not actionable_skills:
             return
 
+        # ── client-side edit-jobs (v1): вместо серверного SkillEditAgent
+        #    создаём задачу для клиентов (ownership-first). Сложные случаи и
+        #    fallback (нет клиентов/истёк pending/много неудач) — серверный SEA.
+        edit_jobs_cfg = self.config.get("edit_jobs") or {}
+        if (self.server_mode and bool(edit_jobs_cfg.get("enabled"))
+                and not self.restricted_distillation):
+            from xskill.team.server import edit_jobs as _edit_jobs
+            try:
+                from xskill.pipeline.registry import list_watch_dirs as _lwd
+                _watch_dirs = _lwd(**self._db_kw())
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.warning("edit_jobs: list_watch_dirs failed", exc_info=True)
+                _watch_dirs = []
+            _server_skills = []
+            for _d, _pending_count in actionable_skills:
+                try:
+                    _action = _edit_jobs.ensure_job_or_fallback(
+                        _d, watch_dirs=_watch_dirs, config=self.config)
+                except Exception:  # pylint: disable=broad-exception-caught
+                    logger.exception("edit_jobs: ensure failed for %s", _d.name)
+                    _action = "fallback"
+                if _action in ("created", "active"):
+                    continue
+                _server_skills.append((_d, _pending_count))
+            actionable_skills = _server_skills
+            if not actionable_skills:
+                return
+
         factory = self._factory("edit")
         # store 选哪个：edit agent 工具 (atom_task_read/read_traj) 需要 store +
         # traj_root 才能读到 atom 原文。单机只有一个 watch_dir（cc_sessions）。

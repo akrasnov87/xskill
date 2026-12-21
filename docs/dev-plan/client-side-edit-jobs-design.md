@@ -1,6 +1,6 @@
 # Дизайн: client-side edit-jobs (перенос SkillEditAgent на клиентов, ownership-first)
 
-> Статус: предложение к обсуждению · Ветка: `feat/client-side-split` · Дата: 2026-12-21
+> Статус: **v1 реализовано** (2026-12-21) · Ветка: `feat/client-side-split`
 > Предыдущий документ: `docs/dev-plan/client-side-split-design.md` (split/cluster уже на клиентах)
 
 ## 1. Проблема

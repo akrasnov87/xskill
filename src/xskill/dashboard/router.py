@@ -411,6 +411,11 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
                 for seat in pool.get("seats") or []
             ]
             pool["queue"] = []
+        edit_jobs = live.get("client_edit_jobs") or {}
+        for item in edit_jobs.get("active") or []:
+            item.pop("skill_name", None)
+        for item in edit_jobs.get("recent") or []:
+            item.pop("skill_name", None)
         reverse_sync = live.get("reverse_sync") or {}
         reverse_sync["failures"] = [
             {

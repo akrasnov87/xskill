@@ -296,6 +296,33 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — Client-side edit-jobs v1 (SkillEditAgent на клиентах) — реализовано
+
+- Сервер (`team/server/edit_jobs.py`): SQLite `edit_jobs` (pending/leased/
+  completed/failed/expired/stale), `ensure_job_or_fallback` (ownership-first:
+  owner = threshold_crosser по watch_dir label→client_id, затем top_contributor;
+  TTL владельца; истёк pending / ≥max_attempts неудач → серверный fallback),
+  claim_next (атомарная аренда + валидация актуальности: candidates≥10, branch,
+  base_sha), heartbeat/fail, complete_job (валидация недоверенного ввода: пути
+  SKILL.md/references/scripts, размеры, frontmatter name/description; коммит
+  baby→main / main→staging; clear candidates).
+- REST API: `/api/v1/team/edit-jobs/{claim,{id},atom,traj,heartbeat,complete,fail}`
+  (модели EditJobCompleteRequest/EditJobFailRequest).
+- Watcher (`runner._check_pending_skill_edits`): при `edit_jobs.enabled` в
+  server_mode — создаёт job вместо серверного SEA; active → ждём; fallback →
+  штатный серверный SkillEditAgent.
+- Клиент (`team/client/edit_worker.py`): claim → промпт (текущий SKILL.md +
+  aux + атомы-кандидаты, топ-12) → LLM (шаг `skill_edit_client`) → JSON files →
+  complete/fail; `edit.enabled` в client.yaml (llm наследуется из split.llm).
+- Dashboard «Конвейер»: блок «Client-side edit-jobs» — активные/последние
+  задачи с клиентом-исполнителем и владельцем, счётчик завершивших
+  (`pipeline_live.edit_jobs_snapshot`, `/pipeline/live` → `client_edit_jobs`,
+  app.js `pmRenderClientEdit`, index.html `#pm-client-edit`).
+- Тесты: tests/test_edit_jobs.py (17) + tests/test_client_edit_worker.py (9) —
+  26 passed; регрессия 101 + dashboard_pipeline_live 13.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

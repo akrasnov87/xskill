@@ -1,0 +1,297 @@
+"""edit_worker.py — клиентский исполнитель edit-jobs (client-side SkillEditAgent v1).
+
+Дизайн: docs/dev-plan/client-side-edit-jobs-design.md
+
+Клиент опрашивает ``POST /api/v1/team/edit-jobs/claim`` (если в
+``~/.xskill/client.yaml`` включена секция ``edit``), получает задачу:
+текущий ``SKILL.md`` + вспомогательные файлы + кандидаты-атомы. Своим LLM
+просит написать обновлённый ``SKILL.md`` (и опционально новые файлы) и
+возвращает результат через ``POST .../complete``. Сервер валидирует и коммитит
+(baby→main или main→staging/canary) — клиент не пишет в git и не решает
+судьбу навыка.
+
+Graceful degradation: нет ``edit.enabled`` / llm → воркер не создаётся;
+ошибка LLM → ``POST .../fail`` (сервер вернёт задачу в пул / серверный SEA).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+logger = logging.getLogger("xskill.team.client.edit_worker")
+
+DEFAULT_POLL_INTERVAL = 10.0
+DEFAULT_MAX_ATOMS = 12
+DEFAULT_ATOM_CHARS = 1000
+DEFAULT_MAX_AUX_CHARS = 20000
+
+EDIT_SYSTEM_PROMPT = (
+    "Ты — редактор навыков (SKILL.md) для coding-агентов. "
+    "Отвечай строго валидным JSON, без пояснений и без обрамления ```."
+)
+
+EDIT_PROMPT = """Обнови навык `{skill_name}` (ветка `{branch}`) на основе накопленных
+кандидатов — фрагментов реальных рабочих сессий агента.
+
+## Текущий SKILL.md
+```
+{skill_md}
+```
+
+## Вспомогательные файлы навыка
+{aux_files}
+
+## Кандидаты (атомы из реальных сессий; weightscore — сила вклада 1..10)
+{atoms}
+
+## Задача
+Верни обновлённый навык:
+1. Полный текст `SKILL.md` (с YAML-frontmatter: `name` = `{skill_name}`,
+   `description` непустой, `metadata` сохрани как было; при необходимости
+   уточни description и metadata).
+2. При необходимости — новые/изменённые вспомогательные файлы (только пути
+   `references/...` или `scripts/...`) — если без них навык неполный.
+3. `message` — короткое описание изменения (одна строка, для commit message).
+
+Правила:
+- Если текущий SKILL.md — заглушка (placeholder), напиши полноценный навык:
+  конкретные шаги, команды, проверки, подводные камни из кандидатов.
+- Опирайся на кандидатов: не выдумывай шаги, противоречащие их содержимому.
+- Сохраняй язык и стиль текущего SKILL.md (русский, если он на русском).
+- Если кандидаты не добавляют ничего существенного — верни SKILL.md без
+  смысловых изменений (но с непустым description).
+
+Ответ — строго JSON:
+{{"files": {{"SKILL.md": "<новый текст>", "references/...": "<опционально>"}},
+  "message": "<краткое описание>"}}
+"""
+
+
+def load_edit_config(xskill_home: Path) -> Optional[dict]:
+    """Читает ``<xskill_home>/client.yaml`` → секция ``edit`` (или None).
+
+    ``llm`` в секции ``edit`` опционален — при отсутствии берётся из
+    ``split.llm`` (тот же ключ/модель). Включается только явным ``enabled: true``.
+    """
+    p = Path(xskill_home) / "client.yaml"
+    if not p.is_file():
+        return None
+    try:
+        import yaml
+        cfg = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except Exception:
+        logger.warning("edit-worker: не удалось прочитать %s", p, exc_info=True)
+        return None
+    edit = cfg.get("edit") or {}
+    if not edit.get("enabled", False):
+        return None
+    llm = edit.get("llm") or (cfg.get("split") or {}).get("llm") or {}
+    if not (llm.get("base_url") and llm.get("model") and llm.get("api_key")):
+        logger.warning("edit-worker: edit.enabled=true, но llm-секция неполная "
+                       "(и split.llm отсутствует) — воркер выключен")
+        return None
+    out = dict(edit)
+    out["llm"] = llm
+    return out
+
+
+def _parse_json_object(raw: str) -> dict:
+    if not raw:
+        return {}
+    t = raw.strip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[1] if "\n" in t else t
+        if t.rstrip().endswith("```"):
+            t = t.rstrip()[:-3]
+        t = t.strip()
+    start = t.find("{")
+    end = t.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        data = json.loads(t[start:end + 1])
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+class EditWorker:
+    """Фоновый воркер: claim → LLM-редактирование → complete/fail."""
+
+    def __init__(
+        self,
+        xskill_home: Path,
+        edit_cfg: dict,
+        *,
+        http: Any,
+        headers_fn: Callable[[], dict],
+    ):
+        self.home = Path(xskill_home)
+        self.cfg = edit_cfg
+        self.http = http
+        self._headers = headers_fn
+        self.poll_interval = float(edit_cfg.get("poll_interval", DEFAULT_POLL_INTERVAL))
+        self.max_atoms = int(edit_cfg.get("max_atoms") or DEFAULT_MAX_ATOMS)
+        self.atom_chars = int(edit_cfg.get("atom_chars") or DEFAULT_ATOM_CHARS)
+        self._llm = None
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    # ── lifecycle ────────────────────────────────────────────────
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(
+            target=self._loop, name="xskill-client-edit", daemon=True)
+        self._thread.start()
+        logger.info("edit-worker: запущен (model=%s, poll=%.0fs)",
+                    (self.cfg.get("llm") or {}).get("model"), self.poll_interval)
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+            self._thread = None
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.tick()
+            except Exception:
+                logger.warning("edit-worker: ошибка тика", exc_info=True)
+            self._stop.wait(self.poll_interval)
+
+    # ── LLM ──────────────────────────────────────────────────────
+
+    def _get_llm(self):
+        if self._llm is None:
+            from xskill.utils.llm import create_llm_client
+            llm = dict(self.cfg.get("llm") or {})
+            rl = self.cfg.get("rate_limit")
+            if rl:
+                llm["rate_limit"] = {**(llm.get("rate_limit") or {}), **rl}
+            self._llm = create_llm_client({"llm": llm})
+        return self._llm
+
+    # ── tick ─────────────────────────────────────────────────────
+
+    def tick(self) -> bool:
+        """Один цикл: claim → (если есть job) выполнить → complete/fail."""
+        job = self._claim()
+        if not job:
+            return False
+        job_id = str(job.get("job_id") or "")
+        logger.info("edit-worker: получена задача %s — навык %s (%s)",
+                    job_id[:8], job.get("skill_name"), job.get("branch"))
+        try:
+            files, message = self._run_job(job)
+            ok = self._complete(job_id, files, message)
+            if ok:
+                logger.info("edit-worker: задача %s завершена (%s, файлов: %d)",
+                            job_id[:8], job.get("skill_name"), len(files))
+            else:
+                logger.warning("edit-worker: complete отклонён сервером (%s)", job_id[:8])
+            return ok
+        except Exception as err:
+            logger.warning("edit-worker: задача %s не удалась: %s", job_id[:8], err)
+            try:
+                self._fail(job_id, f"{type(err).__name__}: {err}")
+            except Exception:
+                logger.debug("edit-worker: fail-запрос не прошёл", exc_info=True)
+            return False
+
+    def _claim(self) -> Optional[dict]:
+        try:
+            resp = self.http.post("/api/v1/team/edit-jobs/claim",
+                                  headers=self._headers())
+        except Exception:
+            logger.debug("edit-worker: claim network error", exc_info=True)
+            return None
+        if resp.status_code != 200:
+            logger.debug("edit-worker: claim HTTP %s", resp.status_code)
+            return None
+        try:
+            return (resp.json() or {}).get("job")
+        except ValueError:
+            return None
+
+    def _build_prompt(self, job: dict) -> str:
+        files = job.get("files") or {}
+        skill_md = str(files.get("SKILL.md") or "(SKILL.md пуст)")
+        aux_lines = []
+        for path, content in files.items():
+            if path == "SKILL.md":
+                continue
+            text = str(content or "")
+            if len(text) > 4000:
+                text = text[:4000] + "\n…(truncated)"
+            aux_lines.append(f"### {path}\n```\n{text}\n```")
+        aux = "\n".join(aux_lines) if aux_lines else "(нет)"
+        cands = job.get("candidates") or []
+        atoms_by_id = {str(a.get("atom_id")): a for a in (job.get("atoms") or [])}
+        # сортировка по весу (сильнейшие первыми) + срез
+        ordered = sorted(cands, key=lambda c: int(c.get("weightscore") or 0),
+                         reverse=True)[: self.max_atoms]
+        lines = []
+        for c in ordered:
+            aid = str(c.get("atom_id") or "")
+            a = atoms_by_id.get(aid, {})
+            excerpt = str(a.get("raw_segment") or "").strip().replace("\n", " ")
+            excerpt = excerpt[: self.atom_chars]
+            lines.append(
+                f"- atom_id={aid} | weightscore={c.get('weightscore')} | "
+                f"intent: {a.get('intent', '')}\n"
+                f"  summary: {a.get('summary', '')}\n"
+                f"  tags: {', '.join(a.get('tags') or [])}\n"
+                f"  фрагмент: {excerpt}\n"
+                + (f"  note: {c.get('note')}\n" if c.get("note") else ""))
+        atoms_text = "\n".join(lines) if lines else "(нет атомов)"
+        return EDIT_PROMPT.format(
+            skill_name=job.get("skill_name", ""),
+            branch=job.get("branch", ""),
+            skill_md=skill_md,
+            aux_files=aux,
+            atoms=atoms_text,
+        )
+
+    def _run_job(self, job: dict) -> tuple[dict, str]:
+        llm = self._get_llm()
+        if llm is None:
+            raise RuntimeError("LLM-клиент для edit не создан")
+        prompt = self._build_prompt(job)
+        from xskill.usage import use_step
+        with use_step("skill_edit_client"):
+            raw = llm.chat(prompt, system=EDIT_SYSTEM_PROMPT)
+        data = _parse_json_object(raw)
+        files = data.get("files")
+        if not isinstance(files, dict) or not files:
+            raise RuntimeError("LLM не вернул files (невалидный JSON)")
+        if "SKILL.md" not in files:
+            raise RuntimeError("LLM не вернул SKILL.md")
+        message = str(data.get("message") or "").strip()[:200]
+        return files, message
+
+    def _complete(self, job_id: str, files: dict, message: str) -> bool:
+        try:
+            resp = self.http.post(
+                f"/api/v1/team/edit-jobs/{job_id}/complete",
+                headers=self._headers(),
+                json={"files": files, "message": message})
+        except Exception:
+            logger.warning("edit-worker: complete network error", exc_info=True)
+            return False
+        if resp.status_code != 200:
+            logger.warning("edit-worker: complete HTTP %s: %s",
+                           resp.status_code, resp.text[:200])
+            return False
+        return True
+
+    def _fail(self, job_id: str, reason: str) -> None:
+        self.http.post(f"/api/v1/team/edit-jobs/{job_id}/fail",
+                       headers=self._headers(),
+                       json={"reason": reason[:500]})
