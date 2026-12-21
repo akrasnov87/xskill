@@ -373,6 +373,20 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — edit-jobs: приоритет last_editor + пул edit-воркеров клиента (0.7.16–0.7.17)
+
+- edit_worker (0.7.16): `edit.workers` — пул клиентских edit-исполнителей
+  (несколько потоков claim→LLM→complete); LLM-клиент и release под lock.
+  На клиенте a-krasnov: 2 split-воркера + 2 edit-воркера, `max_inflight: 4`,
+  модель deepseek/deepseek-flash.
+- edit_jobs (0.7.17): владелец задачи (preferred_client_id) — **last_editor**:
+  если последний завершённый edit-job по навыку имеет result_sha == текущему
+  HEAD навыка, next job достаётся его lease_client_id независимо от авторов
+  атомов; иначе прежнее правило threshold_crosser → top_contributor.
+  В логе: `owner=... rule=atoms|last_editor`.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
