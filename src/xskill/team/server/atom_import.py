@@ -14,8 +14,10 @@ watcher потом видит ``last_offset`` у EOF и стадия split не 
 (fallback — серверный split), а устаревшие атомы этой траектории сбрасываются
 (контент траектории изменился → старые offsets невалидны).
 
-``ux_score`` и ``clustered`` выставляет только сервер; AtomDTO этих полей
-не содержит, здесь они жёстко фиксируются в None/False.
+``ux_score`` приходит от клиента (его считает TaskAgent — тот же промпт,
+что теперь исполняется на клиенте) и валидируется здесь: только int 1..10
+или None. ``clustered`` выставляет только серверный cluster-агент (в DTO
+поля нет — жёстко False).
 """
 from __future__ import annotations
 
@@ -145,6 +147,14 @@ def validate_atoms(
             a.used_skills, MAX_SKILLS_PER_ATOM, MAX_TAG_LEN,
             f"{a.atom_id}.used_skills")
 
+        # ux_score: от клиентского TaskAgent, но диапазон проверяем строго.
+        ux_score = a.ux_score
+        if ux_score is not None:
+            if (isinstance(ux_score, bool) or not isinstance(ux_score, int)
+                    or not (1 <= ux_score <= 10)):
+                raise AtomImportError(
+                    f"{a.atom_id}: ux_score вне диапазона 1..10: {ux_score!r}")
+
         result.append(AtomTask(
             atom_id=a.atom_id,
             traj_id=traj_id,
@@ -154,7 +164,7 @@ def validate_atoms(
             summary=summary,
             tags=tags,
             used_skills=used_skills,
-            ux_score=None,          # только серверный UX-судья
+            ux_score=ux_score,      # валидировано выше (1..10 или None)
             pre_atom_id=a.pre_atom_id,
             post_atom_id=a.post_atom_id,
             context_prefix=context_prefix,

@@ -369,6 +369,7 @@ class ClientSplitter:
                     summary=a.summary,
                     tags=list(a.tags),
                     used_skills=list(a.used_skills),
+                    ux_score=a.ux_score,
                     pre_atom_id=a.pre_atom_id,
                     post_atom_id=a.post_atom_id,
                     context_prefix=a.context_prefix,

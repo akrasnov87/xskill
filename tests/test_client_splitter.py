@@ -237,10 +237,12 @@ def test_load_atoms_dto_fields(splitter):
     store.save_many([
         AtomTask(atom_id="atom_traj_d_0001", traj_id="traj_d",
                  offset_start=1, offset_end=2, intent="первый",
-                 summary="s1", tags=["t"], raw_segment="полный текст"),
+                 summary="s1", tags=["t"], raw_segment="полный текст",
+                 ux_score=7),
         AtomTask(atom_id="atom_traj_d_0002", traj_id="traj_d",
                  offset_start=2, offset_end=4, intent="второй", summary="s2"),
     ])
     dtos = splitter.load_atoms_dto("traj_d")
     assert [d.atom_id for d in dtos] == ["atom_traj_d_0001", "atom_traj_d_0002"]
     assert all(d.raw_segment == "" for d in dtos)   # сервер дорисует сам
+    assert dtos[0].ux_score == 7 and dtos[1].ux_score is None

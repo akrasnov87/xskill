@@ -58,8 +58,9 @@ class AtomDTO(BaseModel):
     + 自己的 LLM 切好轨迹后把原子发来；服务端校验后导入 AtomTaskStore，
     绕过 split 队列（watcher 看到 last_offset=EOF 就不再烧 LLM）。
 
-    ``ux_score`` / ``clustered`` 有意缺席——这两个字段只允许服务端
-    （UX-судья / cluster-агент）设置，客户端传入会被 pydantic 忽略。
+    ``ux_score`` принимается от клиента: его генерирует тот же TaskAgent
+    (split), что переехал на клиент; сервер валидирует диапазон 1..10.
+    ``clustered`` 有意缺席——只允许服务端 cluster-агент设置。
     """
     atom_id: str
     traj_id: str
@@ -69,6 +70,7 @@ class AtomDTO(BaseModel):
     summary: str
     tags: list[str] = Field(default_factory=list)
     used_skills: list[str] = Field(default_factory=list)
+    ux_score: int | None = None
     pre_atom_id: str | None = None
     post_atom_id: str | None = None
     context_prefix: str = ""

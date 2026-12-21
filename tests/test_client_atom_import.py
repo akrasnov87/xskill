@@ -110,20 +110,36 @@ def test_valid_atoms_imported(client, tmp_path):
     assert (sess / f"{TRAJ_ID}.md").is_file()
 
 
-def test_server_owned_fields_not_injectable(client, tmp_path):
-    """ux_score/clustered из JSON клиента игнорируются (нет в AtomDTO)."""
+def test_ux_score_accepted_from_client_and_clustered_not_injectable(client, tmp_path):
+    """ux_score от клиентского TaskAgent принимается (1..10); clustered — нет."""
     hdr = _register(client)
     body = {"trajectories": [{
         "traj_id": TRAJ_ID, "content": CONTENT_3LINES, "sha256": _sha(CONTENT_3LINES),
-        "atoms": [_atom(TRAJ_ID, 1, 1, 4, ux_score=10, clustered=True)],
+        "atoms": [_atom(TRAJ_ID, 1, 1, 4, ux_score=8, clustered=True)],
     }]}
     r = client.post("/api/v1/team/upload", headers=hdr, json=body)
     assert r.status_code == 200
     sess = _sessions(tmp_path, hdr["X-Xskill-Client"])
     data = json.loads((sess / TRAJ_ID / "tasks" / f"atom_{TRAJ_ID}_0001.json")
                       .read_text(encoding="utf-8"))
-    assert data["ux_score"] is None
-    assert data["clustered"] is False
+    assert data["ux_score"] == 8        # от клиента принят
+    assert data["clustered"] is False   # только серверный cluster
+
+
+@pytest.mark.parametrize("bad_ux,why", [(0, "меньше 1"), (11, "больше 10")])
+def test_ux_score_out_of_range_rejected(client, tmp_path, bad_ux, why):
+    """ux_score вне 1..10 (или bool) → атомы отклоняются целиком (fallback)."""
+    hdr = _register(client)
+    body = {"trajectories": [{
+        "traj_id": TRAJ_ID, "content": CONTENT_3LINES, "sha256": _sha(CONTENT_3LINES),
+        "atoms": [_atom(TRAJ_ID, 1, 1, 4, ux_score=bad_ux)],
+    }]}
+    r = client.post("/api/v1/team/upload", headers=hdr, json=body)
+    assert r.status_code == 200
+    assert r.json()["accepted"] == [TRAJ_ID]
+    sess = _sessions(tmp_path, hdr["X-Xskill-Client"])
+    tasks = sess / TRAJ_ID / "tasks"
+    assert not (tasks.exists() and any(tasks.glob("atom_*.json"))), why
 
 
 @pytest.mark.parametrize("bad_atom,why", [
