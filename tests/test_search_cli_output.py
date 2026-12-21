@@ -126,14 +126,14 @@ def test_search_plain_output_is_compact_and_read_only(capsys):
     assert return_code == 0
     assert search_http.calls == ["/api/v1/team/skill_hub/search"]
     assert "[1/1] compact" in output
-    assert "ID：compact@abcdef" in output
-    assert "关键词排名 #1" in output
-    assert "语义排名 #2" in output
+    assert "ID: compact@abcdef" in output
+    assert "ранг по ключевым словам #1" in output
+    assert "ранг по семантике #2" in output
     assert "xskill download compact@abcdef" in output
     assert "/private/cache" not in output
     assert "/private/harness" not in output
     assert "Codex" not in output
-    assert "已安装到" not in output
+    assert "Установлено в" not in output
 
 
 def test_search_warns_on_bm25_degradation(capsys):
@@ -153,7 +153,7 @@ def test_search_warns_on_bm25_degradation(capsys):
     captured = capsys.readouterr()
     assert return_code == 0
     assert "bm25-only" in captured.out
-    assert "降级为 BM25" in captured.err
+    assert "откат на BM25" in captured.err
 
 
 def test_search_warns_on_empty_corpus(capsys):
@@ -172,8 +172,8 @@ def test_search_warns_on_empty_corpus(capsys):
     )
     captured = capsys.readouterr()
     assert return_code == 0
-    assert "暂无可搜索" in captured.out
-    assert "库为空" in captured.err
+    assert "В SkillHub пока нет навыков для поиска" in captured.out
+    assert "база пуста" in captured.err
 
 
 def test_search_download_uses_legacy_search_slots(
@@ -336,7 +336,7 @@ def test_download_yes_without_detected_agents_still_persists(
     captured_output = capsys.readouterr()
     assert return_code == 0
     assert captured["ecosystems"] == []
-    assert "仅持久下载" in captured_output.err
+    assert "только постоянно загружен" in captured_output.err
     json.loads(captured_output.out)
 
 
@@ -420,7 +420,7 @@ def test_download_cancel_stops_before_network(monkeypatch, capsys):
 
     assert return_code == 0
     assert search_http.calls == []
-    assert "已取消" in capsys.readouterr().err
+    assert "Загрузка отменена" in capsys.readouterr().err
 
 
 def test_only_detected_ngagent_and_nga3_are_printed(
@@ -466,10 +466,10 @@ def test_only_detected_ngagent_and_nga3_are_printed(
     assert "OpenClaw" not in output
     assert not (home / ".agents").exists()
     assert not (home / ".claude").exists()
-    assert "XSkill 自蒸馏生成" in output
-    assert "上传者:alice（用户上传）" in output
+    assert "создано самодистилляцией XSkill" in output
+    assert "загружено пользователем: alice" in output
     assert "描述中有 连续的 空白" in output
-    assert output.count("完成：1 个 skill") == 2
+    assert output.count("Готово: 1 навыков, 2 записей установки в harness") == 2
 
 
 def test_shared_target_keeps_each_harness_record(tmp_path):
@@ -569,10 +569,10 @@ def test_detected_install_failure_is_visible(
 
     output = capsys.readouterr().out
     assert return_code == 0
-    assert "[失败] NGAgent 安装失败" in output
+    assert "[ошибка] NGAgent: установка не удалась" in output
     assert "目标目录不可写，请检查目录权限" in output
     assert "target is read-only" not in output
-    assert "[成功] CodeAgent3 / NGA3" in output
+    assert "[успешно] CodeAgent3 / NGA3" in output
 
 
 def test_search_json_is_metadata_only(
@@ -626,8 +626,8 @@ def test_human_output_is_encodable_by_real_cp936_stream(monkeypatch):
     cp936_stdout.flush()
 
     rendered = output_bytes.getvalue().decode("cp936")
-    assert "[成功] NGAgent [copy]" in rendered
-    assert "[失败] CodeAgent3 / NGA3 安装失败" in rendered
+    assert "[успешно] NGAgent [copy]" in rendered
+    assert "[ошибка] CodeAgent3 / NGA3: установка не удалась" in rendered
     assert "\\U0001f600" in rendered
     assert "\\U0001f680" in rendered
     assert "\\U0001f431" in rendered
@@ -1418,7 +1418,7 @@ def test_structured_search_error_is_safe_and_correlated(capsys):
     captured = capsys.readouterr()
     assert return_code == 1
     assert "HTTP 500" in captured.err
-    assert "服务器执行 SkillHub 搜索时发生异常" in captured.err
+    assert "На сервере произошла ошибка при выполнении поиска SkillHub" in captured.err
     assert "search-0123456789abcdef" in captured.err
     assert "response-secret" not in captured.err
     assert "raw-secret" not in captured.err
@@ -1449,7 +1449,7 @@ def test_structured_search_error_json_is_machine_readable(capsys):
     assert payload == {"error": {
         "http_status": 503,
         "code": "SKILL_HUB_SOURCE_UNAVAILABLE",
-        "message": "SkillHub 数据源暂时不可用",
+        "message": "Источник SkillHub временно недоступен",
         "request_id": "search-fedcba9876543210",
         "retryable": True,
     }}
@@ -1494,7 +1494,7 @@ def test_untrusted_or_mismatched_request_ids_are_not_shown(
 
     captured = capsys.readouterr()
     assert return_code == 1
-    assert "错误编号" not in captured.err
+    assert "ID ошибки" not in captured.err
     assert body_request_id not in captured.err
     assert header_request_id not in captured.err
 

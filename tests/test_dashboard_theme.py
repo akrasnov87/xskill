@@ -105,9 +105,9 @@ def test_theme_controls_are_accessible_and_not_login_gated():
     assert match
     control = match.group()
     assert 'role="group"' in control
-    assert 'aria-label="主题"' in control
+    assert 'aria-label="Тема"' in control
     assert 'auth-user' not in control and 'auth-admin' not in control
-    for theme, label in (("light", "浅色主题"), ("dark", "深色主题")):
+    for theme, label in (("light", "Светлая тема"), ("dark", "Тёмная тема")):
         button = re.search(rf'<button[^>]*data-theme="{theme}"[^>]*>', control)
         assert button and f'aria-label="{label}"' in button.group()
         assert 'type="button"' in button.group()

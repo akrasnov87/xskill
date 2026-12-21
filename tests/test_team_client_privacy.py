@@ -458,17 +458,17 @@ def _run_privacy(capsys, *argv):
 def test_cli_status_and_mode_before_connect(cli_home, capsys):
     return_code, captured = _run_privacy(capsys, "status")
     assert return_code == 0
-    assert "mode: denylist（未连接 server；server (未连接)）" in captured.out
-    assert "上传 3 条，不上传 0 条。" in captured.out
+    assert "mode: denylist (сервер не подключён; сервер (не подключено))" in captured.out
+    assert "Загружено 3, не загружено 0." in captured.out
     assert "Cursor / Trae" in captured.out
 
     return_code, captured = _run_privacy(capsys, "mode", "allowlist")
     assert return_code == 0
-    assert captured.out.startswith("Mode: allowlist（本机设置；server 当前 (未连接)，生效 allowlist）")
-    assert "已放行 0 个项目" in captured.out
+    assert captured.out.startswith("Mode: allowlist(локальная настройка; сейчас у сервера")
+    assert "Уже разрешено 0 проектов" in captured.out
 
     return_code, captured = _run_privacy(capsys, "mode")
-    assert return_code == 0 and "生效: allowlist" in captured.out
+    assert return_code == 0 and "действует: allowlist" in captured.out
 
     return_code, captured = _run_privacy(capsys, "mode", "--json")
     assert json.loads(captured.out)["mode_origin"] == "local"
@@ -489,7 +489,7 @@ def test_cli_allow_deny_clear_roundtrip(cli_home, capsys, monkeypatch):
     return_code, captured = _run_privacy(capsys, "allow")
     assert return_code == 0
     assert captured.out.startswith(f"Allowed: {pv.canonical_project_path(backend)}")
-    assert "含已有的 1 条" in captured.out and "Cursor / Trae" in captured.out
+    assert "включая уже имеющиеся 1 шт." in captured.out and "Cursor / Trae" in captured.out
 
     return_code, captured = _run_privacy(capsys, "allow", str(backend))
     assert return_code == 0 and captured.out.startswith("Already allowed:")
@@ -497,14 +497,14 @@ def test_cli_allow_deny_clear_roundtrip(cli_home, capsys, monkeypatch):
     return_code, captured = _run_privacy(capsys, "deny", str(secret))
     assert return_code == 0
     assert captured.out.startswith(f"Denied: {pv.canonical_project_path(secret)}")
-    assert "本来就不上传" in captured.out and "已上传过" not in captured.out
+    assert "и так не загружается" in captured.out and "уже загружены" not in captured.out
 
     return_code, captured = _run_privacy(capsys, "allow", str(cli_home / "code" / "future"))
-    assert return_code == 0 and "该目录当前不存在" in captured.out
+    assert return_code == 0 and "каталога сейчас нет" in captured.out
 
     return_code, captured = _run_privacy(capsys, "status")
     assert "allow" in captured.out and "deny" in captured.out
-    assert "上传 1 条，不上传 2 条。" in captured.out
+    assert "Загружено 1, не загружено 2." in captured.out
 
     return_code, captured = _run_privacy(capsys, "clear", str(secret), "--json")
     assert return_code == 0 and json.loads(captured.out)["status"] == "cleared"
@@ -534,15 +534,15 @@ def test_cli_deny_reports_previously_uploaded_count(cli_home, capsys):
     )
     store.mark_uploaded("traj_cc_secret", "clean")
     return_code, captured = _run_privacy(capsys, "deny", str(cli_home / "code" / "secret"))
-    assert return_code == 0 and "其中 1 条此前已上传过" in captured.out
+    assert return_code == 0 and "1 из них уже загружены ранее" in captured.out
 
 
 def test_cli_mode_rejects_unknown_value_and_review_needs_tty(cli_home, capsys, monkeypatch):
     return_code, captured = _run_privacy(capsys, "mode", "whitelist")
-    assert return_code == 2 and "mode 只能是" in captured.err
+    assert return_code == 2 and "mode может быть только" in captured.err
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     return_code, captured = _run_privacy(capsys, "review")
-    assert return_code == 2 and "交互式终端" in captured.err
+    assert return_code == 2 and "интерактивный терминал" in captured.err
 
 
 def test_cli_review_applies_choices(cli_home, capsys, monkeypatch):
@@ -552,7 +552,7 @@ def test_cli_review_applies_choices(cli_home, capsys, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     return_code, captured = _run_privacy(capsys, "review")
     assert return_code == 0
-    assert "完成：放行 1 个，排除 1 个，保持不变 0 个。" in captured.out
+    assert "Готово: разрешено 1, исключено 1, без изменений 0." in captured.out
     policy = pv.load_policy(cli_home / ".xskill" / "privacy.json")
     assert sorted(rule.rule for rule in policy.projects.values()) == ["allow", "deny"]
 
@@ -571,7 +571,7 @@ def test_cli_help_explains_modes():
                       if isinstance(action, argparse._SubParsersAction))
     help_text = subparsers.choices["privacy"].format_help()
     assert "allowlist" in help_text and "denylist" in help_text
-    assert "Cursor 与 Trae" in help_text
+    assert "Cursor и Trae" in help_text
     connect_help = subparsers.choices["connect"].format_help()
     assert "--privacy" in connect_help
 
@@ -624,7 +624,7 @@ def test_status_text_reports_corrupt_rules(cli_home, capsys, monkeypatch):
     (cli_home / ".xskill" / "privacy.json").write_text("{oops", encoding="utf-8")
     assert cli.cmd_status(cli.build_parser().parse_args(["status"])) == 0
     out = capsys.readouterr().out
-    assert "privacy  : 规则文件损坏" in out
+    assert "privacy  : файл правил повреждён" in out
     (cli_home / ".xskill" / "privacy.json").unlink()
     assert cli.cmd_status(cli.build_parser().parse_args(["status"])) == 0
     out = capsys.readouterr().out
@@ -633,7 +633,7 @@ def test_status_text_reports_corrupt_rules(cli_home, capsys, monkeypatch):
     assert json.loads(capsys.readouterr().out)["privacy"]["mode"] == "denylist"
     _run_privacy(capsys, "mode", "allowlist")
     assert cli.cmd_status(cli.build_parser().parse_args(["status"])) == 0
-    assert "privacy  : allowlist (本机设置; server (未连接))" in capsys.readouterr().out
+    assert "privacy  : allowlist (локальная настройка; server (не подключено))" in capsys.readouterr().out
 
 
 def test_connect_privacy_flag_sets_local_mode_and_prints_summary(cli_home, capsys, monkeypatch):
@@ -653,8 +653,8 @@ def test_connect_privacy_flag_sets_local_mode_and_prints_summary(cli_home, capsy
         ["connect", "127.0.0.1:1", "--token", "t", "--no-skill", "--privacy", "allowlist"])
     assert cli.cmd_connect(args) == 0
     out = capsys.readouterr().out
-    assert "privacy: allowlist（本机设置；默认不上传，只上传你放行的项目）" in out
-    assert "共 3 条轨迹，当前全部不会上传" in out
+    assert "privacy: allowlist (локальная настройка; по умолчанию ничего не загружается, только разрешённые вам проекты)" in out
+    assert "всего 3 траекторий — сейчас ничего не будет загружаться" in out
     assert "background task started: fake" in out
     assert pv.load_policy(cli_home / ".xskill" / "privacy.json").local_mode == "allowlist"
 

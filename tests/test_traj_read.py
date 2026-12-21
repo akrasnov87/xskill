@@ -218,8 +218,8 @@ def test_cli_read_traj_local_prints_ranges(monkeypatch, capsys, tmp_path):
     rc = cli.cmd_read_traj(_args(local=True, offset_start=2, offset_end=4))
     assert rc == 0
     out = capsys.readouterr().out
-    assert "当前行号：L2-L4" in out
-    assert "总行号：L1-L6" in out
+    assert "Текущие строки: L2-L4" in out
+    assert "Всего строк: L1-L6" in out
     assert "L2" in out
     assert "L3" in out
     assert "L1\n" not in out
@@ -235,10 +235,10 @@ def test_cli_read_traj_local_reads_harness_bridge(monkeypatch, capsys, tmp_path)
     rc = cli.cmd_read_traj(_args(local=True, offset_start=2, offset_end=4))
     assert rc == 0
     out = capsys.readouterr().out
-    assert "当前行号：L2-L4" in out
+    assert "Текущие строки: L2-L4" in out
     assert "L2" in out
     assert "L3" in out
-    assert "本机轨迹原文目录如下，可用本 harness 的 grep 直接搜里面的 traj_*.md：" in out
+    assert "Каталоги с исходными траекториями на этой машине; внутри можно искать traj_*.md через grep самого harness:" in out
     assert str(sessions) in out
 
 
@@ -259,8 +259,8 @@ def test_cli_read_traj_team_uses_read_path(capsys):
     assert http.calls[0][0] == "/api/v1/team/trajectories/read"
     assert http.calls[0][1]["traj_id"] == "traj_cc_alice_memleak"
     out = capsys.readouterr().out
-    assert "当前行号：L2-L4" in out
-    assert "总行号：L1-L6" in out
+    assert "Текущие строки: L2-L4" in out
+    assert "Всего строк: L1-L6" in out
 
 
 def test_cli_read_atom_team_uses_atoms_read(capsys):
@@ -288,14 +288,14 @@ def test_cli_read_atom_team_uses_atoms_read(capsys):
     )
     assert rc == 0
     assert http.calls[0][0] == "/api/v1/team/atoms/read"
-    assert "当前行号：L4-L8" in capsys.readouterr().out
+    assert "Текущие строки: L4-L8" in capsys.readouterr().out
 
 
 def test_cli_read_traj_team_old_server(capsys):
     http = _ReadHttp(status_code=404, payload={"detail": "Not Found"})
     rc = cli.cmd_read_traj(_args(team=True), http=http, headers={})
     assert rc == 1
-    assert "升级 server" in capsys.readouterr().err
+    assert "попросите администратора обновить сервер" in capsys.readouterr().err
 
 
 def _make_team_app(tmp_path: Path):
@@ -435,4 +435,4 @@ def test_cli_read_traj_team_others_forbidden(capsys):
     http = _ReadHttp(status_code=403, payload={"detail": "others_read_disabled"})
     rc = cli.cmd_read_traj(_args(team=True), http=http, headers={})
     assert rc == 1
-    assert "未开放阅读他人轨迹" in capsys.readouterr().err
+    assert "сервер не разрешает чтение чужих траекторий" in capsys.readouterr().err

@@ -100,6 +100,7 @@ async function renderAverage(trajs, average) {{
   const context = vm.createContext({{
     document,
     fetch,
+    location: {{ pathname: '/' }},
     console: {{ error() {{}} }},
   }});
   vm.runInContext(overviewSource, context);
@@ -139,7 +140,7 @@ def test_avg_atoms_tooltip_describes_matching_split_scope():
 
     assert adjacent_hint is not None
     assert adjacent_hint.group(1) == (
-        "已成功拆分轨迹的原子数之和 ÷ 已成功拆分轨迹数。"
+        "Сумма атомов успешно разделённых траекторий ÷ число успешно разделённых траекторий."
     )
 
 
@@ -166,7 +167,7 @@ def test_admin_drawer_separates_current_push_from_history():
     assert "adm-history-toggle" in js
     assert "async function loadAdminRecommendationHistory(" in js
     assert "/recommendations?offset=" in js
-    assert "按首次曝光时间倒序" in js
+    assert "по времени первого показа, по убыванию" in js
     assert "adm-history-page" in js
 
 
@@ -182,7 +183,7 @@ def test_pipeline_log_scroll_is_sticky_not_forced():
         re.S,
     ) is None
     assert "pmLogKey.kind === kind && pmLogKey.name === name" in js
-    assert "回流受阻" in js
+    assert "сбои реверса" in js
     assert "reverse_sync" in js
     # 抽屉重渲染后恢复滚动
     assert "stickBottom ? newLog.scrollHeight : savedScroll" in js

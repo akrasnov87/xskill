@@ -567,7 +567,7 @@ def test_generate_cli_parser_and_stream(monkeypatch, capsys):
     assert "thinking" in out
     assert "invoice-check" in out
     assert "generate job abc" in out
-    assert "仍在执行" in out
+    assert "Всё ещё выполняется" in out
 
 
 def test_generate_jobs_submit_to_edit_pool(tmp_path, monkeypatch):

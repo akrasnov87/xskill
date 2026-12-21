@@ -107,7 +107,7 @@ def test_linux_connect_update_status_start_stop_lifecycle(tmp_path):
 
         update = _run_cli(repo, env, "update")
         assert update.returncode == 0, update.stderr or update.stdout
-        assert "已是最新版本" in update.stdout
+        assert "Уже последняя версия" in update.stdout
         assert _json_output(_run_cli(repo, env, "status", "--json"))["running"] is True
 
         stopped = _json_output(_run_cli(repo, env, "stop", "--json"))

@@ -797,7 +797,7 @@ def test_cmd_search_hub_no_match_returns_zero(hub_env, capsys):
     _cid, hdr = _register(hub_env.client)
     args = SimpleNamespace(terms=["nonexistent-topic-xyz"], top_k=5, json=False)
     assert cli.cmd_search_hub(args, http=hub_env.client, headers=hdr) == 0
-    assert "无匹配" in capsys.readouterr().out
+    assert "В SkillHub нет подходящих навыков" in capsys.readouterr().out
 
 
 def test_cmd_upload_end_to_end(hub_env, tmp_path, capsys):
@@ -848,7 +848,7 @@ def test_cmd_search_hub_network_error_returns_one_without_traceback(capsys):
     assert rc == 1
     assert "Traceback" not in err
     assert "ConnectError" in err
-    assert "管理员" in err or "网络" in err
+    assert "администратору" in err or "сеть" in err
 
 
 def test_cmd_upload_network_error_returns_one_without_traceback(tmp_path, capsys):
@@ -868,7 +868,7 @@ def test_cmd_upload_network_error_returns_one_without_traceback(tmp_path, capsys
     assert rc == 1
     assert "Traceback" not in err
     assert "ConnectTimeout" in err
-    assert "管理员" in err or "网络" in err
+    assert "администратору" in err or "сеть" in err
 
 
 def test_cmd_search_hub_renders_source_and_ux_defensively(tmp_path, monkeypatch,
@@ -895,10 +895,10 @@ def test_cmd_search_hub_renders_source_and_ux_defensively(tmp_path, monkeypatch,
     assert cli.cmd_search_hub(args, http=_FakeHttp(), headers={}) == 0
     out = capsys.readouterr().out
     assert "ux 4.2" in out
-    assert "来源：上传者:alice" in out
+    assert "Источник: загружено пользователем: alice" in out
     # 缺 source/ux_avg 的命中正常渲染，其名字行不带 ux/来源 后缀，不报错
     bare_line = next(line for line in out.splitlines() if "bare-meta" in line)
-    assert "ux" not in bare_line and "来源" not in bare_line
+    assert "ux" not in bare_line and "Источник" not in bare_line
 
 
 def test_cmd_search_hub_json_passes_through_all_fields(tmp_path, monkeypatch,

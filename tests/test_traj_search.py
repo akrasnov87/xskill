@@ -530,7 +530,7 @@ def test_cli_search_traj_flag_local_prints_md_dirs(monkeypatch, capsys, tmp_path
     assert "traj_cc_alice_memleak" in out
     assert "内存泄漏" in out
     assert "*" in out
-    assert "本机轨迹原文目录如下，可用本 harness 的 grep 直接搜里面的 traj_*.md：" in out
+    assert "Каталоги с исходными траекториями на этой машине; внутри можно искать traj_*.md через grep самого harness:" in out
     assert str(cc) in out
     assert str(cursor) in out
     rc = cli.cmd_search_traj(_args(local=True, json=True, terms=["内存泄漏"]))
@@ -541,7 +541,7 @@ def test_cli_search_traj_flag_local_prints_md_dirs(monkeypatch, capsys, tmp_path
     assert payload[0]["context"]
     assert any(item.get("hit") for item in payload[0]["context"])
     assert str(cc) in captured.err
-    assert "本机轨迹原文目录" in captured.err
+    assert "Каталоги с исходными траекториями" in captured.err
 
 
 def test_cli_search_traj_local_json(monkeypatch, capsys, tmp_path):
@@ -566,7 +566,7 @@ def test_cli_search_traj_local_warns_and_ignores_name(monkeypatch, capsys, tmp_p
     rc = cli.cmd_search_traj(_args(name="alice", terms=["q"]))
     assert rc == 0
     captured = capsys.readouterr()
-    assert "仅 team" in captured.err
+    assert "только в team-поиске" in captured.err
     assert "query='q' 没有命中" in captured.out
     assert "轨迹检索索引尚未建成" not in captured.out
 
@@ -628,9 +628,9 @@ def test_cli_search_atom_local_prints_hits(monkeypatch, capsys):
     rc = cli.cmd_search_atom(_args(terms=["django", "migration"]))
     assert rc == 0
     out = capsys.readouterr().out
-    assert "找到 1 个 Atom" in out
-    assert "Atom ID：atom_t_0001" in out
-    assert "行号：L12-L88" in out
+    assert "Найдено 1 атомов" in out
+    assert "ID атома: atom_t_0001" in out
+    assert "Строки: L12-L88" in out
 
 
 def test_cli_search_atom_team_uses_atoms_path(capsys):
@@ -647,8 +647,8 @@ def test_cli_search_atom_team_uses_atoms_path(capsys):
     assert rc == 0
     assert http.calls[0][0] == "/api/v1/team/atoms/search"
     out = capsys.readouterr().out
-    assert "找到 1 个 Atom" in out
-    assert "行号：L12-L88" in out
+    assert "Найдено 1 атомов" in out
+    assert "Строки: L12-L88" in out
 
 
 def test_cli_search_word_traj_stays_on_skill_search(monkeypatch):
@@ -790,7 +790,7 @@ def test_cli_search_traj_team_unknown_names_warn(capsys):
     )
     assert rc == 0
     captured = capsys.readouterr()
-    assert "未识别工号 ghost" in captured.err
+    assert "нераспознанные табельные номера: ghost" in captured.err
     assert "query='q' 没有命中" in captured.out
 
 
@@ -802,7 +802,7 @@ def test_cli_search_traj_team_old_server(capsys):
         headers={},
     )
     assert rc == 1
-    assert "升级 server" in capsys.readouterr().err
+    assert "попросите администратора обновить сервер" in capsys.readouterr().err
 
 
 def test_cli_search_traj_team_network_error(capsys):
@@ -813,7 +813,7 @@ def test_cli_search_traj_team_network_error(capsys):
         headers={},
     )
     assert rc == 1
-    assert "无法连接 team server" in capsys.readouterr().err
+    assert "не удалось подключиться к team server" in capsys.readouterr().err
 
 
 def test_cli_search_traj_unconnected_errors(monkeypatch, tmp_path, capsys):
@@ -823,7 +823,7 @@ def test_cli_search_traj_unconnected_errors(monkeypatch, tmp_path, capsys):
     )
     rc = cli.cmd_search_traj(_args(team=True, terms=["q"]))
     assert rc == 1
-    assert "未连接 team server" in capsys.readouterr().err
+    assert "нет подключения к team server" in capsys.readouterr().err
 
 
 # ── team HTTP ─────────────────────────────────────────────────────

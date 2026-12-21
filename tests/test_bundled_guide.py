@@ -162,4 +162,4 @@ def test_no_detected_ecosystems_prints_skip(
 
     assert installed == []
     assert install_recorder == []
-    assert "未检测到已知 agent 生态" in capsys.readouterr().out
+    assert "Известные экосистемы агентов не обнаружены" in capsys.readouterr().out

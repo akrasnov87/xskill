@@ -185,12 +185,12 @@ def test_interactive_skip_connect_is_success(
 
     assert code == 0
     captured = capsys.readouterr()
-    assert "已跳过连接" in captured.out
+    assert "Подключение пропущено" in captured.out
     assert "xskill traj search" in captured.out
     assert "xskill connect" in captured.out
     assert "xskill serve --server" in captured.out
-    assert "缺少" not in captured.err
-    assert "必须带 --token" not in captured.err
+    assert "error:" not in captured.err
+    assert "требует --token" not in captured.err
 
 
 def test_interactive_empty_token_skips_connect(
@@ -209,7 +209,7 @@ def test_interactive_empty_token_skips_connect(
     assert code == 0
     assert called == []
     out = capsys.readouterr().out
-    assert "没有填写 token，已跳过连接" in out
+    assert "Токен не указан, подключение пропущено." in out
     assert "xskill connect hub.example.invalid --token <token>" in out
 
 
@@ -228,7 +228,7 @@ def test_interactive_empty_address_skips_connect(
 
     assert code == 0
     assert called == []
-    assert "没有填写地址，已跳过连接" in capsys.readouterr().out
+    assert "Адрес не указан, подключение пропущено." in capsys.readouterr().out
 
 
 def test_interactive_serve_option_does_not_connect(
@@ -247,7 +247,7 @@ def test_interactive_serve_option_does_not_connect(
     assert called == []
     out = capsys.readouterr().out
     assert "xskill serve --server" in out
-    assert "不要用网上搜到的公共地址" in out
+    assert "Не используйте публичные адреса, найденные в интернете." in out
 
 
 def test_interactive_connect_when_both_filled(
@@ -280,4 +280,4 @@ def test_interactive_failed_connect_still_succeeds_init(
     code = cli.cmd_init(_args(yes=False, no_skill=True))
 
     assert code == 0
-    assert "本机引导已经完成" in capsys.readouterr().out
+    assert "Локальная настройка уже завершена" in capsys.readouterr().out

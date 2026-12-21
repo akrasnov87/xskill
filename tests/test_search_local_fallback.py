@@ -102,8 +102,8 @@ def test_local_semantic_hits_render_without_warning(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert rc == 0
     assert "worktree-copy-alignment" in captured.out
-    assert "语义相似度" in captured.out
-    assert "回退" not in captured.err
+    assert "семантическое сходство" in captured.out
+    assert "откат" not in captured.err
 
 
 def test_local_daemon_down_falls_back_to_bm25(
@@ -115,7 +115,7 @@ def test_local_daemon_down_falls_back_to_bm25(
     rc = cli._cmd_search_local(_args())
     captured = capsys.readouterr()
     assert rc == 0
-    assert "回退 BM25" in captured.err
+    assert "по ключевым словам BM25" in captured.err
     assert "copy-align" in captured.out
     assert "unrelated" not in captured.out
 
@@ -159,7 +159,7 @@ def test_local_empty_repo_reports_no_match(
     rc = cli._cmd_search_local(_args())
     captured = capsys.readouterr()
     assert rc == 0
-    assert "无匹配" in captured.out
+    assert "нет совпадений" in captured.out
 
 
 def test_local_bm25_survives_missing_config(monkeypatch, capsys, tmp_path):

@@ -259,9 +259,9 @@ def test_render_stats_running_with_models():
                 "llm_model": "deepseek-v4-flash",
                 "llm_base_url": "https://api.deepseek.com",
                 "embed_model": "text-embedding-v4"})
-    assert "serve 运行中" in out and "pid 42" in out and "standalone" in out
+    assert "serve запущен" in out and "pid 42" in out and "standalone" in out
     assert "deepseek-v4-flash @ api.deepseek.com" in out
-    assert "atom_split" in out and "今日 $0.5000" in out
+    assert "atom_split" in out and "Сегодня $0.5000" in out
 
 
 def test_render_stats_not_running():
@@ -269,7 +269,7 @@ def test_render_stats_not_running():
         {"today_usd": 0, "total_usd": 0, "total_tokens": 0, "total_calls": 0,
          "estimated": False, "by_step": []},
         status={"running": False, "role": "client"})
-    assert "serve 未运行" in out and "· client" in out
+    assert "serve не запущен" in out and "· client" in out
 
 
 def _empty_summary():
@@ -281,13 +281,13 @@ def test_render_price_warn_shown_when_failing():
     out = render_stats(_empty_summary(), status={"running": False, "role": "x"},
                        price_health={"ok": False, "kind": "schema_changed",
                                      "stale_days": 12.0, "error": "..."})
-    assert "价格表" in out and "上游格式变更" in out and "12d" in out
+    assert "Таблица цен" in out and "изменён формат апстрима" in out and "12d" in out
 
 
 def test_render_price_warn_hidden_when_healthy():
     out = render_stats(_empty_summary(), status={"running": False, "role": "x"},
                        price_health={"ok": True, "kind": None, "stale_days": 0.1})
-    assert "价格表" not in out
+    assert "Таблица цен" not in out
 
 
 def test_runtime_alive():
@@ -331,4 +331,4 @@ def test_render_stats_model_share():
         status={"running": False, "role": "server"},
         models=[{"model": "qwen", "trajs": 50, "pct": 50.0},
                 {"model": "unknown", "trajs": 50, "pct": 50.0}])
-    assert "用户模型" in out and "qwen" in out and "50.0%" in out
+    assert "Модели ваших агентов" in out and "qwen" in out and "50.0%" in out
