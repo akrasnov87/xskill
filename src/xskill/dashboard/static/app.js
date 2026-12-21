@@ -3,8 +3,12 @@
 
 // ── 基础工具 ─────────────────────────────────────────────────────
 const _cache = {};
+// Базовый путь развёртывания: поддерживает префикс (например /xskill/ за nginx).
+// Для корня '' → поведение как раньше (обратная совместимость).
+const _BASE = location.pathname.replace(/\/+$/, '');
+const _fix = (u) => (u.startsWith('/') ? _BASE + u : u);
 async function j(u) {
-  const r = await fetch(u);
+  const r = await fetch(_fix(u));
   if (!r.ok) throw new Error(u + ' ' + r.status);
   return r.json();
 }
@@ -1939,7 +1943,7 @@ for (const f of [loadOverview, loadRates, loadPipeline, loadDomain, loadCost,
 }
 
 async function jpost(u, body, method) {
-  const r = await fetch(u, { method: method || 'POST',
+  const r = await fetch(_fix(u), { method: method || 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
@@ -2945,7 +2949,7 @@ document.getElementById('cfg-validate').addEventListener('click', () => cfgActio
 document.getElementById('cfg-reload').addEventListener('click', () => cfgAction('reload'));
 
 // ── 单人控制台蒸馏模式 ───────────────────────────────────────────
-const distillationUrl = '/api/v1/dashboard/distillation';
+const distillationUrl = _fix('/api/v1/dashboard/distillation');
 const distillationModes = { auto: 'Автодистилляция', create_one: 'Создать указанный навык', update_only: 'Обновить указанный навык' };
 const distillationPhases = { draining: 'Ожидаем завершения текущих задач…', stopping: 'Останавливаем старые задачи…', applying: 'Применяем настройки…', starting: 'Запускаем дистилляцию…' };
 const distillationEl = name => document.getElementById('distillation-' + name);
