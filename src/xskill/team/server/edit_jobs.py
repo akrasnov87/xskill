@@ -289,6 +289,27 @@ def _reclaim_expired_leases(con: sqlite3.Connection, now: float) -> int:
     return int(cur.rowcount or 0)
 
 
+def release_client_jobs(client_id: str, *, db_path: Optional[Path] = None) -> int:
+    """Отдать обратно в пул все арендованные задачи клиента (рестарт клиента)."""
+    if not client_id:
+        return 0
+    now = time.time()
+    con = _connect(db_path)
+    try:
+        cur = con.execute(
+            "UPDATE edit_jobs SET state='pending', lease_client_id=NULL, "
+            "lease_until=NULL, updated_at=? "
+            "WHERE state='leased' AND lease_client_id=?",
+            (now, client_id))
+        con.commit()
+        n = int(cur.rowcount or 0)
+        if n:
+            logger.info("edit_jobs: client %s отпустил %d задач(и)", client_id[:8], n)
+        return n
+    finally:
+        con.close()
+
+
 def ensure_job_or_fallback(
     skill_path: Path,
     *,

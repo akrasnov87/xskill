@@ -188,6 +188,12 @@ class EditWorker:
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
+        # перезапуск клиента: вернуть свои прежние аренды в пул (не ждать TTL)
+        try:
+            self.http.post("/api/v1/team/edit-jobs/release",
+                           headers=self._headers())
+        except Exception:
+            logger.debug("edit-worker: release при старте не прошёл", exc_info=True)
         self._thread = threading.Thread(
             target=self._loop, name="xskill-client-edit", daemon=True)
         self._thread.start()

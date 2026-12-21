@@ -302,3 +302,15 @@ def test_expired_lease_reclaimed_to_pool(tmp_path):
     con.commit(); con.close()
     job2 = EJ.claim_next("cid2", skill_dir=skill_dir, db_path=db)
     assert job2 is not None and job2["job_id"] == job["job_id"]
+
+
+def test_release_client_jobs_on_restart(tmp_path):
+    skill_dir, skill, db = _setup(tmp_path)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    job = EJ.claim_next("cid1", skill_dir=skill_dir, db_path=db)
+    assert job is not None
+    n = EJ.release_client_jobs("cid1", db_path=db)
+    assert n == 1
+    # другой (или тот же после рестарта) клиент сразу забирает задачу
+    job2 = EJ.claim_next("cid2", skill_dir=skill_dir, db_path=db)
+    assert job2 is not None and job2["job_id"] == job["job_id"]

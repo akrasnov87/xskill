@@ -2027,6 +2027,18 @@ async def team_edit_jobs_claim(
     return {"job": job}
 
 
+@router.post("/edit-jobs/release")
+async def team_edit_jobs_release(
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    """Клиент при старте возвращает в пул свои арендованные задачи."""
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import edit_jobs as EJ
+    released = await run_in_threadpool(EJ.release_client_jobs, client_id)
+    return {"released": released}
+
+
 @router.get("/edit-jobs/{job_id}")
 async def team_edit_job_detail(
     job_id: str,
