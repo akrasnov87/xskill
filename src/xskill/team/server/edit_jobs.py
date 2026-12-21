@@ -36,6 +36,7 @@ DEFAULT_LEASE_TTL = 1800         # 30 мин: аренда задачи
 DEFAULT_FALLBACK_AFTER = 1800    # 30 мин: pending без claim → серверный SEA
 DEFAULT_MAX_ATTEMPTS = 3         # N неудач (за окно) → серверный SEA
 DEFAULT_MAX_ATOM_CHARS = 1200    # обрезка raw_segment атома в payload
+DEFAULT_EDIT_BATCH_SIZE = 5      # прогрессивные батчи на baby (как в SkillEditAgent)
 FAILURES_WINDOW_SECONDS = 3600
 MAX_FILES = 32
 MAX_FILE_BYTES = 65536
@@ -55,6 +56,7 @@ def _cfg(config: Optional[dict]) -> dict:
         "fallback_after": float(c.get("fallback_after_seconds", DEFAULT_FALLBACK_AFTER)),
         "max_attempts": int(c.get("max_attempts", DEFAULT_MAX_ATTEMPTS)),
         "max_atom_chars": int(c.get("max_atom_chars", DEFAULT_MAX_ATOM_CHARS)),
+        "batch_size": max(1, int(c.get("batch_size", DEFAULT_EDIT_BATCH_SIZE))),
     }
 
 
@@ -291,20 +293,116 @@ def _rank_owners(candidates: list[dict], owner_by_atom: dict[str, str],
     return ranked
 
 
-def _build_payload(skill_path: Path, watch_dirs: Optional[list],
-                   cfg: dict) -> Optional[tuple[dict, Optional[str], dict[str, str]]]:
-    from xskill.skill import candidates as C
-    from xskill.skill.git import current_branch
-    data = C.load_candidates(skill_path)
-    candidates = list(data.get("candidates") or [])
-    if not candidates:
+def _skill_files_at_ref(skill_path: Path, ref: str) -> Optional[dict[str, str]]:
+    """Текстовые файлы навыка на указанной ветке (dulwich, без checkout)."""
+    try:
+        from dulwich.objects import Blob, Tree
+        from xskill.skill.git import _open_repo, _resolve_rev
+    except Exception:
         return None
+    out: dict[str, str] = {}
+    try:
+        with _open_repo(skill_path) as repo:
+            sha = _resolve_rev(repo, ref)
+            if not sha:
+                return None
+            commit = repo[sha]
+            tree = repo[commit.tree]
+
+            def walk(t, prefix=""):
+                for entry in t.items():
+                    name = entry.path.decode("utf-8", "strict")
+                    rel = f"{prefix}{name}"
+                    obj = repo[entry.sha]
+                    if isinstance(obj, Tree):
+                        walk(obj, rel + "/")
+                    elif isinstance(obj, Blob):
+                        if rel == "SKILL.md" or rel.startswith((
+                                "references/", "scripts/")):
+                            if rel != "SKILL.md" and len(obj.data) > MAX_FILE_BYTES:
+                                continue
+                            try:
+                                out[rel] = obj.data.decode("utf-8")
+                            except UnicodeDecodeError:
+                                continue
+
+            walk(tree)
+        return out
+    except Exception:
+        logger.warning("edit_jobs: read files at %s failed for %s",
+                       ref, skill_path, exc_info=True)
+        return None
+
+
+def _build_payload(
+    skill_path: Path, watch_dirs: Optional[list], cfg: dict,
+    config: Optional[dict] = None,
+) -> Optional[tuple[dict, Optional[str], dict[str, str]]]:
+    """Собрать payload edit-job: mode=edit|graduate|jam.
+
+    - edit: батч кандидатов (<= batch_size) на baby/main;
+    - graduate: baby с checkpoint и пустым buffer → клиент возвращает файлы,
+      сервер поднимает baby→main (без LLM);
+    - jam: staging + jam-гейты → база = содержимое staging, клиент дописывает
+      кандидатов, сервер ff-merge staging→main + commit + discard staging.
+    """
+    from xskill.skill import candidates as C
+    from xskill.skill.git import current_branch, run_git
+    data = C.load_candidates(skill_path)
+    all_candidates = list(data.get("candidates") or [])
     branch = current_branch(str(skill_path)) or ""
-    if branch not in ("baby", "main"):
+    base_sha = _skill_head_sha(skill_path)
+    staging_exists = run_git(
+        ["rev-parse", "--verify", "staging"], cwd=str(skill_path))[0] == 0
+
+    mode = "edit"
+    files: Optional[dict[str, str]] = None
+    if staging_exists:
+        # jam-режим или hold (не планируем)
+        try:
+            from xskill.canary import CanaryConfig, evaluate_jam_gates
+            jam_cfg = CanaryConfig.from_dict(
+                ((config or {}).get("canary") or {}))
+            total_ws = sum(int(c.get("weightscore") or 0)
+                           for c in all_candidates)
+            if not evaluate_jam_gates(
+                    skill_path, total_ws=total_ws, config=jam_cfg).get("ok"):
+                return None
+        except Exception:
+            logger.warning("edit_jobs: jam gate check failed for %s",
+                           skill_path.name, exc_info=True)
+            return None
+        files = _skill_files_at_ref(skill_path, "staging")
+        if files is None:
+            return None
+        mode = "jam"
+        branch = "main"
+    elif branch == "baby" and not all_candidates:
+        # graduate без кандидатов (baby checkpoint с пустым buffer)
+        if run_git(["rev-parse", "--verify", "baby~1"],
+                   cwd=str(skill_path))[0] != 0:
+            return None
+        payload = {
+            "skill_name": skill_path.name,
+            "mode": "graduate",
+            "branch": "baby",
+            "base_sha": base_sha,
+            "files": _skill_files(skill_path),
+            "candidates": [],
+            "atoms": [],
+            "total_candidates": 0,
+            "batch_size": 0,
+        }
+        return payload, None, {}
+    elif branch not in ("baby", "main"):
+        return None
+
+    batch = all_candidates[:cfg.get("batch_size", DEFAULT_EDIT_BATCH_SIZE)]
+    if mode == "edit" and not batch:
         return None
     norm_cands = []
     atom_ids = []
-    for c in candidates:
+    for c in batch:
         aid = str(c.get("atom_id") or "")
         if not aid:
             continue
@@ -315,17 +413,20 @@ def _build_payload(skill_path: Path, watch_dirs: Optional[list],
         norm_cands.append({"atom_id": aid, "weightscore": ws,
                            "note": str(c.get("note") or "")})
         atom_ids.append(aid)
-    if not norm_cands:
+    if mode == "edit" and not norm_cands:
         return None
     atoms, owners = _collect_atoms(atom_ids, watch_dirs, cfg["max_atom_chars"])
-    owner = _pick_owner(norm_cands, owners)
+    owner = _pick_owner(norm_cands, owners) if norm_cands else None
     payload = {
         "skill_name": skill_path.name,
+        "mode": mode,
         "branch": branch,
-        "base_sha": _skill_head_sha(skill_path),
-        "files": _skill_files(skill_path),
+        "base_sha": base_sha,
+        "files": files if files is not None else _skill_files(skill_path),
         "candidates": norm_cands,
         "atoms": atoms,
+        "total_candidates": len(all_candidates),
+        "batch_size": len(norm_cands),
     }
     return payload, owner, owners
 
@@ -466,10 +567,11 @@ def ensure_job_or_fallback(
             (name, now - FAILURES_WINDOW_SECONDS)).fetchone()["c"]
         if int(failures or 0) >= cfg["max_attempts"]:
             return "fallback"
-        built = _build_payload(skill_path, watch_dirs, cfg)
+        built = _build_payload(skill_path, watch_dirs, cfg, config)
         if built is None:
             return "fallback"
         payload, _atom_owner, atom_owners = built
+        mode = payload.get("mode", "edit")
         # last_editor: если навык последним менял клиент (его edit-job завершён
         # и result_sha == текущему HEAD навыка), следующую правку отдаём ему —
         # независимо от того, кто автор атомов-кандидатов.
@@ -482,11 +584,16 @@ def ensure_job_or_fallback(
         if (last is not None and last["lease_client_id"]
                 and (last["result_sha"] or "") == (payload.get("base_sha") or "")):
             last_editor = last["lease_client_id"]
-        ranked = _rank_owners(
-            payload.get("candidates") or [], atom_owners,
-            last_editor=last_editor)
-        owner = ranked[0] if ranked else None
-        owner_rule = "last_editor" if last_editor else "atoms"
+        if mode == "graduate":
+            ranked = []
+            owner = None
+            owner_rule = "graduate"
+        else:
+            ranked = _rank_owners(
+                payload.get("candidates") or [], atom_owners,
+                last_editor=last_editor)
+            owner = ranked[0] if ranked else None
+            owner_rule = "last_editor" if last_editor else "atoms"
         job_id = uuid.uuid4().hex
         con.execute(
             "INSERT INTO edit_jobs (job_id, skill_name, branch, base_sha, state, "
@@ -499,10 +606,10 @@ def ensure_job_or_fallback(
              now, now, json.dumps(payload, ensure_ascii=False)))
         con.commit()
         logger.info(
-            "edit_jobs: создан job %s для %s (branch=%s, owner=%s, rule=%s, "
-            "candidates=%d)",
-            job_id[:8], name, payload["branch"], owner or "-", owner_rule,
-            len(ranked))
+            "edit_jobs: создан job %s для %s (mode=%s, branch=%s, owner=%s, "
+            "rule=%s, candidates=%d/%d)",
+            job_id[:8], name, mode, payload["branch"], owner or "-",
+            owner_rule, len(ranked), payload.get("total_candidates", 0))
         return "created"
     finally:
         con.close()
@@ -516,22 +623,45 @@ def _validate_active_row(row: sqlite3.Row, skill_dir: Optional[Path]) -> bool:
     if not skill_path.is_dir():
         return False
     from xskill.skill import candidates as C
-    from xskill.skill.git import current_branch
+    from xskill.skill.git import current_branch, run_git
+    try:
+        payload = json.loads(row["payload_json"] or "{}")
+    except (json.JSONDecodeError, IndexError, KeyError):
+        payload = {}
+    mode = str(payload.get("mode") or "edit")
     data = C.load_candidates(skill_path)
+    candidates = list(data.get("candidates") or [])
     total = 0
-    for c in (data.get("candidates") or []):
+    for c in candidates:
         try:
             total += int(c.get("weightscore") or 0)
         except (TypeError, ValueError):
             pass
-    if total < C.ATOM_PROMOTION_THRESHOLD:
-        return False
-    if (current_branch(str(skill_path)) or "") != row["branch"]:
+    branch = current_branch(str(skill_path)) or ""
+    if branch != row["branch"]:
         return False
     base = row["base_sha"] or ""
     if base and _skill_head_sha(skill_path) != base:
         return False
-    return True
+    if mode == "graduate":
+        # baby checkpoint без кандидатов; если появились кандидаты — пусть
+        # их обработает обычный edit-job
+        return branch == "baby" and not candidates
+    if mode == "jam":
+        return run_git(
+            ["rev-parse", "--verify", "staging"],
+            cwd=str(skill_path))[0] == 0
+    if branch == "baby":
+        # прогрессивные батчи: baby с checkpoint валиден и при сумме < порога
+        baby_checkpoint = run_git(
+            ["rev-parse", "baby~1"], cwd=str(skill_path))[0] == 0
+        return bool(candidates) and (
+            baby_checkpoint or total >= C.ATOM_PROMOTION_THRESHOLD)
+    if branch == "main":
+        return (total >= C.ATOM_PROMOTION_THRESHOLD
+                and run_git(["rev-parse", "--verify", "staging"],
+                            cwd=str(skill_path))[0] != 0)
+    return False
 
 
 def _job_out(row: sqlite3.Row) -> dict:
@@ -709,7 +839,9 @@ def complete_job(
     skill_dir: Optional[Path] = None,
     db_path: Optional[Path] = None,
 ) -> dict:
-    """Применить результат клиента: валидация → запись → коммит → consume."""
+    """Применить результат клиента (edit v2): валидация → запись → коммит →
+    consume только обработанного батча (baby checkpoint → graduate при пустом
+    buffer; main → staging; jam → ff-merge staging + main update)."""
     now = time.time()
     con = _connect(db_path)
     try:
@@ -729,7 +861,36 @@ def complete_job(
             raise EditJobError(f"skill не найден: {skill_name}")
         if base_sha and _skill_head_sha(skill_path) != base_sha:
             raise EditJobError("stale: base_sha скилла изменился")
+        try:
+            payload = json.loads(row["payload_json"] or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+        mode = str(payload.get("mode") or "edit")
+        processed_ids = {
+            str(c.get("atom_id")) for c in (payload.get("candidates") or [])
+            if c.get("atom_id")
+        }
         cleaned = _validate_result_files(skill_name, files)
+
+        from xskill.skill import candidates as C
+        from xskill.skill.git import (
+            commit_baby_checkpoint,
+            commit_baby_to_main_branch,
+            commit_to_staging_branch,
+            commit_update_main_branch,
+            run_git,
+        )
+
+        if mode == "jam":
+            if run_git(["rev-parse", "--verify", "staging"],
+                       cwd=str(skill_path))[0] != 0:
+                raise EditJobError("jam: staging уже отсутствует")
+            # staging является потомком main (создан из main HEAD) →
+            # fast-forward обновляет main и рабочий каталог до staging-контента
+            code, _out, err = run_git(
+                ["merge", "--ff-only", "staging"], cwd=str(skill_path))
+            if code != 0:
+                raise EditJobError(f"jam: merge staging failed: {err[:120]}")
 
         # запись файлов
         for rel, content in cleaned.items():
@@ -739,37 +900,77 @@ def complete_job(
 
         commit_message = str(message or "").strip() or \
             f"skill edit: {skill_name} (client job {job_id[:8]})"
-        from xskill.skill.git import (
-            commit_baby_to_main_branch,
-            commit_to_staging_branch,
-        )
-        if branch == "baby":
+        graduated = False
+        remaining: Optional[int] = None
+        if mode == "graduate":
             ok = commit_baby_to_main_branch(str(skill_path), commit_message)
+            if not ok:
+                raise EditJobError("git commit failed (graduate)")
+            try:
+                C.clear_candidates(skill_path)
+            except Exception:
+                logger.warning("edit_jobs: clear_candidates failed for %s",
+                               skill_name, exc_info=True)
+            graduated = True
+            remaining = 0
+        elif mode == "jam":
+            ok = commit_update_main_branch(str(skill_path), commit_message)
+            if not ok and _skill_head_sha(skill_path) == base_sha:
+                raise EditJobError("git commit failed (jam main update)")
+            from xskill.canary import discard_staging
+            if not discard_staging(skill_path):
+                raise EditJobError("jam: discard_staging failed")
+            if processed_ids:
+                C.remove_candidates(skill_path, processed_ids)
+            else:
+                C.clear_candidates(skill_path)
+            remaining = len(
+                C.load_candidates(skill_path).get("candidates") or [])
+        elif branch == "baby":
+            # прогрессивный батч: checkpoint на baby, затем graduate при пустом buffer
+            sha = commit_baby_checkpoint(str(skill_path), commit_message)
+            if sha is None:
+                raise EditJobError("git commit failed (baby checkpoint)")
+            if processed_ids:
+                C.remove_candidates(skill_path, processed_ids)
+            else:
+                C.clear_candidates(skill_path)
+            remaining = len(
+                C.load_candidates(skill_path).get("candidates") or [])
+            if remaining == 0:
+                ok = commit_baby_to_main_branch(
+                    str(skill_path), commit_message + " (graduate)")
+                if not ok:
+                    raise EditJobError("git commit failed (graduate)")
+                graduated = True
         elif branch == "main":
+            if run_git(["rev-parse", "--verify", "staging"],
+                       cwd=str(skill_path))[0] == 0:
+                raise EditJobError("staging уже существует")
             ok = commit_to_staging_branch(str(skill_path), commit_message)
+            if not ok:
+                raise EditJobError("git commit failed (main→staging)")
+            if processed_ids:
+                C.remove_candidates(skill_path, processed_ids)
+            else:
+                C.clear_candidates(skill_path)
+            remaining = len(
+                C.load_candidates(skill_path).get("candidates") or [])
         else:
             raise EditJobError(f"неподдерживаемая ветка: {branch!r}")
-        if not ok:
-            raise EditJobError("git commit failed")
-
-        # consume candidates
-        from xskill.skill import candidates as C
-        try:
-            C.clear_candidates(skill_path)
-        except Exception:
-            logger.warning("edit_jobs: clear_candidates failed for %s",
-                           skill_name, exc_info=True)
 
         result_sha = _skill_head_sha(skill_path)
         con.execute(
             "UPDATE edit_jobs SET state='completed', result_sha=?, updated_at=? "
             "WHERE job_id=?", (result_sha, time.time(), job_id))
         con.commit()
-        logger.info("edit_jobs: job %s completed: %s (%s → %s)",
-                    job_id[:8], skill_name, branch,
-                    "main" if branch == "baby" else "staging")
+        logger.info(
+            "edit_jobs: job %s completed: %s (mode=%s, branch=%s, "
+            "graduated=%s, remaining_candidates=%s)",
+            job_id[:8], skill_name, mode, branch, graduated, remaining)
         return {"job_id": job_id, "skill_name": skill_name, "ok": True,
-                "branch": branch, "result_sha": result_sha}
+                "branch": branch, "mode": mode, "result_sha": result_sha,
+                "graduated": graduated, "remaining_candidates": remaining}
     finally:
         con.close()
 

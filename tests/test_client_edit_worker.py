@@ -267,3 +267,17 @@ def test_edit_worker_parallel_workers(tmp_path):
     w.stop()
     assert len(completed) == 2
     assert active["max"] == 2, f"задачи не шли параллельно: max={active['max']}"
+
+
+def test_tick_graduate_mode_needs_no_llm(tmp_path):
+    job = _job()
+    job["mode"] = "graduate"
+    job["candidates"] = []
+    job["atoms"] = []
+    http = _FakeHttp(job)
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
+                   http=http, headers_fn=lambda: {})
+    # _llm не задан — graduate не должен обращаться к LLM
+    assert w.tick() is True
+    assert http.calls[-1][0].endswith("/edit-jobs/j1/complete")
+    assert "SKILL.md" in http.calls[-1][1]["files"]

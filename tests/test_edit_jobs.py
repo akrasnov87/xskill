@@ -472,3 +472,106 @@ def test_ranked_owners_fall_to_pool_when_exhausted(tmp_path, monkeypatch):
     con = EJ._connect(db)
     assert con.execute("SELECT preferred_client_id FROM edit_jobs WHERE state='pending'").fetchone() is None
     con.close()
+
+
+# ── edit v2: progressive batches / graduate / jam ─────────────────
+
+def _skill_md(version: int) -> str:
+    return (
+        "---\n"
+        "name: fix-foo\n"
+        "description: Починить foo\n"
+        "metadata:\n"
+        f"  version: {version}\n"
+        "---\n"
+        f"# fix-foo\n\n"
+        f"Итерация {version}.\n"
+    )
+
+
+def test_progressive_batches_baby_checkpoint_then_graduate(tmp_path):
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    skill = _make_baby_skill(skill_dir)
+    ids = [f"atom_traj_x_{i:04d}" for i in range(1, 8)]
+    C.add_atom_contributions(skill, [(a, 2, "") for a in ids])  # 7*2=14
+    db = tmp_path / "edit_jobs.db"
+    cfg = {"edit_jobs": {"batch_size": 3}}
+    from xskill.skill.git import current_branch
+
+    for n in (1, 2, 3):
+        assert EJ.ensure_job_or_fallback(
+            skill, watch_dirs=[], config=cfg, db_path=db) == "created"
+        job = EJ.claim_next("cid1", skill_dir=skill_dir, config=cfg, db_path=db)
+        assert job["mode"] == "edit"
+        assert len(job["candidates"]) == (3 if n < 3 else 1)
+        res = EJ.complete_job(
+            job["job_id"], "cid1", {"SKILL.md": _skill_md(n)},
+            f"batch {n}", skill_dir=skill_dir, db_path=db)
+        if n < 3:
+            assert res["graduated"] is False
+            assert res["remaining_candidates"] == 7 - 3 * n
+            assert current_branch(str(skill)) == "baby"
+        else:
+            assert res["graduated"] is True
+            assert res["remaining_candidates"] == 0
+            assert current_branch(str(skill)) == "main"
+    assert not (C.load_candidates(skill).get("candidates") or [])
+
+
+def test_graduate_job_without_candidates(tmp_path):
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    skill = _make_baby_skill(skill_dir)
+    (skill / "SKILL.md").write_text(_skill_md(1), encoding="utf-8")
+    from xskill.skill.git import commit_baby_checkpoint, current_branch
+    assert commit_baby_checkpoint(str(skill), "checkpoint") is not None
+    db = tmp_path / "edit_jobs.db"
+    assert EJ.ensure_job_or_fallback(
+        skill, watch_dirs=[], config={}, db_path=db) == "created"
+    job = EJ.claim_next("cid1", skill_dir=skill_dir, db_path=db)
+    assert job["mode"] == "graduate" and job["candidates"] == []
+    res = EJ.complete_job(
+        job["job_id"], "cid1", job["files"], "graduate",
+        skill_dir=skill_dir, db_path=db)
+    assert res["graduated"] is True
+    assert current_branch(str(skill)) == "main"
+
+
+def test_jam_mode_merges_staging_and_updates_main(tmp_path, monkeypatch):
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    skill = _make_baby_skill(skill_dir)
+    from xskill.skill.git import (
+        commit_baby_to_main_branch, commit_to_staging_branch,
+        current_branch, run_git,
+    )
+    # stub baby → main, затем ставим staging-кандидат
+    (skill / "SKILL.md").write_text(_skill_md(1), encoding="utf-8")
+    assert commit_baby_to_main_branch(str(skill), "init main")
+    (skill / "SKILL.md").write_text(_skill_md(2), encoding="utf-8")
+    assert commit_to_staging_branch(str(skill), "staging candidate")
+    assert current_branch(str(skill)) == "main"
+    # кандидатов ≥ jam_threshold (50)
+    ids = [f"atom_jam_{i:04d}" for i in range(1, 9)]
+    C.add_atom_contributions(skill, [(a, 7, "") for a in ids])  # 56
+    monkeypatch.setattr(
+        "xskill.canary.evaluate_jam_gates",
+        lambda *a, **kw: {"ok": True})
+    db = tmp_path / "edit_jobs.db"
+    cfg = {"edit_jobs": {"batch_size": 5}}
+    assert EJ.ensure_job_or_fallback(
+        skill, watch_dirs=[], config=cfg, db_path=db) == "created"
+    job = EJ.claim_next("cid1", skill_dir=skill_dir, config=cfg, db_path=db)
+    assert job["mode"] == "jam" and job["branch"] == "main"
+    # база — содержимое staging (version 2), а не main (version 1)
+    assert "Итерация 2" in job["files"]["SKILL.md"]
+    res = EJ.complete_job(
+        job["job_id"], "cid1", {"SKILL.md": _skill_md(3)},
+        "jam merge", skill_dir=skill_dir, db_path=db)
+    assert res["mode"] == "jam"
+    assert res["remaining_candidates"] == 3
+    assert current_branch(str(skill)) == "main"
+    assert "Итерация 3" in (skill / "SKILL.md").read_text(encoding="utf-8")
+    assert run_git(["rev-parse", "--verify", "staging"],
+                   cwd=str(skill))[0] != 0

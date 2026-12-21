@@ -366,6 +366,15 @@ class EditWorker:
     )
 
     def _run_job(self, job: dict) -> tuple[dict, str]:
+        mode = str(job.get("mode") or "edit")
+        if mode == "graduate":
+            # graduate baby→main: LLM не нужен — возвращаем файлы как есть,
+            # сервер выполнит git-переименование ветки (этап 2 all-ai).
+            files = dict(job.get("files") or {})
+            if not files.get("SKILL.md"):
+                raise RuntimeError("graduate: в задаче нет SKILL.md")
+            return files, (
+                f"graduate {job.get('skill_name')} baby→main (client job)")
         llm = self._get_llm()
         if llm is None:
             raise RuntimeError("LLM-клиент для edit не создан")

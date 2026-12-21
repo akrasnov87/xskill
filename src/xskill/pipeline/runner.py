@@ -804,6 +804,10 @@ class DirectoryWatcher:
         """
         if self.restricted_distillation:
             return
+        if self.llm is None:
+            # clients-only сервер: серверный GenerateAgent недоступен
+            # (перенос generate на клиентов — этап 4 плана).
+            return
         if self.skill_dir is None or not self.skill_dir.is_dir():
             return
         from xskill.team.server import generate_jobs as gen_jobs
@@ -1143,6 +1147,16 @@ class DirectoryWatcher:
             actionable_skills = _server_skills
             if not actionable_skills:
                 return
+
+        if self.llm is None:
+            # clients-only сервер: LLM не настроен → серверный SkillEditAgent
+            # недоступен (fallback не запускаем; клиенты/graduate-jobs).
+            logger.warning(
+                "SkillEdit: llm не настроен (clients-only) — пропуск "
+                "серверного SkillEditAgent для %d навык(ов)",
+                len(actionable_skills),
+            )
+            return
 
         factory = self._factory("edit")
         # store 选哪个：edit agent 工具 (atom_task_read/read_traj) 需要 store +
