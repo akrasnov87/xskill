@@ -341,9 +341,31 @@ class SqliteIngester:
         conn = self._open_ro(db_path)
         try:
             cur = conn.cursor()
+            # Схема БД OpenCode: v1 (session / message / part) или v2
+            # (session_v2 / session_message / session_part — миграция 2026).
+            # В v2 роль лежит в колонке type, а текст user-сообщений — в
+            # data.text; в v1 роль внутри JSON. Выбираем по факту наличия таблиц.
+            cur.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name IN ('session', 'session_v2')")
+            _tables = {row[0] for row in cur.fetchall()}
+            if "session_v2" in _tables:
+                session_tbl, msg_tbl, part_tbl = (
+                    "session_v2", "session_message", "session_part")
+                msg_cols, msg_order = "id, type, data", "time_created, seq"
+                msg_filter = " AND type IN ('user', 'assistant')"
+                part_order = "time_created, ordinal"
+            elif "session" in _tables:
+                session_tbl, msg_tbl, part_tbl = "session", "message", "part"
+                msg_cols, msg_order = "id, data", "time_created"
+                msg_filter = ""
+                part_order = "time_created"
+            else:
+                # Незнакомая/пустая схема — считаем, что сессий нет.
+                return []
             # 抓增量 session
             cur.execute(
-                "SELECT id, directory, time_updated FROM session_v2 "
+                f"SELECT id, directory, time_updated FROM {session_tbl} "
                 "WHERE time_updated > ? ORDER BY time_updated",
                 (self._cursor_ms,),
             )
@@ -358,18 +380,18 @@ class SqliteIngester:
 
                 # 抽这条 session 的所有 message（含 id —— 用来关联 part 表）
                 cur.execute(
-                    "SELECT id, type, data FROM session_message "
-                    "WHERE session_id = ? AND type IN ('user', 'assistant') "
-                    "ORDER BY time_created, seq",
+                    f"SELECT {msg_cols} FROM {msg_tbl} "
+                    f"WHERE session_id = ?{msg_filter} "
+                    f"ORDER BY {msg_order}",
                     (sid,),
                 )
                 msg_rows = cur.fetchall()
                 # OpenCode 把消息内容存在 part 表（message 只是信封）。一次取
                 # 全 session 的 part，按 message_id 分组挂回各 message。
                 cur.execute(
-                    "SELECT message_id, data FROM session_part "
-                    "WHERE session_id = ? "
-                    "ORDER BY time_created, ordinal",
+                    f"SELECT message_id, data FROM {part_tbl} "
+                    f"WHERE session_id = ? "
+                    f"ORDER BY {part_order}",
                     (sid,),
                 )
                 parts_by_msg: dict[str, list[dict]] = {}
