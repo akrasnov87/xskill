@@ -7,18 +7,22 @@
 
 ## 1. Цель
 
-Вынести с сервера `xskill team server` **все вызовы ИИ-моделей** (LLM и
-embeddings) на клиентов команды (`xskill connect`). Сервер оставляет за собой
-только детерминированную логику: состояние, очереди задач, аренду/lease,
-валидацию недоверенного результата, git-коммиты, консистентность каталога
-навыков, canary/UX-скоринг и API/дашборд.
+Вынести с сервера `xskill team server` **все LLM-вычисления** на клиентов
+команды (`xskill connect`). **Embeddings решено оставить на сервере** — но
+перевести их с внешнего LiteLLM на **локальный embedding-сервис на
+dev-ws-v-08** (Ollama; см. этап 5), чтобы сервер не зависел от внешнего
+ИИ-API и не гонял трафик эмбеддингов наружу. Сервер оставляет за собой
+детерминированную логику: состояние, очереди задач, аренду/lease, валидацию
+недоверенного результата, git-коммиты, консистентность каталога навыков,
+canary/UX-скоринг, embedding-сервис и API/дашборд.
 
 Критерий готовности: в server-режиме при включённом `ai_on_clients` сервер
-**не создаёт ни одного LLMClient/EmbedClient** и не делает ИИ-вызовов; все
-стадии (split, cluster, edit/graduate, desc-opt, generate, embeddings)
-выполняются на клиентах через единый протокол задач; при отсутствии клиентов
-задачи ждут в очереди (опциональный серверный fallback — только явным флагом
-конфига для аварийного режима).
+**не создаёт LLMClient для генерации** (LLM-стадии split, cluster,
+edit/graduate, desc-opt, generate выполняются на клиентах через единый
+протокол задач); `EmbedClient` на сервере есть, но указывает **только на
+локальный Ollama (127.0.0.1:11434)** — внешних ИИ-вызовов нет. При отсутствии
+клиентов LLM-задачи ждут в очереди (опциональный серверный fallback — только
+явным флагом конфига для аварийного режима).
 
 ## 2. Инвентаризация: где ИИ сейчас
 
@@ -30,7 +34,7 @@ embeddings) на клиентов команды (`xskill connect`). Серве�
 | Редактирование навыка по кандидатам | `skill_edit_client` / `skill_edit` | клиент (v1) + **серверный fallback/graduate/jam** | `team/client/edit_worker.py`, `team/server/edit_jobs.py`, `pipeline/runner.py` |
 | Оптимизация description + trigger_probe | `desc_opt` | **сервер** | `skill/description_opt.py`, `skill/trigger_probe.py`, `agents/agent_tools.py` |
 | GenerateAgent (генерация навыков по запросу) | `generate` | **сервер** | `agents/generate_agent.py`, `team/server/generate_jobs.py` |
-| Embeddings (навыки, атомы, поиск, рекомендации) | — | **сервер** | `team/server/engine_factory.py`, `recommend/`, `pipeline/runner.py` (`embed` пул) |
+| Embeddings (навыки, атомы, поиск, рекомендации) | — | **сервер** (остаётся; переводится на локальный Ollama на dev-ws-v-08) | `team/server/engine_factory.py`, `recommend/`, `pipeline/runner.py` (`embed` пул) |
 | Canary A/B, UX-скоринг | — | сервер (без LLM) | `canary.py`, `agents/agent_tools.py` |
 
 Вердикт по переносимости:
@@ -44,10 +48,10 @@ embeddings) на клиентов команды (`xskill connect`). Серве�
 - **GenerateAgent** — да, generate-job (клиент выполняет агента, возвращает
   файлы; сервер валидирует и коммитит); нужен доступ к разрешённым
   read-roots (навыки/траектории) — передавать через bundle/API.
-- **Embeddings** — да для векторизации навыков/атомов (клиент присылает
-  векторы). Сложнее с query-эмбеддингами для поиска/рекомендаций: либо
-  короткий embed-job с таймаутом + лексический (BM25) fallback, либо
-  оставлять локальный embed только как явный fallback-флаг.
+- **Embeddings** — **не переносим на клиентов** (решение заказчика).
+  Остаются на сервере, но переводятся на локальный embedding-сервис
+  (Ollama на dev-ws-v-08, `127.0.0.1:11434`) — см. этап 5. Внешний
+  LiteLLM-эмбеддинг отключается.
 - **Split** — уже на клиенте; серверный fallback отключается флагом
   (`split.server_fallback: false`).
 - **Неперееносимые вещи**: git-коммиты и ветки, валидация результатов,
@@ -65,9 +69,14 @@ embeddings) на клиентов команды (`xskill connect`). Серве�
 │  ● edit worker (SEA v2)             │  complete  │  ● валидация результата      │
 │  ● desc-opt worker (trigger_probe)  │  fail      │  ● применение к состоянию    │
 │  ● generate worker                  │            │    (candidates, git, index)  │
-│  ● embed worker                     │            │  ● каталог/снапшоты версий   │
-│  свой LLM/embed ключ из client.yaml │            │  ● дашборд/статистика        │
-└─────────────────────────────────────┘            └──────────────────────────────┘
+│  свой LLM ключ из client.yaml       │            │  ● каталог/снапшоты версий   │
+└─────────────────────────────────────┘            │  ● дашборд/статистика        │
+                                                    │  ┌────────────────────────┐  │
+                                                    │  │ Ollama (локально)      │  │
+                                                    │  │ qwen3-embedding:0.6b   │  │
+                                                    │  │ 127.0.0.1:11434/v1     │  │
+                                                    │  └────────────────────────┘  │
+                                                    └──────────────────────────────┘
 ```
 
 Ключевой принцип: **клиент предлагает — сервер проверяет и применяет**.
@@ -77,7 +86,7 @@ embeddings) на клиентов команды (`xskill connect`). Серве�
 
 Типизированная очередь задач на сервере (вариант: единая таблица `ai_jobs`
 с колонкой `type`, либо отдельные таблицы по образцу `edit_jobs.db`):
-`job_id`, `type` (`cluster|edit|desc_opt|generate|embed`), `state`
+`job_id`, `type` (`cluster|edit|desc_opt|generate`), `state`
 (`pending|leased|completed|failed|expired|stale`), `payload_json`,
 `result_json`, `preferred_client_id`, `owner_candidates_json`, `owner_index`,
 `lease_client_id`, `lease_until`, `attempts`, `error`, `created_at`,
@@ -113,7 +122,6 @@ ai:
     edit: 1
     desc_opt: 1
     generate: 1
-    embed: 1
 ```
 
 Существующие `split`/`edit` секции либо маппятся на этот формат, либо
@@ -121,8 +129,9 @@ ai:
 
 ### 3.3 Серверный координатор
 
-- `server.ai_on_clients: true` — watcher не запускает серверные ИИ-пулы
-  (split/cluster/edit/generate/embed), а только создаёт задачи;
+- `server.ai_on_clients: true` — watcher не запускает серверные LLM-пулы
+  (split/cluster/edit/generate), а только создаёт задачи; `embed`-пул остаётся
+  (обслуживает локальный Ollama, см. этап 5);
 - health/online-клиенты: `ClientRegistry.last_seen`, наличие клиентов с
   включёнными воркерами; в дашборде — «клиентов онлайн: N, воркеры: ...»;
 - политика при отсутствии клиентов: задачи ждут (по умолчанию) либо
@@ -249,30 +258,139 @@ description обновляется, коммит проходит.
 **Приёмка:** generate-запрос пользователя выполняется клиентом; на сервере
 нет LLM-вызова; результат виден в дашборде, права/слоты пина соблюдаются.
 
-### Этап 5. Embeddings на клиентах
+### Этап 5. Embedding остаётся на сервере: локальный embedding-сервис на dev-ws-v-08 (Ollama)
 
-Два независимых потока:
+**Решение:** embeddings НЕ переносим на клиентов. Сервер по-прежнему считает
+векторы атомов/навыков/запросов (atom_search, рекомендации, desc-opt decoys,
+SkillHub), но **перестаёт использовать для этого внешний LiteLLM**: на
+`dev-ws-v-08` поднимается локальный embedding-сервис.
 
-1. **Индексация (offline)** — клиент считает векторы:
-   - атомы: сразу в `AtomDTO.embedding` (или отдельным `embed`-полем в
-     импорте атомов) при upload;
-   - навыки: `embed`-job на пересчёт вектора(ов) навыка (имя/description/
-     body чанки) после edit/generate; клиент присылает векторы, сервер
-     пишет в индекс.
-2. **Запросы (online)** — поиск/рекомендации/дашборд:
-   - `embed`-job с коротким таймаутом (например 2–3с) на query-текст через
-     любой онлайн-клиент + fallback на лексический поиск (BM25/FTS) при
-     недоступности; кэш векторов частых запросов на сервере.
-   - либо сохранять минимальный серверный embed-клиент только в аварийном
-     `server.ai_fallback: true`.
+#### 5.1 Ресурсы dev-ws-v-08 (разведка 2026-12-21)
 
-Замечание: `skills/search`, `recommend/heavy_worker` и `team_sync`/профиль
-используют embed-клиент — все точки вызова инвентаризировать и перевести на
-`embed`-сервис-обёртку, которая сначала пробует клиентский embed-канал.
+- **CPU:** 8 vCPU Intel Xeon E5-2699 v4 (AVX2), GPU нет; inference только CPU.
+- **RAM:** 11 GiB всего, доступно ~5.1 GiB (4.9 GiB занимает Pentaho Java; xskill ~0.3 GiB), swap 8 GiB.
+- **Диск:** 18 GB свободно на `/` (модель 0.6–1.2 GB + бинарник Ollama ~1 GB — помещается).
+- **Права:** passwordless `sudo` нет; пользователь не в группе `docker` (API недоступен) → ставим **user-level без root**.
+- **Сеть:** ollama.com / github.com / huggingface.co / pypi.org доступны (HTTP 200).
+- **systemd --user:** работает (`xskill-server.service`); порт `11434` свободен.
+- **Сейчас:** `embedding.base_url=https://litellm.mobwal.com/v1`, `model=embeddings`, `dim=768`, `max_inflight=4`, `agent_worker.pools.embed.workers=4`.
 
-**Приёмка:** при `ai_on_clients` серверный `EmbedClient` не создаётся;
-векторный индекс наполняется клиентскими векторами; поиск деградирует на
-лексику без падений.
+#### 5.2 Варианты и выбор
+
+| Вариант | Плюсы | Минусы / вывод |
+| --- | --- | --- |
+| **Ollama (user-level binary) + `qwen3-embedding:0.6b`** (609 MB, dim 1024) | OpenAI-compatible `/v1/embeddings`, мультиязычная (вкл. русский), без root/Docker, user-systemd, простая установка | нужен отдельный демон ~0.6–1.2 GB RAM; CPU-инференс медленнее GPU — для нашей нагрузки (атомы/поиск) достаточно |
+| Ollama + `bge-m3` (1.1 GB, dim 1024) | очень сильный мультиязычный embedding, проверенный | чуть тяжелее и медленнее на CPU; запасной вариант / кандидат на A/B по качеству |
+| Ollama + `nomic-embed-text` (261 MB, dim 768) | самый лёгкий/быстрый, dim совпадает с текущим | слабее на русском; только если ресурсы впритык |
+| fastembed/ONNX + свой мини-сервер `/v1/embeddings` | нет демона, быстрый CPU, минимум RAM | нужно писать/сопровождать сервис, качать ONNX-модель; сложнее обновлять |
+| `llama.cpp` `llama-server --embedding` | лёгкий бинарник, без Ollama-демона | ручной подбор GGUF/сборка, меньше эргономики |
+| HF TEI (Text Embeddings Inference) | максимальная пропускная способность | обычно Docker/root — недоступно на этом хосте |
+
+**Рекомендация:** **Ollama в пользовательском режиме + `qwen3-embedding:0.6b`**
+как основной провайдер (OpenAI-совместимый `/v1/embeddings`), с `bge-m3`
+как альтернативой по результатам A/B-теста на 10–20 русских запросах/атомах
+(если bge-m3 заметно лучше — переключить модель; dim обеих 1024).
+
+#### 5.3 Установка без root (dev-ws-v-08)
+
+1. Скачать и распаковать user-level бинарник в `~/opt/ollama`:
+   ```bash
+   mkdir -p ~/opt/ollama ~/bin
+   curl -L https://ollama.com/download/ollama-linux-amd64.tgz | tar -xz -C ~/opt/ollama
+   ln -sf ~/opt/ollama/bin/ollama ~/bin/ollama
+   ~/bin/ollama --version
+   ```
+2. User-systemd unit `~/.config/systemd/user/ollama.service`:
+   ```ini
+   [Unit]
+   Description=Ollama local embeddings (127.0.0.1:11434)
+   After=network.target
+
+   [Service]
+   ExecStart=%h/bin/ollama serve
+   Environment=OLLAMA_HOST=127.0.0.1:11434
+   Environment=OLLAMA_MODELS=%h/.ollama/models
+   Environment=OLLAMA_MAX_LOADED_MODELS=1
+   Environment=OLLAMA_NUM_PARALLEL=1
+   Environment=OLLAMA_KEEP_ALIVE=10m
+   Restart=always
+   RestartSec=5
+   MemoryMax=2G
+
+   [Install]
+   WantedBy=default.target
+   ```
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user enable --now ollama.service
+   ```
+3. Загрузить модели (для сравнения можно обе):
+   ```bash
+   ~/bin/ollama pull qwen3-embedding:0.6b   # ~609 MB
+   # ~/bin/ollama pull bge-m3               # ~1.1 GB, опционально для A/B
+   ```
+4. Smoke-тест (dim и время ответа):
+   ```bash
+   curl -s http://127.0.0.1:11434/v1/embeddings      -H 'Content-Type: application/json'      -d '{"model":"qwen3-embedding:0.6b","input":["деплой навыка на сервер"]}'      | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["data"][0]["embedding"]))'
+   ```
+   Ожидается 1024 измерения; замерить latency на 100 коротких текстах (цель:
+   приемлемо для фоновых embed-задач и query-поиска).
+5. Ограничения ресурсов: `MemoryMax=2G`, `OLLAMA_NUM_PARALLEL=1`,
+   `OLLAMA_MAX_LOADED_MODELS=1`; проверить, что Pentaho Java (4.9 GiB) не
+   вызывает OOM; при необходимости — `Nice=5` / `CPUWeight=50` для user-юнита.
+
+#### 5.4 Конфиг сервера (`~/.xskill/config.yaml`)
+
+```yaml
+embedding:
+  base_url: http://127.0.0.1:11434/v1
+  model: qwen3-embedding:0.6b   # или bge-m3 после A/B
+  api_key: ollama               # любой непустой (OpenAI-совместимый клиент)
+  dim: 1024                     # обязательно явно (или 0 для auto-probe)
+  api: openai
+  rate_limit:
+    max_inflight: 2             # CPU: не более 2 параллельных запросов
+
+agent_worker:
+  pools:
+    embed:
+      workers: 2                # было 4 — снизить под CPU/RAM
+```
+
+`llm.*` и `embedding.*` независимы: LLM-стадии сервера (`llm.base_url`)
+остаются на внешнем LiteLLM до этапа 6, а embedding — локальный.
+
+#### 5.5 Миграция векторных индексов и переключение
+
+Смена модели/размерности (768 → 1024) делает старые векторы несовместимыми —
+**нужен полный пересчёт**:
+
+- атомный векторный индекс (`AtomVectorProjection` / `vector_db` в atom-сторах) —
+  пересобрать `rebuild_vector_index(embed_client, force_full=True)` (или
+  дождаться фонового reconcile watcher'а после смены модели);
+- векторы навыков (`.skill_index.pkl["embeddings"]`, skill_feature) — пересчитать;
+- кэши рекомендаций/тегов (`recommend_dirty`, `catalog_vector_dirty`,
+  `TAG_EMBED_CACHE_NAME`, профили) — пометить dirty / пересобрать;
+- SkillHub embed-cache (сейчас disabled) — неактуален.
+
+Порядок безопасного переключения:
+1. Бэкап `~/.xskill/registry.db`, `~/.xskill/skill/` и конфига (`~/.xskill/config.yaml.bak`).
+2. Установить Ollama, поднять сервис, проверить `/v1/embeddings` и latency.
+3. Переключить `embedding.*` на `127.0.0.1:11434/v1`, рестарт `xskill-server.service`.
+4. Запустить пересчёт векторов (rebuild/индексация) и дождаться завершения;
+   проверить `has_embedding` (trajectories), `atom_search`, рекомендации.
+5. Если качество/стабильность не устроили — откат: вернуть `embedding.*` из
+   `config.yaml.bak` (LiteLLM), рестарт, при необходимости восстановить БД из бэкапа.
+
+#### 5.6 Приёмка
+
+- `curl http://127.0.0.1:11434/v1/embeddings` возвращает 1024-мерный вектор;
+- в логе сервера: `Embedding: EmbedClient(base_url=http://127.0.0.1:11434/v1, model=qwen3-embedding:0.6b, dim=1024)`;
+- `atom_search` / поиск по навыкам / рекомендации работают; новые атомы получают
+  векторы локально; в `xskill stats` расход на внешние эмбеддинги = 0;
+- RAM сервера стабилен (Ollama RSS ~0.6–1.2 GB, нет OOM), latency приемлема;
+- при включённом `ai_on_clients` сервер не делает внешних ИИ-вызовов (LLM — на
+  клиентах, embeddings — локально).
 
 ### Этап 6. Выключение серверных ИИ-стадий и режим clients-only
 
@@ -284,17 +402,20 @@ description обновляется, коммит проходит.
     server_fallback: false
   ```
 - `watcher_factory`/`engine_factory` при `ai_on_clients` не создают
-  LLMClient/EmbedClient (или создают только при `ai_fallback`), пулы
-  split/cluster/edit/generate/embed на сервере не запускаются; watcher только
-  создаёт AI-задачи и обрабатывает результаты.
+  серверные LLM-клиенты (только при `ai_fallback`), LLM-пулы
+  split/cluster/edit/generate на сервере не запускаются; watcher только
+  создаёт AI-задачи и обрабатывает результаты. `embed`-пул остаётся, но
+  его `EmbedClient` указывает только на локальный Ollama (127.0.0.1).
 - В дашборде: статус «AI: clients-only», список клиентов и их воркеров,
   предупреждение, если онлайн-клиентов с AI-воркерами нет.
 - Обновить документацию: wiki (раздел для разработчиков и пользователей),
   `FORK-CHANGELOG.md`, README, заметки по деплою.
 
-**Приёмка:** на сервере нет ни одного ИИ-вызова за прогон полного цикла
-(траектория → атомы → cluster → edit → desc_opt → canary → индексация);
-приложение работает при 0 клиентов без ошибок (задачи ждут в очереди).
+**Приёмка:** на сервере нет ни одного **внешнего** ИИ-вызова за прогон
+полного цикла (траектория → атомы → cluster → edit → desc_opt → canary →
+локальная индексация); LLM выключен/только аварийный, embeddings — локальный
+Ollama; приложение работает при 0 клиентов без ошибок (LLM-задачи ждут в
+очереди).
 
 ## 5. Изменения конфигов (сводно)
 
@@ -319,7 +440,18 @@ cluster_jobs:
   max_attempts: 3
 desc_opt_jobs: { enabled: true, lease_ttl_seconds: 1800, max_attempts: 2 }
 generate_jobs: { enabled: true, lease_ttl_seconds: 1800, max_attempts: 2 }
-embed_jobs: { enabled: true, lease_ttl_seconds: 300, fallback_after_seconds: 60 }
+
+# Embeddings остаются на сервере, но локально (Ollama, этап 5):
+embedding:
+  base_url: http://127.0.0.1:11434/v1
+  model: qwen3-embedding:0.6b
+  api_key: ollama
+  dim: 1024
+  api: openai
+  rate_limit: { max_inflight: 2 }
+agent_worker:
+  pools:
+    embed: { workers: 2 }
 ```
 
 Клиент (`~/.xskill/client.yaml`): см. §3.2 (общий `ai.llm`/`ai.rate_limit` и
@@ -332,7 +464,7 @@ embed_jobs: { enabled: true, lease_ttl_seconds: 300, fallback_after_seconds: 60 
 -- вариант A: единая таблица
 CREATE TABLE ai_jobs (
   job_id TEXT PRIMARY KEY,
-  type TEXT NOT NULL,              -- cluster|edit|desc_opt|generate|embed
+  type TEXT NOT NULL,              -- cluster|edit|desc_opt|generate
   subject_key TEXT NOT NULL,       -- skill_name | atom_id | user_id | query_hash
   state TEXT NOT NULL,             -- pending|leased|completed|failed|expired|stale
   base_version TEXT,               -- catalog_version | git sha | ...
@@ -371,9 +503,12 @@ CREATE INDEX ix_ai_jobs_claim ON ai_jobs(type, state, created_at);
 - **Безопасность**: клиент не может коммитить/менять состояние напрямую;
   валидация путей (никаких `..`/абсолютных), лимиты размера, frontmatter;
   доступ клиента только к разрешённым данным.
-- **«Сервер без ИИ»**: проверка логов/метрик — при `ai_on_clients` ни одного
-  `LLMClient`/`EmbedClient` на сервере (юнит-тест на конфиг/фабрику + grep
-  логов e2e).
+- **«Сервер без внешнего ИИ»**: при `ai_on_clients` на сервере нет LLMClient
+  генерации; EmbedClient указывает только на `127.0.0.1:11434` (юнит-тест на
+  конфиг/фабрику + grep логов e2e).
+- **Локальный embedding (этап 5)**: smoke `curl /v1/embeddings` (dim 1024),
+  latency на 100 текстах, пересчёт индексов после смены модели, откат на
+  LiteLLM по бэкапу конфига, проверка отсутствия OOM под Pentaho.
 
 ## 8. Риски и митигации
 
@@ -385,7 +520,10 @@ CREATE INDEX ix_ai_jobs_claim ON ai_jobs(type, state, created_at);
 | Рассинхрон каталога (cluster по старому каталогу) | `catalog_version` в job; устаревший результат → переотправка |
 | Медленный qwen4 / лимит сессий | общий `ai.rate_limit` на клиенте; пул `ai.workers` ограничен; таймауты и retry |
 | Долгий desc_opt (trigger_probe 60с/кейс) | отдельный job с lease/heartbeat; graduate ждёт с таймаутом → применяем текущий description, как сейчас |
-| Потеря query-эмбеддингов | короткий срок жизни embed-job + кэш + BM25 fallback |
+| Локальный Ollama не влезет в RAM (11 GiB, из них 4.9 — Pentaho) | MemoryMax=2G, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, embed workers 2, замер RSS/OOM; при нехватке — nomic-embed-text (261 MB) или fastembed/ONNX |
+| Смена embedding-модели ломает старые векторы (dim 768→1024) | полный пересчёт индексов (атомы/навыки/кэши) по плану §5.5, бэкап БД/конфига и откат на LiteLLM |
+| CPU-конкуренция с Pentaho/сервисами (8 vCPU) | `max_inflight: 2`, `embed.workers: 2`, Nice/CPUWeight для user-юнита, замер latency |
+| Качество русскоязычных эмбеддингов новой модели | A/B на 10–20 реальных запросах/атомах против текущих `embeddings`; запасной `bge-m3` |
 | Большие payload (атомы/траектории) | те же лимиты, что в edit-jobs (`max_atom_chars`), ссылки на API для чтения больших данных |
 | Утечка данных | клиент получает только необходимый минимум; существующие read-roots/политики приватности |
 
@@ -397,8 +535,10 @@ CREATE INDEX ix_ai_jobs_claim ON ai_jobs(type, state, created_at);
 3. **Этап 2** — edit v2 (graduate/батчи/jam) — ~2–3 дня.
 4. **Этап 3** — desc_opt/trigger_probe — ~1–2 дня.
 5. **Этап 4** — generate — ~1–2 дня.
-6. **Этап 5** — embeddings (индексация + query-канал) — ~2–3 дня.
-7. **Этап 6** — выключение серверных ИИ-пулов, документация, e2e — ~1 день.
+6. **Этап 5** — локальный embedding на dev-ws-v-08 (Ollama + qwen3-embedding:0.6b,
+   пересчёт индексов, откат) — ~0.5–1 день. Можно делать параллельно с
+   этапами 2–4.
+7. **Этап 6** — выключение серверных LLM-пулов, документация, e2e — ~1 день.
 
 Каждый этап — отдельный коммит(ы) в `feat/client-side-split` с записью в
 `FORK-CHANGELOG.md`, тестами и выкладкой с подъёмом версии. Переходный период:
