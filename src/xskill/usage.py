@@ -490,6 +490,7 @@ def render_stats(summary: dict, *, status: Optional[dict] = None,
         ("atom_router", "cluster-роутер"),
         ("atom_cluster_client", "Cluster (TCA)"),
         ("skill_edit_client", "SkillEditAgent"),
+        ("desc_opt_client", "desc_opt (trigger_probe)"),
     )
     client_rows = [
         (label, step, next((x for x in steps if x.get("step") == step), None))

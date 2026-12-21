@@ -53,6 +53,7 @@ from xskill.team.shared.protocol import (
     UploadRejection, UploadRequest, UploadResponse,
     ClusterJobCompleteRequest,
     ClusterJobFailRequest,
+    DescOptCatalogRequest,
 )
 from xskill.utils.sanitize import sanitize_trajectory_text
 
@@ -2257,4 +2258,59 @@ async def team_cluster_job_fail(
     if not ok:
         raise HTTPException(status_code=409, detail="job not leased by this client")
     return {"ok": True}
+
+
+# ── desc-opt: описание навыка оптимизируется на клиенте, embedding — на сервере ──
+
+def _desc_opt_config() -> dict:
+    try:
+        from xskill.api import app as app_mod
+        return (app_mod._config or {}).get("skill_opt") or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        return {}
+
+
+_desc_embed_lock = threading.Lock()
+_desc_embed_client = None
+
+
+def _desc_opt_embed_client():
+    global _desc_embed_client  # pylint: disable=global-statement
+    with _desc_embed_lock:
+        if _desc_embed_client is None:
+            from xskill.api import app as app_mod
+            from xskill.utils.llm import create_embed_client
+            _desc_embed_client = create_embed_client(app_mod._config or {})
+        return _desc_embed_client
+
+
+def _desc_opt_build_catalog(skill_name: str, query: str) -> list[dict]:
+    if _ctx.skill_dir is None:
+        return []
+    from xskill.skill.trigger_probe import build_probe_catalog
+    cfg = _desc_opt_config()
+    return build_probe_catalog(
+        str(query or "")[:2000], str(skill_name or ""),
+        skill_root=_ctx.skill_dir,
+        embed_client=_desc_opt_embed_client(),
+        max_skills=int(cfg.get("catalog_max_skills", 12)),
+        desc_cap=int(cfg.get("catalog_desc_cap", 256)),
+    )
+
+
+@router.post("/desc-opt/catalog")
+async def team_desc_opt_catalog(
+    req: DescOptCatalogRequest,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    """Decoy-каталог для query (embedding и skill_index остаются на сервере)."""
+    _auth(x_xskill_token, x_xskill_client)
+    try:
+        catalog = await run_in_threadpool(
+            _desc_opt_build_catalog, req.skill_name, req.query)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.warning("desc-opt catalog build failed", exc_info=True)
+        catalog = []
+    return {"catalog": catalog}
 

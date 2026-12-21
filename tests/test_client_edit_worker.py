@@ -281,3 +281,55 @@ def test_tick_graduate_mode_needs_no_llm(tmp_path):
     assert w.tick() is True
     assert http.calls[-1][0].endswith("/edit-jobs/j1/complete")
     assert "SKILL.md" in http.calls[-1][1]["files"]
+
+
+def test_edit_worker_desc_opt_runs_on_client_and_uses_server_catalog(tmp_path, monkeypatch):
+    job = _job()
+    job["skill_opt"] = {"enabled": True, "n_cases": 2}
+    http = _FakeHttp(job)
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
+                   http=http, headers_fn=lambda: {})
+    reply = json.dumps({"files": {"SKILL.md": "---\nname: fix-foo\ndescription: old\n---\n# fix-foo\n"},
+                        "message": "m"})
+    w._llm = _FakeLLM(reply)
+    catalog_calls = []
+
+    class _Http(_FakeHttp):
+        def post(self, path, headers=None, json=None):  # noqa: A002
+            if path.endswith("/desc-opt/catalog"):
+                catalog_calls.append(json)
+                return _Resp(200, {"catalog": [{"name": "other", "description": "d"}]})
+            return super().post(path, headers=headers, json=json)
+
+    http = _Http(job)
+    w.http = http
+
+    def fake_optimize(skill_dir, **kwargs):
+        provider = kwargs["catalog_provider"]
+        assert provider("clean csv") == [{"name": "other", "description": "d"}]
+        md = skill_dir / "SKILL.md"
+        md.write_text(md.read_text(encoding="utf-8").replace("description: old", "description: new desc"),
+                      encoding="utf-8")
+        return {"enabled": True, "best_description": "new desc", "n_llm_calls": 1}
+
+    monkeypatch.setattr("xskill.skill.description_opt.optimize_description", fake_optimize)
+    assert w.tick() is True
+    assert catalog_calls and catalog_calls[0]["skill_name"] == "fix-foo"
+    body = http.calls[-1][1]
+    assert "description: new desc" in body["files"]["SKILL.md"]
+
+
+def test_edit_worker_desc_opt_disabled_no_call(tmp_path, monkeypatch):
+    job = _job()
+    job["skill_opt"] = {"enabled": False}
+    http = _FakeHttp(job)
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
+                   http=http, headers_fn=lambda: {})
+    w._llm = _FakeLLM(json.dumps({"files": {"SKILL.md": "новый sk"}, "message": "m"}))
+
+    def boom(*a, **k):
+        raise AssertionError("desc_opt disabled → не должен вызываться")
+
+    monkeypatch.setattr("xskill.skill.description_opt.optimize_description", boom)
+    assert w.tick() is True
+    assert http.calls[-1][1]["files"] == {"SKILL.md": "новый sk"}

@@ -351,3 +351,36 @@ def test_cases_cached(tmp_path):
     )
     assert len(got) == 2
     assert budget.used == 0
+
+
+def test_catalog_provider_and_record_eval_false(tmp_path, monkeypatch):
+    """Клиентский режим desc_opt: decoy-каталог от сервера (callback), без
+    локального embedding и без записи trigger_eval в серверный registry."""
+    sd = tmp_path / "my-skill"
+    _write_skill(sd, "my-skill", "original desc")
+    specs = [
+        ("clean my csv file", True, "csv"),
+        ("deploy kubernetes cluster", False, "ops"),
+    ]
+    seen_queries = []
+
+    def provider(query):
+        seen_queries.append(query)
+        return [{"name": "other-skill", "description": "other desc"}]
+
+    def _no_record(*a, **k):
+        raise AssertionError("record_trigger_eval не должен вызываться")
+
+    monkeypatch.setattr("xskill.pipeline.registry.record_trigger_eval", _no_record)
+    out = DO.optimize_description(
+        sd,
+        llm=StubLLM(case_gen_response=_cases_json(specs)),
+        config={"skill_opt": {"n_cases": 2, "runs_per_case": 1,
+                              "max_iters": 0, "max_llm_calls": 10}},
+        agno_agent_factory=StubProbeFactory(
+            lambda q, d: "NONE"),
+        embed_client=_DummyEmbed(), skill_root=sd.parent,
+        catalog_provider=provider, record_eval=False,
+    )
+    assert out["enabled"] is True
+    assert sorted(seen_queries) == sorted(q for q, _s, _t in specs)

@@ -69,6 +69,8 @@ def optimize_description(
     agno_agent_factory: Any,
     embed_client: Any,
     skill_root: Path,
+    catalog_provider: Any = None,
+    record_eval: bool = True,
 ) -> dict:
     """优化 skill_dir/SKILL.md 的 frontmatter.description 触发准确率。
 
@@ -152,14 +154,21 @@ def optimize_description(
 
     # 诱饵清单按 query 预算一次（同 query 跨候选/跨轮复用，省 embedding）。
     # 每个 query 的竞争对手可不同——这正是"不同技能列表触发率不同"的来源。
-    catalog_by_query = {
-        c["query"]: build_probe_catalog(
-            c["query"], skill_name, skill_root=skill_root,
-            embed_client=embed_client, max_skills=catalog_max_skills,
-            desc_cap=catalog_desc_cap,
-        )
-        for c in cases
-    }
+    if catalog_provider is not None:
+        # Клиентский desc_opt: embedding остаётся на сервере, клиент получает
+        # готовый decoy-каталог через callback (REST /desc-opt/catalog).
+        catalog_by_query = {
+            c["query"]: catalog_provider(c["query"]) for c in cases
+        }
+    else:
+        catalog_by_query = {
+            c["query"]: build_probe_catalog(
+                c["query"], skill_name, skill_root=skill_root,
+                embed_client=embed_client, max_skills=catalog_max_skills,
+                desc_cap=catalog_desc_cap,
+            )
+            for c in cases
+        }
 
     # 无竞争模式显式标记：诱饵清单全空（索引缺失重建失败 / 全库只有本 skill）
     # 时分数没有竞争区分度——绝不许悄悄当正常分。catalog_size 随结果/registry/
@@ -285,17 +294,18 @@ def optimize_description(
 
     # 持久化离线探针触发率（看板用）。version_sha = 当前 main（本次写回将由随后
     # 的 commit 产新 sha，故此处记的是父版本/首版可空）。失败只 log 不阻断。
-    try:
-        from xskill.canary import main_sha as _main_sha
-        from xskill.pipeline.registry import record_trigger_eval
-        record_trigger_eval(
-            skill=skill_name, version_sha=_main_sha(skill_dir),
-            exp_id=exp_id, train_score=float(best["train_score"]),
-            test_score=float(best["test_score"] or 0.0),
-            n_cases=len(cases), catalog_size=avg_catalog,
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception("record_trigger_eval 失败（不阻断）: %s", skill_name)
+    if record_eval:
+        try:
+            from xskill.canary import main_sha as _main_sha
+            from xskill.pipeline.registry import record_trigger_eval
+            record_trigger_eval(
+                skill=skill_name, version_sha=_main_sha(skill_dir),
+                exp_id=exp_id, train_score=float(best["train_score"]),
+                test_score=float(best["test_score"] or 0.0),
+                n_cases=len(cases), catalog_size=avg_catalog,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("record_trigger_eval 失败（不阻断）: %s", skill_name)
 
     return {
         "enabled": True,

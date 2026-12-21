@@ -165,6 +165,11 @@ class ClusterJobCompleteRequest(BaseModel):
 class ClusterJobFailRequest(BaseModel):
     reason: str = ""
 
+class DescOptCatalogRequest(BaseModel):
+    """Запрос клиентского desc_opt: decoy-каталог для query (embedding на сервере)."""
+    skill_name: str
+    query: str
+
 
 class PushEditResponse(BaseModel):
     branch: str            # user-staging/<client_id>

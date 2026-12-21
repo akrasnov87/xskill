@@ -392,6 +392,7 @@ def _build_payload(
             "atoms": [],
             "total_candidates": 0,
             "batch_size": 0,
+            "skill_opt": dict((config or {}).get("skill_opt") or {}),
         }
         return payload, None, {}
     elif branch not in ("baby", "main"):
@@ -427,6 +428,7 @@ def _build_payload(
         "atoms": atoms,
         "total_candidates": len(all_candidates),
         "batch_size": len(norm_cands),
+        "skill_opt": dict((config or {}).get("skill_opt") or {}),
     }
     return payload, owner, owners
 

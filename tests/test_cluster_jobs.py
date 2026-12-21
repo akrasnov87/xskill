@@ -314,3 +314,15 @@ def test_cluster_jobs_snapshot_for_dashboard(monkeypatch):
     assert snap["active"][0]["client"] == "a-krasnov"
     assert snap["active"][0]["atoms_count"] == 3
     assert snap["by_client_completed"] == {"a-krasnov": 1}
+
+
+def test_api_desc_opt_catalog(api_client, monkeypatch):
+    client, skill_dir, traj_root, watch_dirs, store = api_client
+    hdr = _hdr(client)
+    monkeypatch.setattr(
+        server_api, "_desc_opt_build_catalog",
+        lambda skill, query: [{"name": "other-skill", "description": "d"}])
+    r = client.post("/api/v1/team/desc-opt/catalog", headers=hdr,
+                    json={"skill_name": "fix-foo", "query": "clean csv"})
+    assert r.status_code == 200
+    assert r.json()["catalog"] == [{"name": "other-skill", "description": "d"}]

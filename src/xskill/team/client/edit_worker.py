@@ -365,14 +365,88 @@ class EditWorker:
         "- JSON должен быть целиком закрыт: `}}\n"
     )
 
+    def _run_desc_opt(self, job: dict, files: dict) -> tuple[dict, Optional[dict]]:
+        """description optimization + trigger_probe на клиенте (этап 3).
+
+        Decoy-каталог для каждого query запрашивается у сервера
+        (``/api/v1/team/desc-opt/catalog``) — embedding и skill_index остаются
+        на сервере. Любая ошибка desc_opt не блокирует edit: возвращаем
+        исходные файлы (как серверный _run_description_optimization «失败只 log»).
+        """
+        opt = job.get("skill_opt") or {}
+        if not opt.get("enabled", False):
+            return files, None
+        llm = self._get_llm()
+        if llm is None:
+            return files, None
+        import tempfile
+        from pathlib import Path
+        from xskill.agents.agno_factory import make_default_factory
+        from xskill.skill.description_opt import optimize_description
+        from xskill.usage import use_step
+
+        llm_cfg = dict(self.cfg.get("llm") or {})
+        rl = self.cfg.get("rate_limit")
+        if rl:
+            llm_cfg["rate_limit"] = {**(llm_cfg.get("rate_limit") or {}), **rl}
+        llm_cfg.setdefault(
+            "request_timeout", float(self.cfg.get("request_timeout", 300.0)))
+        factory = make_default_factory({"llm": llm_cfg})
+        skill_name = str(job.get("skill_name") or "")
+
+        def _catalog_provider(query: str) -> list:
+            try:
+                resp = self.http.post(
+                    "/api/v1/team/desc-opt/catalog", headers=self._headers(),
+                    json={"skill_name": skill_name, "query": str(query)})
+                if resp.status_code == 200:
+                    return (resp.json() or {}).get("catalog") or []
+                logger.debug("desc-opt: catalog HTTP %s", resp.status_code)
+            except Exception:
+                logger.debug("desc-opt: catalog request failed", exc_info=True)
+            return []
+
+        with tempfile.TemporaryDirectory(prefix="xskill-desc-opt-") as td:
+            root = Path(td)
+            sdir = root / (skill_name or "skill")
+            for rel, content in (files or {}).items():
+                if not isinstance(rel, str) or not isinstance(content, str):
+                    continue
+                dest = sdir / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(content, encoding="utf-8")
+            try:
+                with use_step("desc_opt_client"):
+                    res = optimize_description(
+                        sdir, llm=llm, config={"skill_opt": opt},
+                        agno_agent_factory=factory, embed_client=None,
+                        skill_root=root, catalog_provider=_catalog_provider,
+                        record_eval=False)
+            except Exception as err:
+                logger.warning("edit-worker: desc-opt failed (%s): %s",
+                               skill_name, err)
+                return files, None
+            md = sdir / "SKILL.md"
+            if md.is_file():
+                new_files = dict(files or {})
+                new_files["SKILL.md"] = md.read_text(encoding="utf-8")
+                logger.info(
+                    "edit-worker: desc-opt %s: best_desc=%r calls=%s",
+                    skill_name, str(res.get("best_description") or "")[:60],
+                    res.get("n_llm_calls"))
+                return new_files, res
+        return files, None
+
     def _run_job(self, job: dict) -> tuple[dict, str]:
         mode = str(job.get("mode") or "edit")
         if mode == "graduate":
-            # graduate baby→main: LLM не нужен — возвращаем файлы как есть,
-            # сервер выполнит git-переименование ветки (этап 2 all-ai).
+            # graduate baby→main: LLM не нужен (если desc_opt не включён) —
+            # возвращаем файлы как есть, сервер выполнит git-переименование.
             files = dict(job.get("files") or {})
             if not files.get("SKILL.md"):
                 raise RuntimeError("graduate: в задаче нет SKILL.md")
+            if (job.get("skill_opt") or {}).get("enabled", False):
+                files, _desc = self._run_desc_opt(job, files)
             return files, (
                 f"graduate {job.get('skill_name')} baby→main (client job)")
         llm = self._get_llm()
@@ -401,6 +475,7 @@ class EditWorker:
                     continue
                 raise RuntimeError(last_err)
             message = str(data.get("message") or "").strip()[:200]
+            files, _desc = self._run_desc_opt(job, files)
             return files, message
         raise RuntimeError(last_err)
 
