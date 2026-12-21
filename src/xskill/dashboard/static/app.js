@@ -2146,7 +2146,14 @@ function mySourceBadge(s, withDetail) {
   else if (src === 'upload') b = `<span class="src-badge src-upload">загружено</span>`;
   if (src === 'native' && s.producer) {
     b += ` <span class="text-[10px] text-slate-500 dark:text-slate-400">Основной автор <b class="font-medium text-slate-700 dark:text-slate-200">${esc(s.producer)}</b></span>`;
-    if (withDetail && s.producer_trajs != null) b += ` <span class="src-path">${s.producer_trajs} траекторий</span>`;
+    if (withDetail && s.producer_trajs != null) {
+      const n = Number(s.producer_trajs) || 0;
+      const mod10 = n % 10, mod100 = n % 100;
+      const word = (mod10 === 1 && mod100 !== 11) ? 'траектория'
+        : ((mod10 >= 2 && mod10 <= 4) && !(mod100 >= 12 && mod100 <= 14)) ? 'траектории'
+        : 'траекторий';
+      b += ` <span class="text-[10px] text-slate-500 dark:text-slate-400">· ${n} ${word}</span>`;
+    }
   } else if (withDetail) {
     if (s.source_path) b += ` <span class="src-path">${esc(s.source_path)}</span>`;
   }
