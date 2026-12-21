@@ -179,27 +179,37 @@ class EditWorker:
         self.poll_interval = float(edit_cfg.get("poll_interval", DEFAULT_POLL_INTERVAL))
         self.max_atoms = int(edit_cfg.get("max_atoms") or DEFAULT_MAX_ATOMS)
         self.atom_chars = int(edit_cfg.get("atom_chars") or DEFAULT_ATOM_CHARS)
+        # Число параллельных edit-исполнителей (каждый: claim → LLM → complete).
+        # Ограничение одновременных LLM-запросов всё равно задаёт rate_limit.
+        self.workers = max(1, int(edit_cfg.get("workers") or 1))
         self._llm = None
+        self._llm_lock = threading.Lock()
+        self._release_lock = threading.Lock()
         self._stop = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self._threads: list[threading.Thread] = []
         self._released = False
 
     # ── lifecycle ────────────────────────────────────────────────
 
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
+        if any(t.is_alive() for t in self._threads):
             return
-        self._thread = threading.Thread(
-            target=self._loop, name="xskill-client-edit", daemon=True)
-        self._thread.start()
-        logger.info("edit-worker: запущен (model=%s, poll=%.0fs)",
-                    (self.cfg.get("llm") or {}).get("model"), self.poll_interval)
+        self._threads = [
+            threading.Thread(target=self._loop,
+                             name=f"xskill-client-edit-{i}", daemon=True)
+            for i in range(self.workers)
+        ]
+        for t in self._threads:
+            t.start()
+        logger.info("edit-worker: запущен (model=%s, poll=%.0fs, workers=%d)",
+                    (self.cfg.get("llm") or {}).get("model"),
+                    self.poll_interval, self.workers)
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=timeout)
-            self._thread = None
+        for t in self._threads:
+            t.join(timeout=timeout)
+        self._threads = []
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -219,27 +229,32 @@ class EditWorker:
         """
         if self._released:
             return
-        try:
-            resp = self.http.post("/api/v1/team/edit-jobs/release",
-                                  headers=self._headers())
-            if getattr(resp, "status_code", 200) == 200:
-                self._released = True
-        except Exception:
-            logger.debug("edit-worker: release не прошёл", exc_info=True)
+        with self._release_lock:
+            if self._released:
+                return
+            try:
+                resp = self.http.post("/api/v1/team/edit-jobs/release",
+                                      headers=self._headers())
+                if getattr(resp, "status_code", 200) == 200:
+                    self._released = True
+            except Exception:
+                logger.debug("edit-worker: release не прошёл", exc_info=True)
 
     # ── LLM ──────────────────────────────────────────────────────
 
     def _get_llm(self):
         if self._llm is None:
-            from xskill.utils.llm import create_llm_client
-            llm = dict(self.cfg.get("llm") or {})
-            rl = self.cfg.get("rate_limit")
-            if rl:
-                llm["rate_limit"] = {**(llm.get("rate_limit") or {}), **rl}
-            # qwen4 reasoning на edit-промпте думает минуты — дефолтных 60с мало
-            llm.setdefault("request_timeout",
-                           float(self.cfg.get("request_timeout", 600.0)))
-            self._llm = create_llm_client({"llm": llm})
+            with self._llm_lock:
+                if self._llm is None:
+                    from xskill.utils.llm import create_llm_client
+                    llm = dict(self.cfg.get("llm") or {})
+                    rl = self.cfg.get("rate_limit")
+                    if rl:
+                        llm["rate_limit"] = {**(llm.get("rate_limit") or {}), **rl}
+                    # qwen4 reasoning на edit-промпте думает минуты — дефолтных 60с мало
+                    llm.setdefault("request_timeout",
+                                   float(self.cfg.get("request_timeout", 600.0)))
+                    self._llm = create_llm_client({"llm": llm})
         return self._llm
 
     # ── tick ─────────────────────────────────────────────────────

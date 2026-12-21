@@ -210,3 +210,60 @@ def test_release_retries_until_server_ready(tmp_path):
     w._release_once()
     assert sum(1 for c in h.calls if c.endswith("/release")) == 3  # 2 fail + 1 ok
     assert w._released is True
+
+
+def test_edit_worker_parallel_workers(tmp_path):
+    """edit.workers=2 запускает 2 потока-исполнителя и обрабатывает 2 задачи
+    параллельно (каждая занимает свой поток)."""
+    import threading as _th, time as _time
+    from xskill.team.client.edit_worker import EditWorker
+
+    jobs = [
+        {"job_id": f"j{i}", "skill_name": f"s{i}", "branch": "baby",
+         "files": {"SKILL.md": "---\nname: s\ndescription: d\n---\n"},
+         "candidates": [], "atoms": []}
+        for i in range(2)
+    ]
+    lock = _th.Lock()
+    completed = []
+    active = {"n": 0, "max": 0}
+
+    class _Http:
+        def __init__(self):
+            self.calls = []
+
+        def post(self, path, headers=None, json=None):  # noqa: A002
+            self.calls.append((path, json))
+            if path.endswith("/release"):
+                return _Resp(200, {"released": 0})
+            if path.endswith("/claim"):
+                with lock:
+                    job = jobs.pop(0) if jobs else None
+                return _Resp(200, {"job": job})
+            if path.endswith("/complete"):
+                with lock:
+                    completed.append(json)
+                return _Resp(200, {"ok": True})
+            return _Resp(200, {"ok": True})
+
+    class _SlowLLM:
+        def chat(self, prompt, system=""):
+            with lock:
+                active["n"] += 1
+                active["max"] = max(active["max"], active["n"])
+            _time.sleep(0.25)
+            with lock:
+                active["n"] -= 1
+            return json.dumps({"files": {"SKILL.md": "ok"}, "message": "m"})
+
+    http = _Http()
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"},
+                              "workers": 2, "poll_interval": 0.05},
+                   http=http, headers_fn=lambda: {})
+    w._llm = _SlowLLM()
+    assert w.workers == 2
+    w.start()
+    _time.sleep(0.8)
+    w.stop()
+    assert len(completed) == 2
+    assert active["max"] == 2, f"задачи не шли параллельно: max={active['max']}"
