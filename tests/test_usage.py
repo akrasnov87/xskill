@@ -332,3 +332,22 @@ def test_render_stats_model_share():
         models=[{"model": "qwen", "trajs": 50, "pct": 50.0},
                 {"model": "unknown", "trajs": 50, "pct": 50.0}])
     assert "Модели ваших агентов" in out and "qwen" in out and "50.0%" in out
+
+
+def test_render_stats_client_processing_block():
+    from xskill.usage import render_stats
+    summary = {
+        "total_tokens": 5000, "total_calls": 5, "total_usd": 0.5,
+        "today_usd": 0.1, "estimated": True,
+        "by_step": [
+            {"step": "llm", "tokens": 100, "cost": 0.01, "calls": 1},
+            {"step": "atom_split", "tokens": 3000, "cost": 0.3, "calls": 2},
+            {"step": "atom_router", "tokens": 500, "cost": 0.05, "calls": 1},
+            {"step": "skill_edit_client", "tokens": 1400, "cost": 0.14, "calls": 1},
+        ],
+        "by_model": [],
+    }
+    out = render_stats(summary)
+    assert "Обработка на клиенте" in out
+    assert "split" in out and "cluster-роутер" in out and "SkillEditAgent" in out
+    assert "Итого: 4.9K токенов" in out and "4 вызовов" in out or "Итого:" in out

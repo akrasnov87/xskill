@@ -484,6 +484,30 @@ def render_stats(summary: dict, *, status: Optional[dict] = None,
             bar = "█" * int(round((s["cost"] or 0) / mx * 14))
             lines.append(f"       {s['step']:<13}{bar:<14}  "
                          f"{_fmt_tokens(s['tokens'] or 0):>7}  ${s['cost'] or 0:.4f}")
+    # ── клиентская обработка (шаги, перенесённые с сервера на клиент)──
+    client_steps = (
+        ("atom_split", "split"),
+        ("atom_router", "cluster-роутер"),
+        ("skill_edit_client", "SkillEditAgent"),
+    )
+    client_rows = [
+        (label, step, next((x for x in steps if x.get("step") == step), None))
+        for step, label in client_steps
+    ]
+    client_rows = [(l, st, row) for l, st, row in client_rows if row]
+    if client_rows:
+        lines.append(bar_line)
+        lines.append("  🧠 Обработка на клиенте (раньше выполнял сервер)")
+        c_tokens = c_cost = c_calls = 0
+        for label, _step, row in client_rows:
+            toks = int(row.get("tokens") or 0)
+            cost = float(row.get("cost") or 0)
+            calls = int(row.get("calls") or 0)
+            c_tokens += toks; c_cost += cost; c_calls += calls
+            lines.append(f"     {label:<18}{_fmt_tokens(toks):>8}  "
+                         f"${cost:.4f}  ({calls} вызовов)")
+        lines.append(f"     Итого: {_fmt_tokens(c_tokens)} токенов · "
+                     f"${c_cost:.4f} · {c_calls} вызовов")
     lines.append(bar_line)
 
     # ── 用户 agent 模型占比(轨迹来源)──
