@@ -246,3 +246,65 @@ def test_load_atoms_dto_fields(splitter):
     assert [d.atom_id for d in dtos] == ["atom_traj_d_0001", "atom_traj_d_0002"]
     assert all(d.raw_segment == "" for d in dtos)   # сервер дорисует сам
     assert dtos[0].ux_score == 7 and dtos[1].ux_score is None
+
+# ── client-side cluster v1: routing proposals ─────────────────────
+
+def test_parse_proposals_json_variants():
+    from xskill.team.client.splitter import _parse_proposals_json
+    d = _parse_proposals_json('```json\n{"a": [{"skill_name": "s", "weightscore": 7}]}\n```')
+    assert d["a"][0]["skill_name"] == "s"
+    assert _parse_proposals_json("не json") == {}
+    assert _parse_proposals_json("") == {}
+    d2 = _parse_proposals_json('вот ответ: {"a": []} спасибо')
+    assert d2 == {"a": []}
+
+
+def test_update_catalog_writes_file(splitter):
+    splitter.update_catalog("- fix-foo[main]: описание")
+    p = splitter._catalog_path()
+    assert p.is_file() and "fix-foo" in p.read_text(encoding="utf-8")
+    splitter.update_catalog("")   # пустой не затирает
+    assert "fix-foo" in p.read_text(encoding="utf-8")
+
+
+class _FakeRouterLLM:
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    def chat(self, prompt, system=""):
+        self.calls.append(prompt)
+        return self.reply
+
+
+def test_propose_routing_and_dto_attachment(splitter, monkeypatch):
+    from xskill.pipeline.atom import AtomTask, AtomTaskStore
+    store = AtomTaskStore(splitter.mirror_root)
+    store.save_many([AtomTask(
+        atom_id="atom_traj_r_0001", traj_id="traj_r",
+        offset_start=1, offset_end=3, intent="настроить деплой",
+        summary="сделал", raw_segment="текст")])
+    splitter.save_state(SplitState(traj_id="traj_r", status="done",
+                                   content_sha256="sha1"))
+    splitter.update_catalog("- fix-foo[main]: описание навыка")
+    fake = _FakeRouterLLM(
+        '{"atom_traj_r_0001": [{"skill_name": "fix-foo", "weightscore": 9, "note": "ok"}]}')
+    monkeypatch.setattr(splitter, "_get_router_llm", lambda: fake)
+
+    n = splitter._propose_routing("traj_r", store.list_by_traj("traj_r"))
+    assert n == 1 and fake.calls and "fix-foo" in fake.calls[0]
+    kind, atoms = splitter.route("traj_r", "sha1")
+    assert kind == "ready"
+    assert atoms[0].routing_proposals[0].skill_name == "fix-foo"
+    assert atoms[0].routing_proposals[0].weightscore == 9
+
+
+def test_propose_routing_no_catalog_skips(splitter):
+    from xskill.pipeline.atom import AtomTask, AtomTaskStore
+    store = AtomTaskStore(splitter.mirror_root)
+    store.save_many([AtomTask(
+        atom_id="atom_traj_n_0001", traj_id="traj_n",
+        offset_start=1, offset_end=2, intent="i", summary="s")])
+    # каталог не загружен → 0 предложений, без LLM-вызова
+    assert splitter._propose_routing("traj_n", store.list_by_traj("traj_n")) == 0
+    assert not splitter._proposals_path("traj_n").exists()

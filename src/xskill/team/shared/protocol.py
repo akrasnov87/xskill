@@ -51,6 +51,21 @@ class RegisterResponse(BaseModel):
     privacy_mode: str | None = None
 
 
+class RoutingProposal(BaseModel):
+    """Клиентское предложение маршрутизации атома (client-side cluster v1).
+
+    Клиент после локального split'а прогоняет лёгкий LLM-роутер по каталогу
+    существующих скиллов (catalog_block из /sync) и присылает предложения
+    «атом → навык → weightscore». Сервер валидирует (навык существует,
+    weightscore 1..10) и применяет к .candidates.yml; невалидные предложения
+    игнорируются, атом без валидных предложений уходит в серверный TCA (fallback).
+    Создание новых навыков — только серверный TCA.
+    """
+    skill_name: str
+    weightscore: int = 0   # валидируется на сервере (1..10), не 422
+    note: str = ""
+
+
 class AtomDTO(BaseModel):
     """客户端随轨迹上传的原子（client-side split）。
 
@@ -75,6 +90,7 @@ class AtomDTO(BaseModel):
     post_atom_id: str | None = None
     context_prefix: str = ""
     raw_segment: str = ""
+    routing_proposals: list[RoutingProposal] = Field(default_factory=list)
 
 
 class UploadTrajectory(BaseModel):
@@ -125,6 +141,9 @@ class SyncResponse(BaseModel):
     server_slots: int | None = None
     # 每轮 sync 带回，server 改模式后 client 下一轮生效，无需重新 connect。
     privacy_mode: str | None = None
+    # Каталог скиллов (тот же блок, что видит серверный TaskClusterAgent) —
+    # для client-side routing proposals. Пусто — клиент не делает предложений.
+    catalog_block: str = ""
 
 
 class PushEditResponse(BaseModel):

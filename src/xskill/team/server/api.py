@@ -742,7 +742,7 @@ async def team_upload(
         if t.atoms:
             from xskill.team.server.atom_import import import_client_atoms
             try:
-                n_imported, covered_eof = import_client_atoms(
+                imported_atoms, covered_eof = import_client_atoms(
                     sessions_dir=sessions_dir,
                     traj_id=t.traj_id,
                     model=t.model or "",
@@ -751,8 +751,29 @@ async def team_upload(
                 )
                 logger.info(
                     "client-split: traj=%s imported=%d covered_eof=%s",
-                    t.traj_id, n_imported, covered_eof,
+                    t.traj_id, len(imported_atoms), covered_eof,
                 )
+                # client-side cluster v1: применяем routing proposals (атомы
+                # с предложениями помечаются clustered и не идут в серверный TCA)
+                proposals_by_atom = {
+                    d.atom_id: [(p.skill_name, p.weightscore, p.note)
+                                for p in d.routing_proposals]
+                    for d in t.atoms if d.routing_proposals
+                }
+                if proposals_by_atom and imported_atoms:
+                    from xskill.team.server.routing_import import (
+                        apply_routing_proposals,
+                    )
+                    routed = apply_routing_proposals(
+                        skill_dir=_ctx.skill_dir,
+                        sessions_dir=sessions_dir,
+                        imported_atoms=imported_atoms,
+                        proposals_by_atom=proposals_by_atom,
+                    )
+                    logger.info(
+                        "client-cluster: traj=%s routed=%d/%d",
+                        t.traj_id, routed, len(imported_atoms),
+                    )
             except Exception:
                 logger.warning(
                     "client-split: traj=%s atoms rejected — "
@@ -822,6 +843,37 @@ async def team_ingest_db(
                 client_id, safe_name, summary["bridged"])
     return {"client_id": client_id, "saved": str(dest),
             "bridged": summary["bridged"]}
+
+
+_CATALOG_BLOCK_CACHE: dict = {"ts": 0.0, "block": ""}
+_CATALOG_BLOCK_LOCK = threading.Lock()
+_CATALOG_BLOCK_TTL = 30.0
+
+
+def _sync_catalog_block() -> str:
+    """Каталог навыков для client-side routing proposals (TTL-кэш 30с).
+
+    Тот же проформатированный блок, что получает серверный
+    TaskClusterAgent (build_skill_catalog_block): name[state]: desc.
+    Ошибка сборки не ломает sync — просто пустой блок (клиент не шлёт
+    предложений, работает серверный TCA).
+    """
+    if _ctx.skill_dir is None:
+        return ""
+    now = time.monotonic()
+    with _CATALOG_BLOCK_LOCK:
+        if now - _CATALOG_BLOCK_CACHE["ts"] < _CATALOG_BLOCK_TTL:
+            return _CATALOG_BLOCK_CACHE["block"]
+    try:
+        from xskill.agents.task_cluster_agent import build_skill_catalog_block
+        block = build_skill_catalog_block(_ctx.skill_dir, 25000)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.warning("sync catalog_block build failed", exc_info=True)
+        return ""
+    with _CATALOG_BLOCK_LOCK:
+        _CATALOG_BLOCK_CACHE["ts"] = time.monotonic()
+        _CATALOG_BLOCK_CACHE["block"] = block
+    return block
 
 
 def team_sync(
@@ -904,6 +956,10 @@ def team_sync(
             logger.warning("profile refresh request failed for %s", client_id,
                            exc_info=True)
     resp.privacy_mode = _live_privacy_mode()
+    # Каталог навыков для client-side routing proposals (тот же блок, что видит
+    # серверный TaskClusterAgent). TTL-кэш 30с, чтобы не сканировать skill_dir
+    # на каждый sync каждого клиента.
+    resp.catalog_block = _sync_catalog_block()
     return resp.model_dump()
 
 

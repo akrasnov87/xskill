@@ -257,6 +257,8 @@ class TeamClient:
         if resp.status_code != 200:
             raise RuntimeError(f"sync failed: HTTP {resp.status_code} — {resp.text}")
         manifest = SyncResponse.model_validate(resp.json())
+        if self.splitter is not None and manifest.catalog_block:
+            self.splitter.update_catalog(manifest.catalog_block)
         if (manifest.privacy_mode in SERVER_MODES
                 and manifest.privacy_mode != self.state.server_privacy_mode):
             try:

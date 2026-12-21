@@ -220,7 +220,7 @@ def import_client_atoms(
     атомы ВСЁ РАВНО сбрасываются (они устарели относительно нового контента),
     а вызывающий получает исключение и уходит на серверный split (fallback).
 
-    Возвращает (импортировано_атомов, покрыт_ли_EOF).
+    Возвращает (список AtomTask, покрыт_ли_EOF).
     """
     store = AtomTaskStore(sessions_dir)
     try:
@@ -233,4 +233,4 @@ def import_client_atoms(
     if len(paths) != len(validated):
         raise AtomImportError(
             f"save_many сохранил {len(paths)} из {len(validated)} атомов")
-    return len(validated), covered_eof
+    return validated, covered_eof

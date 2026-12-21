@@ -126,6 +126,7 @@ class ClientSplitter:
             split_cfg.get("max_workers",
                           DEFAULT_MAX_WORKERS if max_workers is None else max_workers))
         self._factory_cache = None
+        self._router_llm_cache = None
         self._q: "queue.Queue[Optional[tuple]]" = queue.Queue()
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
@@ -155,6 +156,37 @@ class ClientSplitter:
 
     def _state_path(self, traj_id: str) -> Path:
         return self.state_dir / f"{_safe(traj_id)}.json"
+
+    def _proposals_path(self, traj_id: str) -> Path:
+        return self.state_dir / f"{_safe(traj_id)}.proposals.json"
+
+    def _catalog_path(self) -> Path:
+        return self.mirror_root / "_catalog_block.txt"
+
+    def update_catalog(self, block: str) -> None:
+        """Сохранить присланный сервером catalog_block (из /sync) для роутера."""
+        block = block or ""
+        if not block.strip():
+            return
+        p = self._catalog_path()
+        try:
+            if p.is_file() and p.read_text(encoding="utf-8") == block:
+                return
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(block, encoding="utf-8")
+            tmp.replace(p)
+        except OSError:
+            logger.warning("client-split: не удалось сохранить каталог", exc_info=True)
+
+    def load_proposals(self, traj_id: str) -> dict:
+        p = self._proposals_path(traj_id)
+        if not p.is_file():
+            return {}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
 
     def load_state(self, traj_id: str) -> Optional[SplitState]:
         p = self._state_path(traj_id)
@@ -189,6 +221,97 @@ class ClientSplitter:
                 llm["rate_limit"] = {**(llm.get("rate_limit") or {}), **rl}
             self._factory_cache = make_default_factory({"llm": llm}, stage="split")
         return self._factory_cache
+
+    # ── client-side cluster v1: routing proposals ────────────────
+
+    ROUTER_SYSTEM = (
+        "Ты — маршрутизатор атомов навыков. Отвечай строго валидным JSON, "
+        "без пояснений и без обрамления ```."
+    )
+    ROUTER_PROMPT = """Каталог СУЩЕСТВУЮЩИХ навыков (используй ТОЛЬКО имена из списка):
+{catalog}
+
+Атомы траектории для маршрутизации:
+{atoms}
+
+Для КАЖДОГО атома верни список навыков из каталога, которым этот атом реально
+полезен как материал для улучшения навыка, с весом 1-10 (10 = прямое попадание).
+Только реально подходящие навыки; если ни один не подходит — пустой список
+(новую тему создаст сервер).
+Ответ — строго JSON-объект:
+{{"<atom_id>": [{{"skill_name": "<имя из каталога>", "weightscore": 8, "note": "кратко"}}]}}
+"""
+
+    def _get_router_llm(self):
+        if self._router_llm_cache is None:
+            from xskill.utils.llm import create_llm_client
+            llm = dict(self.cfg.get("llm") or {})
+            rl = self.cfg.get("rate_limit")
+            if rl:
+                llm["rate_limit"] = {**(llm.get("rate_limit") or {}), **rl}
+            self._router_llm_cache = create_llm_client({"llm": llm})
+        return self._router_llm_cache
+
+    def _propose_routing(self, traj_id: str, atoms: list) -> int:
+        """Прогнать лёгкий LLM-роутер по каталогу; сохранить proposals-файл."""
+        p = self._catalog_path()
+        block = ""
+        if p.is_file():
+            try:
+                block = p.read_text(encoding="utf-8")
+            except OSError:
+                block = ""
+        if not block.strip() or not atoms:
+            return 0
+        llm = self._get_router_llm()
+        if llm is None:
+            return 0
+        lines = []
+        for a in atoms:
+            excerpt = (a.raw_segment or "").strip().replace("\n", " ")[:1200]
+            lines.append(
+                f"- atom_id={a.atom_id}\n"
+                f"  intent: {a.intent}\n"
+                f"  summary: {a.summary}\n"
+                f"  tags: {', '.join(a.tags or [])}\n"
+                f"  фрагмент: {excerpt}\n"
+            )
+        prompt = self.ROUTER_PROMPT.format(
+            catalog=block, atoms="\n".join(lines))
+        try:
+            raw = llm.chat(prompt, system=self.ROUTER_SYSTEM)
+        except Exception:
+            logger.warning("client-cluster: LLM-роутер упал %s", traj_id,
+                           exc_info=True)
+            return 0
+        parsed = _parse_proposals_json(raw)
+        known = {a.atom_id for a in atoms}
+        out: dict[str, list[dict]] = {}
+        for aid, items in parsed.items():
+            if aid not in known or not isinstance(items, list):
+                continue
+            clean = []
+            for it in items[:3]:
+                if not isinstance(it, dict):
+                    continue
+                name = str(it.get("skill_name") or "").strip()
+                if not name:
+                    continue
+                try:
+                    ws = int(it.get("weightscore") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if not 1 <= ws <= 10:
+                    continue
+                clean.append({
+                    "skill_name": name, "weightscore": ws,
+                    "note": str(it.get("note") or "")[:200],
+                })
+            if clean:
+                out[aid] = clean
+        tmp = self._proposals_path(traj_id)
+        tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        return sum(len(v) for v in out.values())
 
     # ── маршрутизация для collect_and_upload ─────────────────────
 
@@ -317,6 +440,16 @@ class ClientSplitter:
             dt = time.monotonic() - t0
 
         all_atoms = store.list_by_traj(traj_id)
+        # client-side cluster v1: предложения маршрутизации (best-effort —
+        # ошибка роутера не блокирует split; атомы уйдут в серверный TCA)
+        try:
+            n_props = self._propose_routing(traj_id, all_atoms)
+            if n_props:
+                logger.info("client-cluster: %s — предложений: %d",
+                            traj_id, n_props)
+        except Exception:
+            logger.warning("client-cluster: proposals не посчитаны %s",
+                           traj_id, exc_info=True)
         st.status = "done"
         st.content_sha256 = content_sha
         st.last_offset = store.last_offset(traj_id)
@@ -359,6 +492,7 @@ class ClientSplitter:
             atoms = store.list_by_traj(traj_id)
             if not atoms:
                 return None
+            proposals = self.load_proposals(traj_id)
             return [
                 AtomDTO(
                     atom_id=a.atom_id,
@@ -374,6 +508,7 @@ class ClientSplitter:
                     post_atom_id=a.post_atom_id,
                     context_prefix=a.context_prefix,
                     raw_segment="",
+                    routing_proposals=proposals.get(a.atom_id, []) or [],
                 )
                 for a in atoms
             ]
@@ -381,6 +516,27 @@ class ClientSplitter:
             logger.warning("client-split: не удалось собрать атомы %s",
                            traj_id, exc_info=True)
             return None
+
+
+def _parse_proposals_json(raw: str) -> dict:
+    """Достать JSON-объект из ответа LLM (срезать ```-обёртки/текст вокруг)."""
+    if not raw:
+        return {}
+    t = raw.strip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[1] if "\n" in t else t
+        if t.rstrip().endswith("```"):
+            t = t.rstrip()[:-3]
+        t = t.strip()
+    start = t.find("{")
+    end = t.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        data = json.loads(t[start:end + 1])
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        return {}
 
 
 def _safe(traj_id: str) -> str:

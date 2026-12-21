@@ -285,3 +285,74 @@ def test_validate_rejects_oversize_fields():
     dto = AtomDTO(**_atom(TRAJ_ID, 1, 1, 2, intent="д" * (MAX_INTENT_LEN + 1)))
     with pytest.raises(AtomImportError):
         validate_atoms(TRAJ_ID, "m", [dto], "a\nb\n")
+
+# ── client-side cluster v1: routing proposals ─────────────────────
+
+def _with_proposals(traj_id, seq, start, end, props, **over):
+    a = _atom(traj_id, seq, start, end, **over)
+    a["routing_proposals"] = props
+    return a
+
+
+def test_valid_routing_proposal_applied(client, tmp_path, monkeypatch):
+    """Предложение «атом→навык» пишется в .candidates.yml; атом clustered."""
+    from xskill.skill import candidates as C
+    monkeypatch.setattr("xskill.pipeline.registry.record_atom_adoption",
+                        lambda **kw: None)
+    hdr = _register(client)
+    props = [{"skill_name": "fix-foo", "weightscore": 8, "note": "подходит"}]
+    body = {"trajectories": [{
+        "traj_id": TRAJ_ID, "content": CONTENT_3LINES, "sha256": _sha(CONTENT_3LINES),
+        "atoms": [_with_proposals(TRAJ_ID, 1, 1, 4, props)],
+    }]}
+    r = client.post("/api/v1/team/upload", headers=hdr, json=body)
+    assert r.status_code == 200
+    # кандидат записан
+    data = C.load_candidates(tmp_path / "skill" / "fix-foo")
+    ids = [c["atom_id"] for c in data.get("candidates", [])]
+    assert f"atom_{TRAJ_ID}_0001" in ids
+    # атом помечен consumed (clustered=True) → серверный TCA его пропустит
+    sess = _sessions(tmp_path, hdr["X-Xskill-Client"])
+    atom = json.loads((sess / TRAJ_ID / "tasks" / f"atom_{TRAJ_ID}_0001.json")
+                      .read_text(encoding="utf-8"))
+    assert atom["clustered"] is True
+
+
+def test_unknown_skill_proposal_ignored_atom_not_consumed(client, tmp_path):
+    """Предложение неизвестного навыка отбрасывается; атом остаётся
+    unconsumed (fallback — серверный TCA)."""
+    hdr = _register(client)
+    props = [{"skill_name": "nonexistent-skill", "weightscore": 8}]
+    body = {"trajectories": [{
+        "traj_id": TRAJ_ID, "content": CONTENT_3LINES, "sha256": _sha(CONTENT_3LINES),
+        "atoms": [_with_proposals(TRAJ_ID, 1, 1, 4, props)],
+    }]}
+    r = client.post("/api/v1/team/upload", headers=hdr, json=body)
+    assert r.status_code == 200
+    sess = _sessions(tmp_path, hdr["X-Xskill-Client"])
+    atom = json.loads((sess / TRAJ_ID / "tasks" / f"atom_{TRAJ_ID}_0001.json")
+                      .read_text(encoding="utf-8"))
+    assert atom["clustered"] is False
+
+
+def test_bad_weightscore_proposal_ignored(client, tmp_path):
+    hdr = _register(client)
+    props = [{"skill_name": "fix-foo", "weightscore": 0}]
+    body = {"trajectories": [{
+        "traj_id": TRAJ_ID, "content": CONTENT_3LINES, "sha256": _sha(CONTENT_3LINES),
+        "atoms": [_with_proposals(TRAJ_ID, 1, 1, 4, props)],
+    }]}
+    r = client.post("/api/v1/team/upload", headers=hdr, json=body)
+    assert r.status_code == 200
+    sess = _sessions(tmp_path, hdr["X-Xskill-Client"])
+    atom = json.loads((sess / TRAJ_ID / "tasks" / f"atom_{TRAJ_ID}_0001.json")
+                      .read_text(encoding="utf-8"))
+    assert atom["clustered"] is False
+
+
+def test_sync_returns_catalog_block(client):
+    hdr = _register(client)
+    r = client.get("/api/v1/team/sync", headers=hdr)
+    assert r.status_code == 200
+    block = r.json().get("catalog_block", "")
+    assert "fix-foo" in block          # каталог содержит навык-фикстуру
