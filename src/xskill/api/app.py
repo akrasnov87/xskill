@@ -1124,10 +1124,18 @@ def create_app(home_root: Path | str | None = None,
 
         llm = create_llm_client(_config)
         if llm is None:
-            raise RuntimeError(
-                "LLM client could not be created — check ~/.xskill/config.yaml: "
-                "llm.base_url / llm.model / llm.api_key must all be valid"
+            # clients-only team server: LLM-стадии выполняются на клиентах,
+            # llm-секции в конфиге нет — это штатный режим. Если llm задан
+            # (или это standalone-сервер) — ошибка конфигурации fail-loud.
+            _llm_cfg = _config.get("llm") or {}
+            _llm_configured = bool(
+                _llm_cfg.get("base_url") or _llm_cfg.get("model")
             )
+            if not (team_server and not _llm_configured):
+                raise RuntimeError(
+                    "LLM client could not be created — check ~/.xskill/config.yaml: "
+                    "llm.base_url / llm.model / llm.api_key must all be valid"
+                )
         # 构造即校验(fail-loud):api 进程本身不 embed,实际 embed 在 watcher/profile
         # 子进程各自构造;这里仅确认配置可用,配错早报错。
         create_embed_client(_config)
@@ -1141,8 +1149,9 @@ def create_app(home_root: Path | str | None = None,
             spill_root=current_xskill_home / "tmp" / "spill",
         )
         logger.info(
-            "xskill server ready  skill_dir=%s  llm=ok  embed=ok",
+            "xskill server ready  skill_dir=%s  llm=%s  embed=ok",
             _skill_dir,
+            "ok" if llm is not None else "off (clients-only)",
         )
 
         # 生态自动检测 + 一次性入库已迁到常驻 watcher 子进程
