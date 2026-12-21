@@ -721,7 +721,11 @@ def load_config(path: Optional[Path] = None) -> dict:
     with open(cfg_path, encoding="utf-8") as f:
         raw_config = yaml.safe_load(f) or {}
     _config = normalize_runtime_config(raw_config)
-    if not _config.get("llm", {}).get("api_key"):
+    # LLM на сервере опционален: в clients-only режиме LLM-стадии выполняются
+    # на клиентах, llm-секции в конфиге нет. Если же llm задан (base_url/model) —
+    # api_key обязателен (fail-loud).
+    _llm_cfg = _config.get("llm") or {}
+    if (_llm_cfg.get("base_url") or _llm_cfg.get("model")) and not _llm_cfg.get("api_key"):
         raise KeyError(f"llm.api_key missing in {cfg_path}")
     if not _config.get("embedding", {}).get("api_key"):
         raise KeyError(f"embedding.api_key missing in {cfg_path}")
