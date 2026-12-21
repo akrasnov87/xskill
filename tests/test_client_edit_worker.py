@@ -154,3 +154,27 @@ def test_parse_json_object_with_raw_newlines_in_strings():
     assert data["files"]["SKILL.md"].startswith("# Навык")
     assert "Шаг 1" in data["files"]["SKILL.md"]
     assert data["message"] == "ok"
+
+
+def test_tick_retries_on_invalid_json(tmp_path):
+    http = _FakeHttp(_job())
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
+                   http=http, headers_fn=lambda: {})
+
+    class _RetryLLM:
+        def __init__(self):
+            self.prompts = []
+            self.replies = [
+                '{"files":{"SKILL.md":"обрезано',  # невалидный/обрезанный JSON
+                json.dumps({"files": {"SKILL.md": "новый sk"}, "message": "ok"}),
+            ]
+
+        def chat(self, prompt, system=""):
+            self.prompts.append(prompt)
+            return self.replies.pop(0)
+
+    w._llm = _RetryLLM()
+    assert w.tick() is True
+    assert len(w._llm.prompts) == 2
+    assert "ВАЖНО (повтор)" in w._llm.prompts[1]
+    assert http.calls[-1][0].endswith("/edit-jobs/j1/complete")

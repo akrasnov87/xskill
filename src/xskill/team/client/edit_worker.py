@@ -327,25 +327,45 @@ class EditWorker:
             atoms=atoms_text,
         )
 
+    _RETRY_SUFFIX = (
+        "\n\n## ВАЖНО (повтор)\n"
+        "Предыдущий ответ не разобрался как JSON (обрезан или невалиден). "
+        "Верни **строго валидный компактный JSON** целиком, без пояснений:\n"
+        "- только `files.SKILL.md` (и вспомогательные файлы — только если "
+        "реально необходимы);\n"
+        "- не раздувай текст, сократи дублирование, уложись в ответ;\n"
+        "- JSON должен быть целиком закрыт: `}}\n"
+    )
+
     def _run_job(self, job: dict) -> tuple[dict, str]:
         llm = self._get_llm()
         if llm is None:
             raise RuntimeError("LLM-клиент для edit не создан")
-        prompt = self._build_prompt(job)
+        base_prompt = self._build_prompt(job)
         from xskill.usage import use_step
-        with use_step("skill_edit_client"):
-            raw = llm.chat(prompt, system=EDIT_SYSTEM_PROMPT)
-        data = _parse_json_object(raw)
-        files = data.get("files")
-        if not isinstance(files, dict) or not files:
-            logger.warning(
-                "edit-worker: невалидный JSON от LLM (len=%d): head=%r tail=%r",
-                len(raw or ""), (raw or "")[:160], (raw or "")[-160:])
-            raise RuntimeError("LLM не вернул files (невалидный JSON)")
-        if "SKILL.md" not in files:
-            raise RuntimeError("LLM не вернул SKILL.md")
-        message = str(data.get("message") or "").strip()[:200]
-        return files, message
+        last_err = "LLM не вернул files (невалидный JSON)"
+        for attempt in (1, 2):
+            prompt = base_prompt if attempt == 1 else base_prompt + self._RETRY_SUFFIX
+            with use_step("skill_edit_client"):
+                raw = llm.chat(prompt, system=EDIT_SYSTEM_PROMPT)
+            data = _parse_json_object(raw)
+            files = data.get("files")
+            if not isinstance(files, dict) or not files:
+                logger.warning(
+                    "edit-worker: невалидный JSON от LLM (попытка %d, len=%d): "
+                    "head=%r tail=%r", attempt, len(raw or ""),
+                    (raw or "")[:160], (raw or "")[-160:])
+                if attempt == 1:
+                    continue
+                raise RuntimeError(last_err)
+            if "SKILL.md" not in files:
+                if attempt == 1:
+                    last_err = "LLM не вернул SKILL.md"
+                    continue
+                raise RuntimeError(last_err)
+            message = str(data.get("message") or "").strip()[:200]
+            return files, message
+        raise RuntimeError(last_err)
 
     def _complete(self, job_id: str, files: dict, message: str) -> bool:
         try:

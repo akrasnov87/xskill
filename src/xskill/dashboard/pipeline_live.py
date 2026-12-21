@@ -127,7 +127,7 @@ def edit_jobs_snapshot() -> dict:
     выполняет/ожидает задачу (client = user_name из client_registry)."""
     try:
         from xskill.team.server import edit_jobs as EJ
-        rows = EJ.list_jobs(limit=50)
+        rows = EJ.list_jobs(limit=1000)
     except Exception:  # pylint: disable=broad-exception-caught
         logger.debug("edit jobs snapshot failed", exc_info=True)
         return {"active": [], "recent": [], "by_client_completed": {}}
