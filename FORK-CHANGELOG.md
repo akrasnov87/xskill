@@ -468,6 +468,24 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — xskill переключён на локальный Ollama-embedding; LLM-конфиг убран с сервера
+
+- `dev-ws-v-08`: `embedding` → `http://127.0.0.1:11434/v1`,
+  `embeddinggemma:300m-qat-q4_0` (dim 768, 0.13с короткий запрос, 2.1с
+  длинный текст; RU similar 0.853/unrelated 0.213, EN 0.874/0.247,
+  RU↔EN 0.843). `qwen3-embedding:0.6b` на этом CPU оказался слишком
+  медленным (~5–10с/запрос, ~2ч полная переиндексация) — удалён.
+- Серверный `config.yaml` очищен от LLM: секции `llm`/`llm_agents` и
+  API-ключи удалены (LLM на клиентах), `skill_opt.enabled=false`;
+  сохранён бэкап `~/xskill-backups/config.yaml.pre-clients-only.bak`.
+- Код (0.7.20–0.7.21): `load_config` и `_startup_runtime` допускают team
+  server без LLM-клиента (`llm=off (clients-only)`); если llm задан —
+  api_key по-прежнему обязателен (fail-loud). Тесты config — 70 passed.
+- Skill index пересобран (`POST /api/v1/reindex?scope=full`), атомные
+  векторные индексы пересобираются под новую модель (скрипт в фоне).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

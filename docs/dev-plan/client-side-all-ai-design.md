@@ -352,14 +352,23 @@ SkillHub), но **перестаёт использовать для этого 
   `~/.config/systemd/user/ollama.service` (`enabled`, `active`), слушает
   `127.0.0.1:11434`; лимиты `MemoryMax=2G`, `OLLAMA_MAX_LOADED_MODELS=1`,
   `OLLAMA_NUM_PARALLEL=1`.
-- **Модель:** `qwen3-embedding:0.6b` (639 MB) скачана (`ollama pull`).
-  Smoke `/v1/embeddings`: 2 текста → dim **1024**, usage 16 tokens.
-- **Бенчмарк CPU (8 vCPU):** батч из 20 коротких RU/EN текстов — 7.19 с
-  (~360 мс/текст, модель прогрета).
-- **Проверка качества (косинус):** RU похожие 0.708 vs несвязанные 0.331;
-  EN похожие 0.842 vs несвязанные 0.295; RU↔EN один смысл 0.755 — русский
-  и английский поддерживаются хорошо, `qwen3-embedding:0.6b` остаётся
-  основным кандидатом (`bge-m3` — только как альтернатива по A/B).
+- **Модель (итог):** `embeddinggemma:300m-qat-q4_0` (238 MB, dim **768**,
+  100+ языков). Изначально пробовали `qwen3-embedding:0.6b` (639 MB, dim 1024),
+  но на CPU Xeon E5-2699 v4 он оказался слишком медленным: короткий запрос
+  ~5 с, длинный текст ~10 с, полная переиндексация ~2 ч. `embeddinggemma q4`
+  показала: короткий запрос **0.13 с**, длинный (945 симв.) 2.1 с, батч 6
+  текстов 0.77 с (129 мс/текст).
+- **Качество (косинус):** RU похожие 0.853 vs несвязанные 0.213; EN 0.874
+  vs 0.247; RU↔EN один смысл 0.843 — для русско-английских текстов хорошо.
+  `qwen3-embedding` удалена из Ollama.
+- **Конфиг сервера:** `embedding.base_url=http://127.0.0.1:11434/v1`,
+  `model=embeddinggemma:300m-qat-q4_0`, `dim=768`, `api_key=ollama`,
+  `rate_limit.max_inflight=2`, `pools.embed.workers=2`.
+- **LLM-модели/ключи убраны из server `config.yaml`:** секции `llm` и
+  `llm_agents` удалены (LLM-стадии — на клиентах); `skill_opt.enabled=false`
+  (desc_opt этап 3 — на клиентов); `load_config`/serve допускают отсутствие
+  `llm` для team server (`llm=off (clients-only)`). Бэкап конфига:
+  `~/xskill-backups/config.yaml.pre-clients-only.bak`.
 - **Автозапуск после перезагрузки проверен:**
   `loginctl show-user a-krasnov -p Linger` → `Linger=yes`;
   `xskill-server.service` — `enabled`/`active` (user-unit с linger);
