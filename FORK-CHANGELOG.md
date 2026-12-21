@@ -358,6 +358,21 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — Client-side edit-jobs: владелец/состояние в карточках SkillEditAgent + fallback-фикс (0.7.14–0.7.15)
+
+- Dashboard (0.7.14): в карточках серверного edit-пула показаны состояние
+  (в работе / в очереди), исполнитель «сервер (SkillEditAgent)» и владелец
+  (из client_edit_jobs по skill_name, иначе «—»).
+- edit_jobs (0.7.15): `fallback_after_seconds` больше не истекает у pending
+  по возрасту `created_at`, если клиент активен (есть leased или недавние
+  completed за окно fallback_after). Раньше при бэклоге ~70 задач хвост
+  очереди старше 30 мин массово помечался expired → серверный fallback и
+  дубли pending.
+- Серверная задача graduation (напр. mediawiki-upload-fallback-api из 16:01)
+  без кандидатов остаётся серверным SkillEditAgent (description_opt).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
