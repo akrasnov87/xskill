@@ -571,11 +571,17 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
         gating on config.skill_opt.rerun_enabled;走看板既有访问中间件鉴权;
         单次跑 runs_per_case 轮,失败回 error 不崩看板。
         """
-        from xskill.config import get_config
+        from xskill.config import get_config, server_llm_enabled
         cfg = get_config()
         opt = (cfg.get("skill_opt") or {})
         if not opt.get("rerun_enabled", True):
             raise HTTPException(status_code=403, detail="rerun disabled")
+        if not server_llm_enabled(cfg) or not ((cfg.get("llm") or {}).get("base_url")):
+            # clients-only сервер: desc_opt/trigger_probe выполняет только клиент
+            raise HTTPException(
+                status_code=503,
+                detail="clients-only AI: desc_opt/trigger_probe runs on clients; "
+                       "server-side probe rerun is disabled")
         query = str((body or {}).get("query") or "").strip()
         if not query:
             raise HTTPException(status_code=400, detail="query required")
