@@ -309,8 +309,12 @@ class ClientSplitter:
             logs_dir=self.home / "logs",
         )
         t0 = time.monotonic()
-        atoms = agent.run(traj_id=traj_id, traj_path=mirror_md)
-        dt = time.monotonic() - t0
+        try:
+            from xskill.usage import use_step
+            with use_step("atom_split"):
+                atoms = agent.run(traj_id=traj_id, traj_path=mirror_md)
+        finally:
+            dt = time.monotonic() - t0
 
         all_atoms = store.list_by_traj(traj_id)
         st.status = "done"

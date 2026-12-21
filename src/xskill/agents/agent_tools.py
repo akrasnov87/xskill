@@ -2622,15 +2622,17 @@ def _run_description_optimization(target: Path, slug: str) -> None:
         from xskill.agents.agno_factory import make_default_factory
         from xskill.skill.description_opt import optimize_description
         skill_root = agent_tool_config.atom_skill_dir
-        optimize_description(
-            target, llm=llm_client, config=config,
-            agno_agent_factory=make_default_factory(
-                config,
-                usage_ledger=agent_tool_config.usage_ledger,
-                spill_root=agent_tool_config.spill_root,
-            ),
-            embed_client=embed_client, skill_root=skill_root,
-        )
+        from xskill.usage import use_step
+        with use_step("desc_opt"):
+            optimize_description(
+                target, llm=llm_client, config=config,
+                agno_agent_factory=make_default_factory(
+                    config,
+                    usage_ledger=agent_tool_config.usage_ledger,
+                    spill_root=agent_tool_config.spill_root,
+                ),
+                embed_client=embed_client, skill_root=skill_root,
+            )
     except Exception:
         logger.exception(
             "description_opt 失败（不阻断 commit，沿用 agent 写的 desc）: %s", slug,

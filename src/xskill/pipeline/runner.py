@@ -57,6 +57,7 @@ from xskill.pipeline.registry import (
 )
 from xskill.pipeline.trajectory import parse_traj_header
 from xskill.pipeline.trajectory import validate_trajectory_source
+from xskill.usage import use_step
 
 logger = logging.getLogger("xskill.watcher")
 
@@ -1196,7 +1197,8 @@ class DirectoryWatcher:
                     **({} if threshold is None else {"threshold": threshold}),
                 )
                 try:
-                    promoted = bool(editor.maybe_run())
+                    with use_step("skill_edit"):
+                        promoted = bool(editor.maybe_run())
                     return d, promoted, getattr(
                         editor,
                         "next_batch_size",
@@ -3303,15 +3305,16 @@ class DirectoryWatcher:
                 if usage_scope else contextlib.nullcontext()
             )
             with scope_context:
-                with agent_tools.use_agent_tool_context(tool_context):
-                    atoms = TaskAgent(
-                        agno_agent_factory=self._factory("split"),
-                        store=store,
-                        traj_root=dir_path,
-                        skill_dir=self.skill_dir,
-                        interests=current_interests,
-                        logs_dir=self.logs_dir,
-                    ).run(traj_id=traj_id, traj_path=md_path)
+                with use_step("atom_split"):
+                    with agent_tools.use_agent_tool_context(tool_context):
+                        atoms = TaskAgent(
+                            agno_agent_factory=self._factory("split"),
+                            store=store,
+                            traj_root=dir_path,
+                            skill_dir=self.skill_dir,
+                            interests=current_interests,
+                            logs_dir=self.logs_dir,
+                        ).run(traj_id=traj_id, traj_path=md_path)
         except TrajectoryNotFit as not_fit_error:
             logger.info(
                 "⊘ split not_fit %s（interest_fingerprint=%s）: %s",
@@ -4073,7 +4076,8 @@ def _process_atom_task_bound(*, atom_id: str, config: dict,
     cluster_error = None
     cluster_content = ""
     try:
-        cluster_content = cluster.process(atom)
+        with use_step("atom_cluster"):
+            cluster_content = cluster.process(atom)
     except BaseException as error:  # preserve successful tool writes before failure
         cluster_error = (error, error.__traceback__)
 
@@ -4266,7 +4270,8 @@ def _process_restricted_atom_batch(*, atom_ids, config, skill_dir, store,
     content = ""
     with agent_tools.use_agent_tool_context(context):
         try:
-            content = cluster.process_batch(unclassified)
+            with use_step("atom_cluster"):
+                content = cluster.process_batch(unclassified)
         except Exception as error:
             failure = error
         missing = [a for a in atoms if a.atom_id not in outcomes]
@@ -4339,7 +4344,8 @@ def _process_atom_batch_bound(*, atom_ids: list[str], config: dict,
     cluster_error = None
     cluster_content = ""
     try:
-        cluster_content = cluster.process_batch(atoms)
+        with use_step("atom_cluster"):
+            cluster_content = cluster.process_batch(atoms)
     except BaseException as error:  # tools may already have committed part of the batch
         cluster_error = (error, error.__traceback__)
 

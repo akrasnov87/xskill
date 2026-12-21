@@ -589,12 +589,14 @@ def _run_generate_job_body(
     )
     token = agent_tools.bind_agent_tool_context(tool_context)
     try:
-        agent.run(
-            instruction=job["instruction"],
-            user_id=job["user_id"],
-            job_id=job["job_id"],
-            preferred_names=job.get("preferred_names") or [],
-        )
+        from xskill.usage import use_step
+        with use_step("generate"):
+            agent.run(
+                instruction=job["instruction"],
+                user_id=job["user_id"],
+                job_id=job["job_id"],
+                preferred_names=job.get("preferred_names") or [],
+            )
         skill_names = agent_tools.generate_committed_skills()
     finally:
         agent_tools.reset_agent_tool_context(token)
