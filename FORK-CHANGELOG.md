@@ -451,6 +451,23 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — Ollama на dev-ws-v-08 (user-level systemd) + qwen3-embedding:0.6b
+
+- Установлен Ollama v0.40.25 в `~/opt/ollama` (curl tarball, без sudo),
+  user-юнит `ollama.service` (enabled/active, 127.0.0.1:11434, MemoryMax=2G,
+  MAX_LOADED_MODELS=1, NUM_PARALLEL=1).
+- Загружена модель `qwen3-embedding:0.6b` (639 MB): smoke dim=1024, ~360 мс/текст
+  на CPU, косинус RU similar 0.708 vs unrelated 0.331, EN 0.842 vs 0.295,
+  RU↔EN 0.755.
+- Проверен автозапуск: Linger=yes; xskill-server.service, ollama.service,
+  nginx — enabled+active; unit verify без ошибок; рестарт сервисов пройден.
+- Конфиг xskill НЕ переключён на локальный embedding (следующий шаг: бэкап →
+  смена embedding.* → `/api/v1/reindex?scope=full` + rebuild atom-индексов).
+- `docs/dev-plan/client-side-all-ai-design.md`: добавлен §5.3.1 со статусом
+  установки/бенчмарком/проверкой автозапуска.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

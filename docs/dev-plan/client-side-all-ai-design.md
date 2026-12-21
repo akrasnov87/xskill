@@ -1,6 +1,8 @@
 # Перенос всех ИИ-вычислений на клиентов (clients-only AI)
 
-> Статус: **этап 1 (cluster-jobs) реализован в 0.7.19**; этапы 2–6 — план ·
+> Статус: **этап 1 (cluster-jobs) реализован в 0.7.19**; этап 5 (Ollama на
+> dev-ws-v-08) — сервис установлен/включён, модель загружена, переключение
+> конфига и пересчёт индексов — следующий шаг; этапы 2–4, 6 — план ·
 > Ветка: `feat/client-side-split` · Дата: 2026-12-21
 > Предыдущие этапы: `docs/dev-plan/client-side-split-design.md`,
 > `docs/dev-plan/client-side-edit-jobs-design.md`
@@ -343,6 +345,32 @@ SkillHub), но **перестаёт использовать для этого 
    `OLLAMA_MAX_LOADED_MODELS=1`; проверить, что Pentaho Java (4.9 GiB) не
    вызывает OOM; при необходимости — `Nice=5` / `CPUWeight=50` для user-юнита.
 
+#### 5.3.1 Статус выполнения на dev-ws-v-08 (2026-12-21)
+
+- **Установлено (без sudo, user-level):** Ollama `v0.40.25` в
+  `~/opt/ollama` (~2.6 GB), симлинк `~/bin/ollama`; юнит
+  `~/.config/systemd/user/ollama.service` (`enabled`, `active`), слушает
+  `127.0.0.1:11434`; лимиты `MemoryMax=2G`, `OLLAMA_MAX_LOADED_MODELS=1`,
+  `OLLAMA_NUM_PARALLEL=1`.
+- **Модель:** `qwen3-embedding:0.6b` (639 MB) скачана (`ollama pull`).
+  Smoke `/v1/embeddings`: 2 текста → dim **1024**, usage 16 tokens.
+- **Бенчмарк CPU (8 vCPU):** батч из 20 коротких RU/EN текстов — 7.19 с
+  (~360 мс/текст, модель прогрета).
+- **Проверка качества (косинус):** RU похожие 0.708 vs несвязанные 0.331;
+  EN похожие 0.842 vs несвязанные 0.295; RU↔EN один смысл 0.755 — русский
+  и английский поддерживаются хорошо, `qwen3-embedding:0.6b` остаётся
+  основным кандидатом (`bge-m3` — только как альтернатива по A/B).
+- **Автозапуск после перезагрузки проверен:**
+  `loginctl show-user a-krasnov -p Linger` → `Linger=yes`;
+  `xskill-server.service` — `enabled`/`active` (user-unit с linger);
+  `ollama.service` — `enabled`/`active`; `nginx` — `enabled`/`active`;
+  `systemd-analyze --user verify` — без ошибок; рестарт обоих сервисов
+  пройден (xskill: `server ready`, `watcher started`; ollama: `/api/version`
+  отвечает).
+- **Sudo:** не потребовался (user-level + linger уже включён). При желании
+  можно перенести в системный `/etc/systemd/system/ollama.service` от
+  отдельного пользователя — необязательно.
+
 #### 5.4 Конфиг сервера (`~/.xskill/config.yaml`)
 
 ```yaml
@@ -370,11 +398,16 @@ agent_worker:
 **нужен полный пересчёт**:
 
 - атомный векторный индекс (`AtomVectorProjection` / `vector_db` в atom-сторах) —
-  пересобрать `rebuild_vector_index(embed_client, force_full=True)` (или
-  дождаться фонового reconcile watcher'а после смены модели);
-- векторы навыков (`.skill_index.pkl["embeddings"]`, skill_feature) — пересчитать;
+  `rebuild()` сам делает полную пересборку при смене `model`
+  (`meta.model != embed_client.model`) или `force_full=True`; watcher запускает
+  reconcile в embed-пуле;
+- векторы навыков (`.skill_index.pkl["embeddings"]`, skill_feature) — пересобрать
+  через `POST /api/v1/reindex?scope=full` (или `rebuild_skill_index(...)`),
+  затем инвалидировать кэш recommend-engine; без этого старые 768-мерные
+  векторы несовместимы с 1024;
 - кэши рекомендаций/тегов (`recommend_dirty`, `catalog_vector_dirty`,
-  `TAG_EMBED_CACHE_NAME`, профили) — пометить dirty / пересобрать;
+  `TAG_EMBED_CACHE_NAME`, профили) — профильные vector-cache уже ключуются по
+  `model` и пересчитаются; помечить dirty при необходимости;
 - SkillHub embed-cache (сейчас disabled) — неактуален.
 
 Порядок безопасного переключения:
