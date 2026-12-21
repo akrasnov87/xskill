@@ -1329,9 +1329,14 @@ function pmTaskCard(task, poolKey, selKey) {
         ? `<div class="pm-xfer pm-xfer-${task.xfer}">${esc(x.label)}</div>`
         : `<div class="pm-xfer pm-xfer-${task.xfer}">${x.from} <span class="arrow">→</span> ${x.to}</div>`)
       : '';
+    const stateTxt = queued ? 'в очереди' : 'в работе';
+    const ownerTxt = task._owner
+      ? ` · владелец <b>${esc(task._owner)}</b>`
+      : ' · владелец <b>—</b>';
     return `<div class="pm-card${sel}"${open}${style}>
       <div class="nm font-mono">${esc(task.skill_name)}</div>
       ${xferHtml}
+      <div class="inf"><span class="${queued ? 'pm-badge' : 'pm-badge pm-badge-run'}">${stateTxt}</span> · исполнитель: сервер (SkillEditAgent)${ownerTxt}</div>
       <div class="inf">${task.candidates != null ? `cand <b>${esc(task.candidates)}</b> · ` : ''}${task.weightscore != null ? `ws <b>${esc(task.weightscore)}</b> · ` : ''}${task._age != null ? pmAgeText(task._age) : 'в очереди'}</div>
     </div>`;
   }
@@ -1411,6 +1416,11 @@ function pmRenderStages() {
       <span class="text-slate-400 text-xs">${esc((d && d.message) || 'agent-worker не запущен')}</span></div>`;
     return;
   }
+  const ejAll = d.client_edit_jobs || {};
+  const ownerBySkill = {};
+  [...(ejAll.active || []), ...(ejAll.recent || [])].forEach(j => {
+    if (j && j.skill_name && j.owner && !(j.skill_name in ownerBySkill)) ownerBySkill[j.skill_name] = j.owner;
+  });
   wrap.innerHTML = PM_POOLS.map(def => {
     const pool = d.pools[def.key] || {};
     const seats = pool.seats || [];
@@ -1440,10 +1450,10 @@ function pmRenderStages() {
       return `<button type="button" class="pm-seat busy${sel ? ' sel' : ''}" data-pm-open="${def.key}:${i}"
         title="Слот ${i + 1} · в работе ${pmAgeText(task._age)}" style="background:${color};border-color:${color}"></button>`;
     }).join('');
-    const activeCards = seats.map((seat, i) => seat && { ...(seat.task || {}), _seat: i, _age: pmSeatAge(seat) })
+    const activeCards = seats.map((seat, i) => seat && { ...(seat.task || {}), _seat: i, _age: pmSeatAge(seat), _owner: ownerBySkill[(seat.task || {}).skill_name] })
       .filter(Boolean).map(t => pmTaskCard(t, def.key,
         pmSelected && pmSelected.pool === def.key && pmSelected.seat === t._seat)).join('');
-    const queueCards = queue.map((t, i) => pmTaskCard({ ...t, _seat: 'q' + i, _age: null }, def.key, false)).join('');
+    const queueCards = queue.map((t, i) => pmTaskCard({ ...t, _seat: 'q' + i, _age: null, _owner: ownerBySkill[(t || {}).skill_name] }, def.key, false)).join('');
     const qlabel = def.key === 'cluster'
       ? `без кластера ${d.pending_atoms || 0} · в очереди ${pool.queued || queue.length}`
       : `в очереди ${pool.queued || queue.length}`;
