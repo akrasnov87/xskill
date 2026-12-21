@@ -85,7 +85,7 @@ Claude Code на ноутбуке, Codex на сервере, Cursor в IDE. xsk
 | split траекторий + routing proposals | **клиент** (`client.yaml: split`) | `team/client/splitter.py` |
 | cluster (TaskClusterAgent, включая новые навыки) | **клиент** (`client.yaml: cluster`) | cluster-jobs (`/api/v1/team/cluster-jobs/*`) |
 | edit / graduate / jam (SkillEditAgent) | **клиент** (`client.yaml: edit`) | edit-jobs v2 (`/api/v1/team/edit-jobs/*`) |
-| desc_opt + trigger_probe | **клиент** (если `skill_opt.enabled: true`) | edit-job payload + `/api/v1/team/desc-opt/catalog` |
+| desc_opt + trigger_probe | **клиент** (`skill_opt.enabled: true` по умолчанию) | локально из `skill_catalog` в payload edit-job (decoy-каталог без серверного embedding) |
 | generate (`GenerateAgent`) | **клиент** (`client.yaml: generate`) | generate-jobs (`/api/v1/team/generate-jobs/*`) |
 | embeddings (поиск, рекомендации, decoys) | **сервер, локально** | Ollama `embeddinggemma:300m-qat-q4_0`, `127.0.0.1:11434` |
 | очереди / lease / валидация / git / canary / UX | сервер | координатор |
@@ -160,7 +160,7 @@ curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json'
 
 `xskill generate` выполняется на клиенте (задача `generate-jobs`: снапшот
 навыков + REST-прокси поиска/чтения траекторий; сервер валидирует и коммитит).
-`desc_opt` включается `skill_opt.enabled: true` (до 400 LLM-вызовов на правку). Подробный
+`desc_opt` включён (`skill_opt.enabled: true`) и выполняется на клиенте полностью локально (до 400 LLM-вызовов на правку — на qwen4 может быть долго). Подробный
 план и дизайн: [`docs/dev-plan/client-side-all-ai-design.md`](docs/dev-plan/client-side-all-ai-design.md),
 журнал изменений: [`FORK-CHANGELOG.md`](FORK-CHANGELOG.md).
 

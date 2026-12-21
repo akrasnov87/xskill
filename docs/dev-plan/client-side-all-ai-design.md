@@ -3,7 +3,7 @@
 > Статус: **все этапы 1–6 реализованы**: 1 (cluster-jobs) — 0.7.19,
 > 2 (edit v2) — 0.7.22, 3 (desc_opt на клиенте) — 0.7.23, 5
 > (Ollama-embedding на dev-ws-v-08 + LLM убран из config.yaml) и 6
-> (clients-only switch) — 0.7.24, 4 (GenerateAgent на клиенте) — 0.7.25.
+> (clients-only switch) — 0.7.24, 4 (GenerateAgent на клиенте) — 0.7.25; desc_opt полностью локально (decoy-каталог из snapshota навыков) — 0.7.26.
 > Ветка: `feat/client-side-split` · Дата: 2026-12-21
 > Предыдущие этапы: `docs/dev-plan/client-side-split-design.md`,
 > `docs/dev-plan/client-side-edit-jobs-design.md`
@@ -259,14 +259,14 @@ ai:
 `mediawiki-upload-fallback-api`-подобном навыке: клиент прогоняет кейсы,
 description обновляется, коммит проходит.
 
-**Статус (0.7.23): механизм реализован, в конфиге `skill_opt.enabled: false`**
-(включать осознанно: до `max_llm_calls` LLM-вызовов на правку/graduate навыка;
-на qwen4 1-сессии это может надолго занять edit-воркер — лучше на deepseek или
-с уменьшенными `n_cases`/`max_iters`/`max_llm_calls`).
+**Статус (0.7.26): механизм реализован и включён (`skill_opt.enabled: true`);**
+выполняется полностью на клиенте (decoy-каталог — локально из snapshot-каталога
+навыков). До `max_llm_calls` LLM-вызовов на правку/graduate навыка — на qwen4
+1-сессии может надолго занять edit-воркер (лучше deepseek или уменьшить
+`n_cases`/`runs_per_case`/`max_iters`/`max_llm_calls`).
 - `description_opt.optimize_description`: `catalog_provider` (decoy-каталог с
   сервера) и `record_eval=False` (клиент не пишет в серверный registry).
-- `POST /api/v1/team/desc-opt/catalog` (auth): сервер строит decoy-каталог для
-  query (локальный Ollama-embedding + `build_probe_catalog`).
+- **0.7.26:** decoy-каталог выбирается **локально на клиенте** из лёгкого `skill_catalog` (name+description всех навыков в payload edit-job): лексическая близость query ↔ name/description + детерминированное заполнение до `catalog_max_skills`; `/api/v1/team/desc-opt/catalog` остаётся опциональным endpoint-ом (совместимость), клиент его больше не вызывает.
 - `edit_jobs`: payload несёт `skill_opt`-конфиг; `edit_worker` после LLM-правки
   (и в `mode=graduate` при включённом desc_opt) запускает
   `optimize_description` в temp-директории, каталоги тянет через REST,

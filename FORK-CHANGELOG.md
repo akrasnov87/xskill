@@ -563,6 +563,20 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — desc_opt полностью на клиенте + skill_opt.enabled: true (0.7.26)
+
+- `edit_jobs` payload: лёгкий `skill_catalog` (name+description всех навыков)
+  для клиентского выбора decoy-навыков.
+- `edit_worker`: `_local_probe_catalog` выбирает decoy локально (лексическая
+  близость query ↔ name/description + заполнение до `catalog_max_skills`);
+  серверный `/api/v1/team/desc-opt/catalog` больше не вызывается (остаётся
+  опциональным endpoint-ом).
+- Server `config.yaml`: `skill_opt: {enabled: true}` — оптимизация description
+  при edit/graduate/jam теперь выполняется полностью на клиенте.
+- Тесты обновлены (80 passed); README/план/Confluence обновлены.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

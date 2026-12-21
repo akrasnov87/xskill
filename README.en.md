@@ -85,7 +85,7 @@ coordinator and **holds no LLM API keys**:
 | trajectory split + routing proposals | **client** (`client.yaml: split`) | `team/client/splitter.py` |
 | cluster (TaskClusterAgent, incl. new skills) | **client** (`client.yaml: cluster`) | cluster-jobs (`/api/v1/team/cluster-jobs/*`) |
 | edit / graduate / jam (SkillEditAgent) | **client** (`client.yaml: edit`) | edit-jobs v2 (`/api/v1/team/edit-jobs/*`) |
-| desc_opt + trigger_probe | **client** (if `skill_opt.enabled: true`) | edit-job payload + `/api/v1/team/desc-opt/catalog` |
+| desc_opt + trigger_probe | **client** (`skill_opt.enabled: true` by default) | local decoy catalog from `skill_catalog` in edit-job payload |
 | generate (`GenerateAgent`) | **client** (`client.yaml: generate`) | generate-jobs (`/api/v1/team/generate-jobs/*`) |
 | embeddings (search, recommendations, decoys) | **server, local** | Ollama `embeddinggemma:300m-qat-q4_0`, `127.0.0.1:11434` |
 | queues / lease / validation / git / canary / UX | server | coordinator |
