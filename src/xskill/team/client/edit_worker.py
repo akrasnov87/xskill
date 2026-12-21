@@ -175,6 +175,9 @@ class EditWorker:
             rl = self.cfg.get("rate_limit")
             if rl:
                 llm["rate_limit"] = {**(llm.get("rate_limit") or {}), **rl}
+            # qwen4 reasoning на edit-промпте думает минуты — дефолтных 60с мало
+            llm.setdefault("request_timeout",
+                           float(self.cfg.get("request_timeout", 600.0)))
             self._llm = create_llm_client({"llm": llm})
         return self._llm
 

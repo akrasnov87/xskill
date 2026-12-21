@@ -61,6 +61,9 @@ class LLMClient:
     # 里可覆盖；缩小可省 token 费但要承担更高 fallback 率。
     max_tokens: int = 10000
     temperature: float = 0.0
+    # Таймаут одного запроса (сек). qwen4 reasoning на больших промптах
+    # (client-side edit/роутер) может думать минуты — 60с мало.
+    request_timeout: float = 60.0
     # 限流配置；None = 不限流(快路径)。
     # 详见 src/xskill/utils/rate_limit.py 与 docs/adr/0001。
     rate_limit_cfg: "Optional[dict]" = field(default=None)
@@ -93,6 +96,8 @@ class LLMClient:
             kwargs["max_tokens"] = int(cfg["max_tokens"])
         if "temperature" in cfg:
             kwargs["temperature"] = float(cfg["temperature"])
+        if "request_timeout" in cfg:
+            kwargs["request_timeout"] = float(cfg["request_timeout"])
         if "rate_limit" in cfg:
             kwargs["rate_limit_cfg"] = cfg["rate_limit"]
         return cls(**kwargs)
@@ -100,10 +105,10 @@ class LLMClient:
     def _get_client(self):
         if self._client is None:
             from openai import OpenAI
-            kwargs = {"base_url": self.base_url, "api_key": self.api_key or "no-key", "timeout": 60.0}
+            kwargs = {"base_url": self.base_url, "api_key": self.api_key or "no-key", "timeout": self.request_timeout}
             if not ssl_verify():
                 import httpx
-                kwargs["http_client"] = httpx.Client(verify=False, timeout=60.0)
+                kwargs["http_client"] = httpx.Client(verify=False, timeout=self.request_timeout)
                 logger.warning("T2S_SSL_VERIFY=false → LLM HTTPS 证书验证已关闭")
             self._client = OpenAI(**kwargs)
         return self._client
@@ -130,7 +135,7 @@ class LLMClient:
                 weights=self.rate_limit_cfg.get("_pool_weights"),
             )
             wrapper = RateLimitedLLM(limiter=limiter, inner_call=self._raw_chat)
-            resp = wrapper.call(prompt=prompt, system=system, timeout=60.0)
+            resp = wrapper.call(prompt=prompt, system=system, timeout=self.request_timeout)
             self._record(resp)
             return resp.choices[0].message.content
         resp = self._raw_chat(prompt=prompt, system=system)

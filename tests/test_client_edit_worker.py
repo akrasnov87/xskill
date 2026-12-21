@@ -136,3 +136,10 @@ def test_prompt_caps_atoms_and_excerpt(tmp_path):
     # топ-2 по весу (a5, a4), не a1
     assert "a5" in prompt and "a4" in prompt and "a2" not in prompt
     assert "y" * 11 not in prompt
+
+
+def test_llm_client_request_timeout_from_config():
+    from xskill.utils.llm import LLMClient
+    c = LLMClient.from_config({"base_url": "http://x/v1", "model": "m",
+                               "api_key": "k", "request_timeout": 600})
+    assert c.request_timeout == 600.0

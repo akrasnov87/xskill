@@ -302,6 +302,7 @@ class ClientSplitter:
             rl = self.cfg.get("rate_limit")
             if rl:
                 llm["rate_limit"] = {**(llm.get("rate_limit") or {}), **rl}
+            llm.setdefault("request_timeout", 300.0)
             self._router_llm_cache = create_llm_client({"llm": llm})
         return self._router_llm_cache
 
