@@ -601,6 +601,26 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — защита active_window: окно активности ИИ-воркеров клиента (0.7.28)
+
+- `client.yaml`: новая секция `active_window` (`enabled`, `start`/`end` HH:MM,
+  опционально `days`); вне окна все ИИ-воркеры (split, edit, cluster, generate,
+  desc_opt внутри edit) не берут задачи и не вызывают LLM — токены не
+  расходуются; поддерживается переход через полночь; при некорректном
+  включённом окне fail-closed с предупреждением в логе.
+- `team/client/active_window.py`: `load_active_window`, `is_active`,
+  `describe_window`, `ActiveWindowGate` (однократный лог паузы/возобновления);
+  гейт встроен в `splitter._worker_loop`, `edit_worker.tick`,
+  `cluster_worker.tick`, `generate_worker.tick`; в стартовых логах воркеров
+  печатается текущее окно (или «24/7»).
+- Локальный `~/.xskill/client.yaml`: секция добавлена (`enabled: false` по
+  умолчанию — включите `true` и укажите свои часы).
+- Тесты: `tests/test_active_window.py` (границы, ночной переход, дни,
+  fail-closed, edit-worker не вызывает HTTP вне окна) — 32 passed с воркерами.
+- Документация: README.md / README.en.md / план / skill maintenance обновлены.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

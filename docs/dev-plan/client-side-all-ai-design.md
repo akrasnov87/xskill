@@ -125,6 +125,7 @@ split:
 edit:    { enabled: true, poll_interval: 10, workers: 2, max_atoms: 12, atom_chars: 1000, rate_limit: { max_inflight: 4 } }
 cluster: { enabled: true, poll_interval: 10, workers: 2, atom_chars: 1200 }
 generate:{ enabled: true, poll_interval: 10, workers: 1, request_timeout: 300 }
+active_window: { enabled: false, start: "09:00", end: "21:00" }  # окно активности ИИ (вне него LLM не вызывается)
 ```
 
 Для `qwen4` (2 сессии на аккаунт): `model: qwen4`, `workers: 1` у всех
@@ -631,6 +632,7 @@ CREATE INDEX ix_ai_jobs_claim ON ai_jobs(type, state, created_at);
 | Гонки/дубли (2 клиента, новый навык) | уникальные индексы/проверка `catalog_version`; атомарный claim; идемпотентность по subject/version |
 | Рассинхрон каталога (cluster по старому каталогу) | `catalog_version` в job; устаревший результат → переотправка |
 | Лимит сессий провайдера (qwen4 — 2 сессии) | по умолчанию `deepseek/deepseek-flash` (`max_inflight: 4`); для qwen4 — `max_inflight: 1`/workers 1; общий лимитер процесса |
+| Непреднамеренный расход токенов ночью/вне работы | `active_window` в client.yaml: вне окна (с поддержкой ночного перехода и дней недели) split/edit/cluster/generate/desc_opt не берут задачи и не вызывают LLM; `enabled: false` → 24/7 |
 | Долгий desc_opt (trigger_probe 60с/кейс) | отдельный job с lease/heartbeat; graduate ждёт с таймаутом → применяем текущий description, как сейчас |
 | Локальный Ollama не влезет в RAM (11 GiB, из них 4.9 — Pentaho) | MemoryMax=2G, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, embed workers 2, замер RSS/OOM; при нехватке — nomic-embed-text (261 MB) или fastembed/ONNX |
 | Смена embedding-модели ломает старые векторы (`embeddings` → `embeddinggemma`) | полный пересчёт индексов (атомы/навыки/кэши) по плану §5.5, бэкап БД/конфига и откат на LiteLLM |

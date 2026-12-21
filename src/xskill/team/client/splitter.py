@@ -38,6 +38,10 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any, Optional
 
+from xskill.team.client.active_window import (
+    ActiveWindowGate, describe_window, load_active_window,
+)
+
 logger = logging.getLogger("xskill.team.client.splitter")
 
 CLIENT_CONFIG_NAME = "client.yaml"
@@ -146,6 +150,8 @@ class ClientSplitter:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._inflight: set[str] = set()
+        self._window = load_active_window(self.home)
+        self._window_gate = ActiveWindowGate(self._window, "client-split")
 
     # ── lifecycle ────────────────────────────────────────────────
 
@@ -155,8 +161,9 @@ class ClientSplitter:
                                  name=f"xskill-client-split-{i}", daemon=True)
             t.start()
             self._threads.append(t)
-        logger.info("client-split: запущено %d воркер(ов), mirror=%s",
-                    len(self._threads), self.mirror_root)
+        logger.info("client-split: запущено %d воркер(ов), mirror=%s, окно: %s",
+                    len(self._threads), self.mirror_root,
+                    describe_window(self._window))
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
@@ -434,7 +441,13 @@ class ClientSplitter:
 
     def _worker_loop(self) -> None:
         while not self._stop.is_set():
-            job = self._q.get()
+            if not self._window_gate.active():
+                self._stop.wait(10.0)
+                continue
+            try:
+                job = self._q.get(timeout=1.0)
+            except queue.Empty:
+                continue
             if job is None:
                 self._q.task_done()
                 continue

@@ -126,6 +126,13 @@ generate:
   poll_interval: 10
   workers: 1                # generate редкий, но тяжёлый
   request_timeout: 300
+
+# Защита: окно активности ИИ-воркеров (вне окна LLM не вызывается, токены не тратятся)
+active_window:
+  enabled: false            # true → ограничить расход по времени
+  start: "09:00"
+  end: "21:00"
+  # days: [mon, tue, wed, thu, fri, sat, sun]   # опционально; по умолчанию все дни
 ```
 
 > **Если возвращаетесь на `qwen4`:** `model: qwen4`, `split.max_workers: 1`,
@@ -133,6 +140,7 @@ generate:
 > `max_inflight: 1` в `split.rate_limit` и `edit.rate_limit` (qwen4 держит
 > 2 сессии на аккаунт; одно окно оставляем серверу/другим клиентам).
 > `edit`/`cluster`/`generate` наследуют `split.llm` и `split.rate_limit`.
+> `active_window` — окно локального времени, когда клиент принимает и обрабатывает ИИ-задачи: вне окна `split`/`edit`/`cluster`/`generate`/`desc_opt` не вызывают LLM (в логе `вне окна активности (...)`).
 
 Серверный `~/.xskill/config.yaml` (LLM нет; embedding — локальный Ollama):
 

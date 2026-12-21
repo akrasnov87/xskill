@@ -23,6 +23,9 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from xskill.team.client.edit_worker import _parse_json_object
+from xskill.team.client.active_window import (
+    ActiveWindowGate, describe_window, load_active_window,
+)
 
 logger = logging.getLogger("xskill.team.client.cluster_worker")
 
@@ -135,6 +138,8 @@ class ClusterWorker:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._released = False
+        self._window = load_active_window(self.home)
+        self._window_gate = ActiveWindowGate(self._window, "cluster-worker")
 
     # ── lifecycle ────────────────────────────────────────────────
 
@@ -148,9 +153,10 @@ class ClusterWorker:
         ]
         for t in self._threads:
             t.start()
-        logger.info("cluster-worker: запущен (model=%s, poll=%.0fs, workers=%d)",
+        logger.info("cluster-worker: запущен (model=%s, poll=%.0fs, workers=%d, окно: %s)",
                     (self.cfg.get("llm") or {}).get("model"),
-                    self.poll_interval, self.workers)
+                    self.poll_interval, self.workers,
+                    describe_window(self._window))
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
@@ -200,6 +206,8 @@ class ClusterWorker:
     # ── tick ─────────────────────────────────────────────────────
 
     def tick(self) -> bool:
+        if not self._window_gate.active():
+            return False
         job = self._claim()
         if not job:
             return False

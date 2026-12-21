@@ -126,6 +126,13 @@ generate:
   poll_interval: 10
   workers: 1
   request_timeout: 300
+
+# Cost guard: AI worker activity window (outside it no LLM calls / tokens spent)
+active_window:
+  enabled: false            # true → restrict spending to this local-time window
+  start: "09:00"
+  end: "21:00"
+  # days: [mon, tue, wed, thu, fri, sat, sun]   # optional; default all days
 ```
 
 > **Back to `qwen4`:** `model: qwen4`, `split.max_workers: 1`, `edit.workers: 1`,
@@ -133,6 +140,7 @@ generate:
 > `split.rate_limit` and `edit.rate_limit` (qwen4 allows 2 concurrent sessions
 > per account; leave one for the server/other clients). `edit`/`cluster`/`generate`
 > inherit `split.llm` and `split.rate_limit`.
+> `active_window` limits AI processing to a local-time window: outside it `split`/`edit`/`cluster`/`generate`/`desc_opt` make no LLM calls (log: `вне окна активности (...)`).
 
 Server `~/.xskill/config.yaml` (no LLM; local Ollama embedding):
 
