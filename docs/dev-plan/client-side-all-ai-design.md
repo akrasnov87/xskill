@@ -226,9 +226,10 @@ ai:
 - `desc_opt`-job: сервер готовит payload — текущий `SKILL.md` (frontmatter),
   сгенерированные/закэшированные cases (train/test), `skill_opt` настройки
   (`n_cases`, `runs_per_case`, `max_iters`, `probe_case_timeout`), снапшот
-  каталога для «诱饵» (decoy) списка.
+  каталога для decoy-списка (embedding остаётся на сервере, поэтому decoy
+  подбирает сервер и кладёт список в payload).
 - Клиент выполняет `optimize_description` + `trigger_probe` локально своим
-  LLM/embed-ключом, возвращает `best_description`, `chosen_reason`, метрики
+  LLM-ключом, возвращает `best_description`, `chosen_reason`, метрики
   (scores/iterations) и, опционально, отчёт кейсов (для `xskill stats`).
 - Сервер применяет description (fast commit) и продолжает цепочку
   graduate/canary; на время ожидания graduate-задача остаётся `pending`
@@ -331,7 +332,10 @@ SkillHub), но **перестаёт использовать для этого 
    ```
 4. Smoke-тест (dim и время ответа):
    ```bash
-   curl -s http://127.0.0.1:11434/v1/embeddings      -H 'Content-Type: application/json'      -d '{"model":"qwen3-embedding:0.6b","input":["деплой навыка на сервер"]}'      | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["data"][0]["embedding"]))'
+   curl -s http://127.0.0.1:11434/v1/embeddings \
+     -H 'Content-Type: application/json' \
+     -d '{"model":"qwen3-embedding:0.6b","input":["деплой навыка на сервер"]}' \
+     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(len(d["data"][0]["embedding"]))'
    ```
    Ожидается 1024 измерения; замерить latency на 100 коротких текстах (цель:
    приемлемо для фоновых embed-задач и query-поиска).
