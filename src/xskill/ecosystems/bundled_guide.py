@@ -80,7 +80,7 @@ def install_bundled_xskill_guide(
         )
     else:
         print(
-            "未检测到已知 agent 生态（claude_code/codex/opencode/cursor/… "
-            "均未发现），跳过装 skill。"
+            "Известные экосистемы агентов не обнаружены (claude_code/codex/opencode/cursor/… "
+            "не найдены) — установка навыка пропускается."
         )
     return installed_ecosystems

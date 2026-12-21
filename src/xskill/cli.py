@@ -82,13 +82,13 @@ def cmd_serve(args, xskill) -> int:
     home_root = None
     if args.home:
         if not args.debug:
-            print("error: --home 仅在 --debug 模式下生效；加 --debug 或去掉 --home",
+            print('error: --home работает только в режиме --debug; добавьте --debug или убберите --home',
                   file=sys.stderr)
             return 2
         from pathlib import Path
         home_root = Path(args.home).expanduser().resolve()
         if not home_root.is_dir():
-            print(f"error: --home 目录不存在: {home_root}", file=sys.stderr)
+            print(f"error: каталог --home не существует: {home_root}", file=sys.stderr)
             return 2
     from xskill.runtime import read_status, write_running
     # ── 单实例守卫：已有活 daemon 时拒绝启动 ──
@@ -97,13 +97,12 @@ def cmd_serve(args, xskill) -> int:
     status = read_status()
     if status.get("running") and not args.force:
         print(
-            f"✗ 已有 xskill daemon 在运行（pid {status.get('pid')}, "
-            f"端口 {status.get('port')}）。",
+            f"✗ Уже запущен демон xskill (pid {status.get('pid')}, порт {status.get('port')}).",
             file=sys.stderr,
         )
         print(
-            "  双 daemon 会抢同一 registry，导致换模型 rebuild 被旧 daemon 抢去用旧"
-            "模型处理。\n  先停掉它再起；确认要强行接管可加 --force。",
+            """  Два демона будут тянуть один registry: rebuild со сменой модели может быть перехвачен старым демоном и обработан старой моделью.
+  Сначала остановите его и запускайте заново; для принудительного перехвата добавьте --force.""",
             file=sys.stderr,
         )
         return 2
@@ -226,41 +225,39 @@ def cmd_registry_list_client() -> int:
 def _print_init_harnesses(detections: list[dict]) -> None:
     if not detections:
         print(
-            "未扫到已知 harness（Claude Code、Codex、Cursor、OpenCode、"
-            "Trae、DeepSeek Harness、ngagent）。"
+            'Известные harness не обнаружены (Claude Code, Codex, Cursor, OpenCode, Trae, DeepSeek Harness, ngagent).'
         )
         return
-    print("本机扫到这些 harness：")
+    print('На этой машине обнаружены такие harness:')
     for index, detection in enumerate(detections, 1):
         print(
-            f"  [{index}] {detection['ecosystem']}  "
-            f"源={detection['source']}  轨迹目录={detection['bridge']}"
+            f"  [{index}] {detection['ecosystem']}  источник={detection['source']}  каталог траекторий={detection['bridge']}"
         )
 
 
 def _print_init_next_steps(connected: bool) -> None:
     if connected:
-        print("已连接 team server。默认 xskill traj search 走团队；只看本机加 --local。")
+        print('Подключено к team server. По умолчанию xskill traj search идёт через команду; чтобы смотреть только свою машину, добавьте --local.')
     else:
-        print("当前没有 team 连接。本机轨迹可以搜：")
-        print("  xskill traj search <词>")
+        print('Подключения к team пока нет. Локальные траектории можно искать:')
+        print('  xskill traj search <запрос>')
         print("  xskill traj read <traj_id>")
-    print("连远端团队拿共享 skill 和同事轨迹：")
-    print("  xskill connect <host:port> --token <token> --name <工号>")
-    print("也可以自己起一台团队服务：")
+    print('Подключиться к удалённой команде ради общих навыков и траекторий коллег:')
+    print('  xskill connect <host:port> --token <token> --name <табельный номер>')
+    print('Можно поднять собственный team server:')
     print("  xskill serve --server")
 
 
 def _print_init_connect_guide(*, address: str = "") -> None:
-    print("token 向你们的 server 管理员要，他们执行 xskill serve --server 时会打印。")
-    print("不要用网上搜到的公共地址。")
+    print('Токен запрашивайте у администратора вашего сервера — он печатается при выполнении xskill serve --server.')
+    print('Не используйте публичные адреса, найденные в интернете.')
     if address:
-        print("补 token 后再连：")
-        print(f"  xskill connect {address} --token <token> --name <工号>")
+        print('Подключиться, указав токен:')
+        print(f"  xskill connect {address} --token <token> --name <табельный номер>")
     else:
-        print("以后要连，再跑：")
-        print("  xskill connect <host:port> --token <token> --name <工号>")
-    print("也可以自己起一台：")
+        print('Чтобы подключиться позднее, выполните:')
+        print('  xskill connect <host:port> --token <token> --name <табельный номер>')
+    print('Можно поднять свой сервер:')
     print("  xskill serve --server")
 
 
@@ -284,47 +281,47 @@ def _offer_optional_connect(args, connected: bool) -> None:
     if connected or args.yes:
         _print_init_next_steps(connected)
         return
-    print("连团队 server 是可选的。现在可以跳过，本机 traj search 已经能用。")
-    print("  回车 / skip：先不连")
-    print("  1：现在连接（要管理员给的地址和 token）")
-    print("  2：看自己起团队服务的命令")
-    choice = input("选择：").strip().lower()
+    print('Подключение к team server необязательно. Можно пропустить: локальный traj search уже работает.')
+    print('  Enter / skip: пока не подключаться')
+    print('  1: подключиться сейчас (нужны адрес и токен от администратора)')
+    print('  2: показать команды запуска собственного team server')
+    choice = input('Выбор: ').strip().lower()
     if choice in ("", "0", "skip", "n", "no", "none", "later"):
-        print("已跳过连接。本机检索：")
-        print("  xskill traj search <词>")
+        print('Подключение пропущено. Локальный поиск:')
+        print('  xskill traj search <запрос>')
         print("  xskill traj read <traj_id>")
         _print_init_connect_guide()
         return
     if choice in ("2", "serve", "server"):
-        print("自己起团队服务：")
+        print('Собственный team server:')
         print("  xskill serve --server")
-        print("启动后终端会打印 join token。本机或同事再：")
-        print("  xskill connect <host:port> --token <刚打印的 token> --name <工号>")
-        print("不要用网上搜到的公共地址。")
-        print("本机检索现在就能用：xskill traj search <词>")
+        print('После запуска терминал напечатает join token. Затем на этой машине или у коллег:')
+        print('  xskill connect <host:port> --token <напечатанный токен> --name <табельный номер>')
+        print('Не используйте публичные адреса, найденные в интернете.')
+        print('Локальный поиск доступен уже сейчас: xskill traj search <запрос>')
         return
     if choice not in ("1", "c", "connect", "y", "yes"):
-        print("未识别的选项，已按跳过连接处理。")
-        print("本机检索：xskill traj search <词>")
+        print('Неизвестный вариант; подключение считается пропущенным.')
+        print('Локальный поиск: xskill traj search <запрос>')
         _print_init_connect_guide()
         return
-    address = input("server 地址 host:port（回车=跳过连接）：").strip()
+    address = input('Адрес сервера host:port (Enter = пропустить подключение): ').strip()
     if not address:
-        print("没有填写地址，已跳过连接。")
+        print('Адрес не указан, подключение пропущено.')
         _print_init_connect_guide()
         return
-    token = input("join token（回车=跳过；向 server 管理员要）：").strip()
+    token = input('join token (Enter = пропустить; запрашивайте у администратора сервера): ').strip()
     if not token:
-        print("没有填写 token，已跳过连接。")
+        print('Токен не указан, подключение пропущено.')
         _print_init_connect_guide(address=address)
         return
-    name = input("工号 / 用户 ID（回车可后补）：").strip() or None
-    print(f"正在连接 {address} …")
+    name = input('Табельный номер / ID пользователя (Enter — можно указать позже): ').strip() or None
+    print(f"Подключение к {address} …")
     code = cmd_connect(_init_connect_args(args, address, token, name))
     if code != 0:
-        print("连接没有成功。本机引导已经完成，可以先用：")
-        print("  xskill traj search <词>")
-        print("连上后再跑 connect。")
+        print('Подключиться не удалось. Локальная настройка уже завершена, можно пользоваться:')
+        print('  xskill traj search <запрос>')
+        print('Запустите connect после подключения.')
 
 
 def _choose_helper_ecosystems(args, detections: list[dict], interactive: bool) -> list[str]:
@@ -333,15 +330,15 @@ def _choose_helper_ecosystems(args, detections: list[dict], interactive: bool) -
     if selected:
         unknown = [name for name in selected if name not in names]
         if unknown:
-            print("warning: 未扫到 " + "、".join(unknown), file=sys.stderr)
+            print('warning: не обнаружены: ' + ', '.join(unknown), file=sys.stderr)
         return [name for name in selected if name in names]
     if not names:
         return []
     if (not interactive) or args.yes:
         return names
-    print("要把 /xskill-helper 装进哪些 harness？")
-    print("  回车或 all：全部    none：不装    或输入编号，逗号分隔")
-    raw = input("选择：").strip().lower()
+    print('В какие harness установить /xskill-helper?')
+    print('  Enter или all: все    none: не устанавливать    или введите номера через запятую')
+    raw = input('Выбор: ').strip().lower()
     if raw in ("", "all", "y", "yes"):
         return names
     if raw in ("none", "n", "no", "skip"):
@@ -383,23 +380,23 @@ def cmd_init(args) -> int:
     _print_init_harnesses(detections)
     connected = get_team_client_state_path().is_file()
     if connected:
-        print("已有 team 连接，团队检索可用。")
+        print('Team-подключение уже есть, командный поиск доступен.')
     else:
-        print("未连接 team server。先完成本机轨迹处理，不必先 connect。")
+        print('Team server не подключён. Сначала завершите локальную обработку траекторий; connect не обязателен.')
 
     if not args.skills_only:
-        print("轨迹处理：开启。正在扫描并转换本机会话…")
+        print('Обработка траекторий: включена. Сканирую и преобразую локальные сессии…')
         report = ensure_local_sessions(
             home_root=home, force=args.force, skip_if_server=False,
         )
         if report.get("ran"):
             for eco, count in (report.get("bridged") or {}).items():
-                print(f"  {eco}: 新转换 {count} 条")
+                print(f"  {eco}: преобразовано {count} шт.")
             for eco, err in (report.get("errors") or {}).items():
                 print(f"  warning: {eco} {err}", file=sys.stderr)
         elif report.get("reason") == "already":
-            print("轨迹处理：本机索引已在，未重复全量扫描（加 --force 可重扫）。")
-        print("本机检索：xskill traj search <词>    读原文：xskill traj read <id>")
+            print('Обработка траекторий: локальный индекс уже есть, полный проход не повторялся (добавьте --force для пересканирования).')
+        print('Локальный поиск: xskill traj search <запрос>    чтение текста: xskill traj read <id>')
 
     if args.no_skill:
         _offer_optional_connect(args, connected)
@@ -409,7 +406,7 @@ def cmd_init(args) -> int:
     if chosen:
         install_bundled_xskill_guide(target_root=home, ecosystems=chosen)
     elif detections:
-        print("未安装 /xskill-helper。以后可再跑 xskill init，或 xskill connect 后自动装。")
+        print('/xskill-helper не установлен. Позже можно снова выполнить xskill init или он установится автоматически после xskill connect.')
     _offer_optional_connect(args, connected)
     return 0
 
@@ -459,30 +456,29 @@ def cmd_connect(args) -> int:
         report = _privacy_report(state, load_policy(), time_budget_seconds=2.0)
     except ValueError as exc:
         report = None
-        print(f"privacy: 规则文件损坏，采集已停止：{exc}", file=sys.stderr)
+        print(f"privacy: файл правил повреждён, сбор остановлен: {exc}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 摘要只是展示，不能挡住 connect
         report = None
-        print(f"privacy: 本机轨迹清单统计失败，稍后用 xskill privacy status 查看：{exc}", file=sys.stderr)
+        print(f"privacy: не удалось подсчитать список локальных траекторий; проверьте позже через xskill privacy status: {exc}", file=sys.stderr)
     if report is not None:
-        print(f"privacy: {report.mode}（{_PRIVACY_ORIGIN_LABEL[report.origin]}；"
-              f"{_PRIVACY_MODE_MEANING[report.mode]}）")
+        print(f"privacy: {report.mode} ({_PRIVACY_ORIGIN_LABEL[report.origin]}; "
+              f"{_PRIVACY_MODE_MEANING[report.mode]})")
         total = report.upload + report.skip
         if not report.complete:
-            print("  本机轨迹较多，项目清单仍在统计中，稍后用 xskill privacy status 查看。")
+            print('  Локальных траекторий много; список проектов ещё подсчитывается — проверьте позже через xskill privacy status.')
         elif report.mode == "allowlist":
             if report.upload == 0:
-                print(f"  本机发现 {len(report.projects)} 个项目、共 {total} 条轨迹，当前全部不会上传。")
+                print(f"  Обнаружено {len(report.projects)} проектов, всего {total} траекторий — сейчас ничего не будет загружаться.")
             else:
-                print(f"  本机发现 {len(report.projects)} 个项目、共 {total} 条轨迹，"
-                      f"将上传 {report.upload} 条，不上传 {report.skip} 条。")
-            print("  放行方式：")
-            print("    cd <项目目录> && xskill privacy allow     放行一个项目")
-            print("    xskill privacy review                       逐个过一遍")
-            print("    xskill privacy status                       查看清单")
+                print(f"  Обнаружено {len(report.projects)} проектов, всего {total} траекторий, к загрузке {report.upload}, не загружено {report.skip}.")
+            print('  Как разрешать:')
+            print('    cd <каталог проекта> && xskill privacy allow     разрешить один проект')
+            print('    xskill privacy review                       просмотреть по одному')
+            print('    xskill privacy status                       посмотреть список')
         else:
-            print(f"  本机发现 {len(report.projects)} 个项目、共 {total} 条轨迹，将在后台开始上传。")
-            print("  不想上传的项目：xskill privacy deny <path>（下一轮扫描即生效，已传的不会删除）")
-            print("  改为只传放行项目：xskill privacy mode allowlist")
+            print(f"  Обнаружено {len(report.projects)} проектов, всего {total} траекторий — загрузка начнётся в фоне.")
+            print('  Проекты, которые не нужно загружать: xskill privacy deny <path> (вступит в силу со следующего прохода сканирования; уже загруженное не удаляется)')
+            print('  Переключиться на загрузку только разрешённых проектов: xskill privacy mode allowlist')
 
     # 握手或复用已存连接成功后再装 /xskill-helper：前台阻塞循环开始前必须先装，
     # 否则 Linux 退化成 run_forever 后这条命令再也走不到安装。
@@ -506,13 +502,13 @@ def cmd_connect(args) -> int:
     try:
         st = backend.install_and_start()
     except ServiceError as e:
-        print(f"error: 后台常驻启动失败：{e}", file=sys.stderr)
-        print("  可先用 `xskill connect --foreground` 在前台验证连接是否正常。",
+        print(f"error: не удалось запустить фоновую службу: {e}", file=sys.stderr)
+        print('  Сначала можно проверить подключение в переднем плане: `xskill connect --foreground`.',
               file=sys.stderr)
         return 1
     print(f"background task started: {st.get('task_name') or st.get('backend')}"
           f"  (pid={st.get('pid')})")
-    print("  用 `xskill status` 查看，`xskill stop` 停止。")
+    print('  Состояние — `xskill status`, остановка — `xskill stop`.')
     return 0
 
 
@@ -525,7 +521,7 @@ def _connect_handshake(args, state_path):
     from xskill.team.client.daemon import register_with_server_full
 
     if not args.token:
-        print("error: 首次 connect 必须带 --token（server 启动时打印的 join token）",
+        print('error: первый connect требует --token (join token печатается сервером при запуске)',
               file=sys.stderr)
         return None
     server_url = args.address
@@ -558,7 +554,7 @@ def _connect_handshake(args, state_path):
         )
         client_id = reg["client_id"]
     except Exception as e:
-        print(f"error: 注册失败: {e}", file=sys.stderr)
+        print(f"error: ошибка регистрации: {e}", file=sys.stderr)
         return None
     state = ClientState(server_url=server_url, client_id=client_id,
                         join_token=args.token,
@@ -572,8 +568,8 @@ def _connect_handshake(args, state_path):
     # token 幂等(重连拿到同一个),丢了重新 connect 即可再看到。
     dash_token = reg.get("dashboard_token")
     if dash_token:
-        print(f"dashboard 登录: 用户名 {args.name} + token {dash_token}"
-              f"  (server 看板地址 {server_url}/)")
+        print(f"Вход в dashboard: пользователь {args.name} + token {dash_token}"
+              f"  (адрес дашборда сервера {server_url}/)")
     return state
 
 
@@ -634,13 +630,12 @@ def _print_connect_status(st: dict, as_json: bool) -> None:
     # 纯升级用户（无规则、生效 denylist）status 输出保持原样，不多这一行。
     if privacy and (privacy["mode"] == "allowlist" or privacy["rules"]["allow"] or privacy["rules"]["deny"]):
         rules = privacy["rules"]
-        server_text = privacy["server_mode"] or ("未下发" if privacy["connected"] else "(未连接)")
+        server_text = privacy["server_mode"] or ('не задан' if privacy["connected"] else '(не подключено)')
         print(f"  privacy  : {privacy['mode']} ({_PRIVACY_ORIGIN_LABEL[privacy['mode_origin']]}"
               f"; server {server_text})  "
-              f"allow {rules['allow']}, deny {rules['deny']}; "
-              f"上传 {privacy['upload']} 条 / 不上传 {privacy['skip']} 条")
+              f"allow {rules['allow']}, deny {rules['deny']}; загружено {privacy['upload']} шт. / не загружено {privacy['skip']} шт.")
     if st.get("privacy_error"):
-        print(f"  privacy  : 规则文件损坏，采集已停止：{st['privacy_error']}")
+        print(f"  privacy  : файл правил повреждён, сбор остановлен: {st['privacy_error']}")
     if st.get("warning"):
         print(f"  warning  : {st['warning']}")
 
@@ -651,8 +646,8 @@ def cmd_start(args) -> int:
     from xskill.config import get_team_client_state_path
     from xskill.team.client.service import ServiceError, get_backend
     if not get_team_client_state_path().is_file():
-        print("error: 尚未连接过 server。先跑一次：\n"
-              "  xskill connect <host:port> --token <token>",
+        print("""error: вы ещё не подключались к серверу. Сначала выполните:
+  xskill connect <host:port> --token <token>""",
               file=sys.stderr)
         return 2
     try:
@@ -673,7 +668,7 @@ def cmd_update(args) -> int:
     )
     current = _current_version("xskill")
     if not current:
-        print("error: 无法读取当前版本", file=sys.stderr)
+        print('error: не удалось определить текущую версию', file=sys.stderr)
         return 1
     try:
         current_version = Version(current)
@@ -694,21 +689,21 @@ def cmd_update(args) -> int:
             }
         except Exception as state_error:
             # 连接信息坏了只影响回退通道，不该挡住 PyPI 主路径。
-            print(f"warning: 读取 team 连接信息失败，禁用 server 回退（{state_error}）",
+            print(f"warning: не удалось прочитать данные team-подключения, резервный канал через сервер отключён ({state_error})",
                   file=sys.stderr)
     updater = AutoUpdater(**server_kwargs, use_proxy=args.use_proxy)
 
-    print(f"当前版本: {current}")
-    print("正在查询 PyPI...")
+    print(f"Текущая версия: {current}")
+    print('Запрашиваю PyPI...')
     latest = _latest_pypi_version("xskill")
     if not latest:
-        print("查询 PyPI 失败，尝试 team server 通道...")
+        print('Не удалось запросить PyPI, пробую канал team server...')
         if current_version is not None and updater._check_server_fallback(
             current, current_version, reason="pypi_query_failed", restart=False,
         ):
-            print("已通过 team server wheel 升级完成")
+            print('Обновление через wheel с team server завершено')
             return 0
-        print("error: 查询 PyPI 失败且 server 通道不可用，请检查网络",
+        print('error: запрос к PyPI не удался и канал сервера недоступен — проверьте сеть',
               file=sys.stderr)
         return 1
     try:
@@ -716,23 +711,23 @@ def cmd_update(args) -> int:
             if updater._check_server_fallback(
                 current, current_version, reason="pypi_not_ahead", restart=False,
             ):
-                print("已通过 team server wheel 升级完成")
+                print('Обновление через wheel с team server завершено')
                 return 0
-            print(f"已是最新版本 ({current})")
+            print(f"Уже последняя версия ({current})")
             return 0
     except Exception:
-        logger.warning("PyPI 返回的版本号无法比较：%s", latest, exc_info=True)
-    print(f"发现新版本: {latest}，开始升级...")
+        logger.warning('Не удалось сравнить версию, возвращённую PyPI: %s', latest, exc_info=True)
+    print(f"Найдена новая версия: {latest}, начинаю обновление...")
     if not updater._install(latest):
-        print("pip 升级失败，尝试 team server 通道...")
+        print('Обновление через pip не удалось, пробую канал team server...')
         if current_version is not None and updater._check_server_fallback(
             current, current_version, reason="pypi_install_failed", restart=False,
         ):
-            print("已通过 team server wheel 升级完成")
+            print('Обновление через wheel с team server завершено')
             return 0
-        print("error: 升级失败，请检查 pip 配置和日志", file=sys.stderr)
+        print('error: обновление не удалось — проверьте конфигурацию pip и журнал', file=sys.stderr)
         return 1
-    print(f"升级到 {latest} 成功，正在重启...")
+    print(f"Обновление до {latest} завершено, перезапускаюсь...")
     _restart()
     return 0  # 不会到达这里
 
@@ -751,10 +746,10 @@ def cmd_dashboard(args) -> int:
         from xskill.runtime import read_status
         status = read_status()
         if status.get("running"):
-            print(f"本机看板: http://127.0.0.1:{status.get('port')}/")
+            print(f"Локальный дашборд: http://127.0.0.1:{status.get('port')}/")
             return 0
-        print("error: 未连接 team server，本机也没有运行中的 serve。\n"
-              "  先跑：xskill connect <host:port> --token <t> --name <你的名字>",
+        print("""error: нет подключения к team server и нет запущенного serve на этой машине.
+  Сначала выполните: xskill connect <host:port> --token <t> --name <ваше имя>""",
               file=sys.stderr)
         return 1
     state = load_client_state(state_path)
@@ -775,19 +770,18 @@ def cmd_dashboard(args) -> int:
     except urllib.error.HTTPError as http_error:
         detail = http_error.read().decode("utf-8", "replace")[:300]
         if http_error.code == 404:
-            print("error: server 版本过旧，不支持免密链接（需 ≥0.6.14），"
-                  "请管理员先升级 server", file=sys.stderr)
+            print('error: версия server слишком стара, ссылки входа без пароля не поддерживаются (нужно ≥0.6.14), попросите администратора обновить сервер', file=sys.stderr)
         else:
-            print(f"error: server 拒绝签发登录链接（HTTP {http_error.code}）: "
+            print(f"error: сервер отказался выдавать ссылку входа (HTTP {http_error.code}): "
                   f"{detail}", file=sys.stderr)
         return 1
     except Exception as network_error:
-        print(f"error: 连不上 server: {network_error}", file=sys.stderr)
+        print(f"error: нет связи с сервером: {network_error}", file=sys.stderr)
         return 1
-    print(f"身份: {link_info['user']}")
-    print("免密登录链接（10 分钟内有效，仅可用一次）:")
+    print(f"Пользователь: {link_info['user']}")
+    print('Ссылка входа без пароля (действует 10 минут, одноразовая):')
     print(f"  {server_base}{link_info['path']}")
-    print("  （打不开时：需 server 看板允许远程访问，见 dashboard.public 配置）")
+    print('  (если не открывается: на дашборде сервера должен быть разрешён удалённый доступ, см. настройку dashboard.public)')
     return 0
 
 
@@ -891,8 +885,8 @@ def _team_client_http_and_headers():
 
     state_path = get_team_client_state_path()
     if not state_path.is_file():
-        print("error: 未连接 team server。先跑：\n"
-              "  xskill connect <host:port> --token <t> --name <你的名字>",
+        print("""error: нет подключения к team server. Сначала выполните:
+  xskill connect <host:port> --token <t> --name <ваше имя>""",
               file=sys.stderr)
         return None, None
     state = load_client_state(state_path)
@@ -922,12 +916,12 @@ def _emit_skillhub_search_meta_warnings(
     """根据 skill_hub/search 的 meta 向 stderr 提示空库 / BM25 降级。"""
     if search_meta.get("corpus_empty") and not has_results:
         _write_search_output(
-            "warning: skillhub 暂无可搜索的 skill（库为空）",
+            'warning: в SkillHub пока нет навыков для поиска (база пуста)',
             to_stderr=True,
         )
     if search_meta.get("degraded_to_bm25"):
         _write_search_output(
-            "warning: 语义检索不可用，已降级为 BM25 关键词搜索",
+            'warning: семантический поиск недоступен, выполнен откат на BM25 (ключевые слова)',
             to_stderr=True,
         )
 
@@ -975,11 +969,12 @@ def _source_label(row: dict) -> str:
     source_path = str(row.get("source_path") or "")
     path_parts = source_path.replace("\\", "/").split("/")
     if source == "repo":
-        return "XSkill 自蒸馏生成"
-    if source.startswith("上传者:"):
-        return f"{source}（用户上传）"
+        return 'создано самодистилляцией XSkill'
+    if source.startswith("上传者:"):  # data-значение бэкенда, не переводим
+        who = source.split(":", 1)[1].strip()
+        return f"загружено пользователем: {who}" if who else "загружено пользователем"
     if len(path_parts) >= 2 and path_parts[0] == "user_skill_hub":
-        return f"用户上传（{path_parts[1]}）"
+        return f"Загружено пользователем ({path_parts[1]})"
     return "SkillHub"
 
 
@@ -987,9 +982,9 @@ def _match_summary(row: dict) -> str:
     match = row.get("match")
     match_parts: list[str] = []
     if isinstance(match, dict) and match.get("bm25_rank") is not None:
-        match_parts.append(f"关键词排名 #{match['bm25_rank']}")
+        match_parts.append(f"ранг по ключевым словам #{match['bm25_rank']}")
     if isinstance(match, dict) and match.get("semantic_rank") is not None:
-        match_parts.append(f"语义排名 #{match['semantic_rank']}")
+        match_parts.append(f"ранг по семантике #{match['semantic_rank']}")
     if row.get("ux_avg") is not None:
         match_parts.append(f"ux {row['ux_avg']}")
     return "    ".join(match_parts)
@@ -998,8 +993,8 @@ def _match_summary(row: dict) -> str:
 def _render_search_metadata_results(results: list[dict], query: str) -> None:
     """精简渲染只读搜索结果，绝不展示本机路径或 harness 安装信息。"""
     output_lines = [
-        f"搜索：{query}",
-        f"找到 {len(results)} 个 skill",
+        f"Поиск: {query}",
+        f"Найдено {len(results)} навыков",
         "=" * 64,
     ]
     for index, row in enumerate(results, start=1):
@@ -1009,22 +1004,22 @@ def _render_search_metadata_results(results: list[dict], query: str) -> None:
         output_lines.append(
             f"[{index}/{len(results)}] {display_name or row['skill_id']}"
         )
-        output_lines.append(f"ID：{row['skill_id']}")
+        output_lines.append(f"ID: {row['skill_id']}")
         description = " ".join(str(row.get("description") or "").split())
         if len(description) > 180:
             description = f"{description[:177].rstrip()}..."
-        output_lines.append(f"描述：{description or '（无描述）'}")
-        output_lines.append(f"来源：{_source_label(row)}")
+        output_lines.append(f"Описание: {description or '(без описания)'}")
+        output_lines.append(f"Источник: {_source_label(row)}")
         match_summary = _match_summary(row)
         if match_summary:
-            output_lines.append(f"匹配：{match_summary}")
-        output_lines.append(f"下载：xskill download {row['skill_id']}")
+            output_lines.append(f"Совпадение: {match_summary}")
+        output_lines.append(f"Загрузка: xskill download {row['skill_id']}")
     output_lines.append("=" * 64)
     _write_search_output("\n".join(output_lines))
 
 
 def _render_search_results(
-    results: list[dict], query: str, *, heading: str = "搜索",
+    results: list[dict], query: str, *, heading: str = 'Поиск',
 ) -> None:
     """渲染已经下载/安装的结果，不重新探测本机生态。"""
     harness_names = {
@@ -1038,8 +1033,8 @@ def _render_search_results(
         "trae": "Trae",
     }
     output_lines = [
-        f"{heading}：{query}",
-        f"找到 {len(results)} 个 skill",
+        f"{heading}: {query}",
+        f"Найдено {len(results)} навыков",
         "=" * 64,
     ]
     successful_installations = 0
@@ -1050,28 +1045,28 @@ def _render_search_results(
         output_lines.append(
             f"[{index}/{len(results)}] {display_name or row['skill_id']}"
         )
-        output_lines.append(f"ID：{row['skill_id']}")
+        output_lines.append(f"ID: {row['skill_id']}")
 
         description = " ".join(str(row.get("description") or "").split())
         if len(description) > 180:
             description = f"{description[:177].rstrip()}..."
-        output_lines.append(f"描述：{description or '（无描述）'}")
+        output_lines.append(f"Описание: {description or '(без описания)'}")
 
         source_path = str(row.get("source_path") or "")
-        output_lines.append(f"来源: {_source_label(row)}")
+        output_lines.append(f"Источник: {_source_label(row)}")
         if source_path:
             output_lines.append(f"  {source_path}")
 
         match_summary = _match_summary(row)
         if match_summary:
-            output_lines.append(f"匹配：{match_summary}")
+            output_lines.append(f"Совпадение: {match_summary}")
 
         installation_records = row.get("installations")
         if not isinstance(installation_records, list):
             installation_records = []
         local_path = row.get("path")
         if local_path:
-            output_lines.append(f"本地：{local_path}")
+            output_lines.append(f"Локально: {local_path}")
         successful_groups: dict[tuple[str, str], list[str]] = {}
         failed_records: list[dict] = []
         for record in installation_records:
@@ -1093,25 +1088,25 @@ def _render_search_results(
                 failed_record["harness_name"] = harness_name
                 failed_records.append(failed_record)
         if successful_groups or failed_records:
-            output_lines.append("已安装到：")
+            output_lines.append('Установлено в:')
         for (target, mode), names in successful_groups.items():
-            output_lines.append(f"  [成功] {' / '.join(names)} [{mode}]")
+            output_lines.append(f"  [успешно] {' / '.join(names)} [{mode}]")
             output_lines.append(f"    {target}")
         for record in failed_records:
             error_text = " ".join(str(record.get("error") or "").split())
             output_lines.append(
-                f"  [失败] {record['harness_name']} 安装失败"
+                f"  [ошибка] {record['harness_name']}: установка не удалась"
             )
             output_lines.append(
-                f"    目标：{record.get('target') or '（未知）'}"
+                f"    цель: {record.get('target') or '(неизвестно)'}"
             )
             output_lines.append(
-                f"    原因：{error_text or '安装器未提供错误信息'}"
+                f"    причина: {error_text or 'установщик не сообщил причину ошибки'}"
             )
     output_lines.append("=" * 64)
     output_lines.append(
-        f"完成：{len(results)} 个 skill，"
-        f"{successful_installations} 条 harness 安装记录"
+        f"Готово: {len(results)} навыков, "
+        f"{successful_installations} записей установки в harness"
     )
     _write_search_output("\n".join(output_lines))
 
@@ -1119,8 +1114,8 @@ def _render_search_results(
 def _safe_search_http_error(response) -> dict:
     """只从已知结构化错误中提取安全字段，绝不回显原始响应。"""
     canonical_messages = {
-        "SKILL_HUB_SOURCE_UNAVAILABLE": "SkillHub 数据源暂时不可用",
-        "SKILL_HUB_SEARCH_FAILED": "服务器执行 SkillHub 搜索时发生异常",
+        "SKILL_HUB_SOURCE_UNAVAILABLE": 'Источник SkillHub временно недоступен',
+        "SKILL_HUB_SEARCH_FAILED": 'На сервере произошла ошибка при выполнении поиска SkillHub',
     }
     try:
         response_payload = response.json()
@@ -1138,7 +1133,7 @@ def _safe_search_http_error(response) -> dict:
     raw_code = response_payload.get("code")
     code = raw_code if raw_code in canonical_messages else "HTTP_ERROR"
     message = canonical_messages.get(
-        code, "服务器未提供可安全展示的结构化错误信息",
+        code, 'Сервер не предоставил структурированную ошибку, безопасную для отображения',
     )
     raw_request_id = response_payload.get("request_id")
     response_headers = getattr(response, "headers", {})
@@ -1199,12 +1194,12 @@ def _stdin_is_interactive() -> bool:
 
 def _prompt_download_agents(candidates: list[str]) -> list[str] | None:
     """用无依赖的编号多选询问 harness；None 表示用户取消。"""
-    lines = ["选择要安装到的 harness（可多选）："]
+    lines = ['Harness для установки (можно выбрать несколько): ']
     for index, ecosystem in enumerate(candidates, start=1):
         lines.append(
             f"  {index}. {_DOWNLOAD_AGENT_LABELS[ecosystem]}"
         )
-    lines.append("输入编号（逗号/空格分隔）；直接回车全选；q 取消。")
+    lines.append('Введите номера (через запятую/пробел); Enter — выбрать все; q — отмена. ')
     _write_search_output("\n".join(lines), to_stderr=True)
     while True:
         sys.stderr.write("> ")
@@ -1231,7 +1226,7 @@ def _prompt_download_agents(candidates: list[str]) -> list[str] | None:
                 candidates[index - 1] for index in indexes
             ))
         _write_search_output(
-            f"请输入 1-{len(candidates)} 的编号，或 q 取消。",
+            f"Введите номер от 1 до {len(candidates)}, либо q для отмены.",
             to_stderr=True,
         )
 
@@ -1252,30 +1247,27 @@ def _select_download_agents(args) -> tuple[list[str] | None, int]:
         selected = explicit_agents or _detected_download_agents()
         if not selected:
             _write_search_output(
-                "warning: 未检测到可安装的 harness；skill 将仅持久下载，"
-                "也可用 --agent <name> -y 显式安装。",
+                'warning: устанавливаемые harness не обнаружены; навык будет только постоянно загружен, также можно установить явно через --agent <name> -y.',
                 to_stderr=True,
             )
         return selected, 0
 
     if not _stdin_is_interactive():
         _write_search_output(
-            "error: 当前不是交互终端；请使用可重复的 "
-            "--agent <name> 并加 -y，或仅加 -y 自动选择已检测 harness。",
+            'error: текущий терминал не интерактивный; используйте повторяемый --agent <name> с -y или только -y для автовыбора обнаруженных harness.',
             to_stderr=True,
         )
         return None, 2
     candidates = explicit_agents or _detected_download_agents()
     if not candidates:
         _write_search_output(
-            "warning: 未检测到可安装的 harness；skill 将仅持久下载，"
-            "也可用 --agent <name> -y 显式安装。",
+            'warning: устанавливаемые harness не обнаружены; навык будет только постоянно загружен, также можно установить явно через --agent <name> -y.',
             to_stderr=True,
         )
         return [], 0
     selected = _prompt_download_agents(candidates)
     if selected is None:
-        _write_search_output("已取消下载。", to_stderr=True)
+        _write_search_output('Загрузка отменена.', to_stderr=True)
         return None, 0
     return selected, 0
 
@@ -1303,8 +1295,7 @@ def cmd_search_hub(args, http=None, headers=None) -> int:
                         headers=headers)
         if resp.status_code == 404:
             _write_search_output(
-                "error: server 版本过旧，不支持 skillhub 搜索（需 ≥0.6.17），"
-                "请管理员先升级 server",
+                'error: версия server слишком стара, поиск SkillHub не поддерживается (нужно ≥0.6.17), попросите администратора обновить сервер',
                 to_stderr=True,
             )
             return 1
@@ -1316,12 +1307,12 @@ def cmd_search_hub(args, http=None, headers=None) -> int:
                 ))
             else:
                 error_lines = [
-                    f"error: 搜索失败 HTTP {safe_error['http_status']}",
-                    f"  原因: {safe_error['message']}",
+                    f"error: поиск не удался, HTTP {safe_error['http_status']}",
+                    f"  причина: {safe_error['message']}",
                 ]
                 if safe_error["request_id"]:
                     error_lines.append(
-                        f"  错误编号: {safe_error['request_id']}"
+                        f"  ID ошибки: {safe_error['request_id']}"
                     )
                 _write_search_output(
                     "\n".join(error_lines), to_stderr=True,
@@ -1336,9 +1327,9 @@ def cmd_search_hub(args, http=None, headers=None) -> int:
                 _write_search_output("[]")
             else:
                 if search_meta.get("corpus_empty"):
-                    _write_search_output("skillhub 暂无可搜索的 skill")
+                    _write_search_output('В SkillHub пока нет навыков для поиска')
                 else:
-                    _write_search_output("skillhub 无匹配 skill")
+                    _write_search_output('В SkillHub нет подходящих навыков')
             return 0
         if getattr(args, "download", False):
             from xskill.config import XSKILL_HOME
@@ -1353,8 +1344,7 @@ def cmd_search_hub(args, http=None, headers=None) -> int:
                 )
                 if bundle.status_code != 200:
                     _write_search_output(
-                        f"warning: 拉取 {result['skill_id']} 失败 "
-                        f"HTTP {bundle.status_code}",
+                        f"warning: не удалось загрузить {result['skill_id']}, HTTP {bundle.status_code}",
                         to_stderr=True,
                     )
                     continue
@@ -1376,8 +1366,7 @@ def cmd_search_hub(args, http=None, headers=None) -> int:
                 installed.append(installed_entry)
     except (httpx.HTTPError, OSError) as network_error:
         _write_search_output(
-            f"error: 无法连接 team server（{type(network_error).__name__}），"
-            "server 可能未响应，请检查网络或联系管理员",
+            f"error: не удалось подключиться к team server ({type(network_error).__name__}): сервер, возможно, не отвечает — проверьте сеть или обратитесь к администратору",
             to_stderr=True,
         )
         return 1
@@ -1429,14 +1418,14 @@ def _traj_match_line(hit: dict) -> str:
     for item in hit.get("sources") or []:
         name = str(item)
         if name == "vector":
-            labels.append("语义")
+            labels.append('семантика')
         elif name == "keyword":
-            labels.append("关键词")
+            labels.append('ключевые слова')
         elif name:
             labels.append(name)
     score = f"{float(hit.get('score') or 0.0):.3f}"
     if labels:
-        return f"{score}（{'、'.join(labels)}）"
+        return f"{score} ({', '.join(labels)})"
     return score
 
 
@@ -1446,7 +1435,7 @@ def _render_search_kind_hits(
     unknown = list((meta or {}).get("unknown_names") or [])
     if unknown:
         _write_search_output(
-            "warning: 未识别工号 " + "、".join(unknown),
+            'warning: нераспознанные табельные номера: ' + ', '.join(unknown),
             to_stderr=True,
         )
     if kind != "atom":
@@ -1457,14 +1446,14 @@ def _render_search_kind_hits(
     if not hits:
         if (meta or {}).get("corpus_empty"):
             _write_search_output(
-                "Atom 索引尚未建成，或指定工号还没有可搜目录",
+                'Индекс атомов ещё не построен или для указанных табельных номеров пока нет каталогов для поиска',
             )
         else:
-            _write_search_output(f"Atom 无匹配：{query}")
+            _write_search_output(f"По атомам совпадений нет: {query}")
         return
-    count_label = f"找到 {len(hits)} 个 Atom"
+    count_label = f"Найдено {len(hits)} атомов"
     output_lines = [
-        f"搜索：{query}",
+        f"Поиск: {query}",
         count_label,
         "=" * 64,
     ]
@@ -1479,21 +1468,21 @@ def _render_search_kind_hits(
         )
         description = hit.get("summary") or ""
         output_lines.append(f"[{index}/{len(hits)}] {title}")
-        output_lines.append(f"轨迹 ID：{hit.get('traj_id') or '-'}")
-        output_lines.append(f"工号：{hit.get('user') or '（未知）'}")
+        output_lines.append(f"ID траектории: {hit.get('traj_id') or '-'}")
+        output_lines.append(f"Табельный номер: {hit.get('user') or '(неизвестно)'}")
         if hit.get("atom_id"):
-            output_lines.append(f"Atom ID：{hit['atom_id']}")
+            output_lines.append(f"ID атома: {hit['atom_id']}")
         start = hit.get("offset_start")
         end = hit.get("offset_end")
         if start is not None or end is not None:
-            output_lines.append(f"行号：L{start}-L{end}")
+            output_lines.append(f"Строки: L{start}-L{end}")
         output_lines.append(
-            f"描述：{_clip_search_description(description) or '（无描述）'}"
+            f"Описание: {_clip_search_description(description) or '(без описания)'}"
         )
-        output_lines.append(f"匹配：{_traj_match_line(hit)}")
+        output_lines.append(f"Совпадение: {_traj_match_line(hit)}")
         used = [str(item) for item in (hit.get("used_skills") or []) if item]
         if used:
-            output_lines.append("用过：" + "、".join(used))
+            output_lines.append('Использованные навыки: ' + ', '.join(used))
     output_lines.append("=" * 64)
     _write_search_output("\n".join(output_lines))
 
@@ -1508,11 +1497,10 @@ def _local_traj_md_hint() -> str:
     ]
     if not directories:
         return (
-            "本机还没有 ~/.xskill/*_sessions。"
-            "可先 xskill init，再用本 harness 的 grep 搜这些目录里的 traj_*.md。"
+            'На этой машине ещё нет ~/.xskill/*_sessions. Выполните xskill init, затем ищите traj_*.md в этих каталогах через grep самого harness.'
         )
     lines = [
-        "本机轨迹原文目录如下，可用本 harness 的 grep 直接搜里面的 traj_*.md：",
+        'Каталоги с исходными траекториями на этой машине; внутри можно искать traj_*.md через grep самого harness:',
     ]
     lines.extend(f"  {directory}" for directory in directories)
     return "\n".join(lines)
@@ -1536,13 +1524,11 @@ def _maybe_bootstrap_local_traj() -> None:
     new_count = sum((report.get("bridged") or {}).values())
     if harnesses:
         message = (
-            f"已扫描本机 {('、'.join(harnesses))}，转换 {new_count} 条新会话。"
-            "之后可用 xskill traj search。"
+            f"Локально просканировано: {(', '.join(harnesses))}, преобразовано {new_count} новых сессий. Дальше доступен xskill traj search."
         )
     else:
         message = (
-            "未检测到 Claude Code、Codex、Cursor 等 harness。"
-            "装好其中之一后再跑 xskill init。"
+            'Harness вроде Claude Code, Codex, Cursor не обнаружены. Установите один из них и снова выполните xskill init.'
         )
     _write_search_output(message, to_stderr=True)
 
@@ -1569,11 +1555,11 @@ def _cmd_search_kind(args, *, kind: str, http=None, headers=None) -> int:
     query = "" if id_mode else " ".join(terms).strip()
     usage = "xskill atom search <query>" if kind == "atom" else "xskill traj search <query>"
     if not query and not id_mode:
-        _write_search_output(f"error: 用法 {usage}", to_stderr=True)
+        _write_search_output(f"error: использование: {usage}", to_stderr=True)
         return 2
     page = int(getattr(args, "page", 1) or 1)
     if page < 1:
-        _write_search_output("error: --page 从 1 起", to_stderr=True)
+        _write_search_output('error: --page начинается с 1', to_stderr=True)
         return 2
     names = parse_search_names(getattr(args, "name", "") or "")
     force_team = getattr(args, "team", False)
@@ -1614,7 +1600,7 @@ def _cmd_search_kind_local(
 
     if names:
         _write_search_output(
-            "warning: --name 仅 team 检索有效，本机检索忽略",
+            'warning: --name работает только в team-поиске; локальный поиск его игнорирует',
             to_stderr=True,
         )
     if kind == "traj":
@@ -1628,7 +1614,7 @@ def _cmd_search_kind_local(
         hits = search_indexed_atoms(query, top_k=top_k)
     except Exception as search_error:
         _write_search_output(
-            f"error: 本地Atom检索失败（{type(search_error).__name__}）",
+            f"error: локальный поиск по атомам не удался ({type(search_error).__name__})",
             to_stderr=True,
         )
         return 1
@@ -1684,7 +1670,7 @@ def _cmd_search_traj_local(
         else:
             if card_ids:
                 _write_search_output(
-                    "error: 指定 traj_id 时请加 --cards",
+                    'error: при указании traj_id добавьте --cards',
                     to_stderr=True,
                 )
                 return 2
@@ -1699,7 +1685,7 @@ def _cmd_search_traj_local(
                 ))
     except Exception as search_error:
         _write_search_output(
-            f"error: 本地轨迹检索失败（{type(search_error).__name__}）",
+            f"error: локальный поиск по траекториям не удался ({type(search_error).__name__})",
             to_stderr=True,
         )
         return 1
@@ -1733,25 +1719,24 @@ def _cmd_search_kind_team(
         if kind == "atom"
         else "/api/v1/team/trajectories/search"
     )
-    label = "Atom" if kind == "atom" else "轨迹"
+    label = "Atom" if kind == "atom" else 'траектория'
     try:
         resp = http.get(path, params=params, headers=headers)
     except (httpx.HTTPError, OSError) as network_error:
         _write_search_output(
-            f"error: 无法连接 team server（{type(network_error).__name__}），"
-            "server 可能未响应，请检查网络或联系管理员",
+            f"error: не удалось подключиться к team server ({type(network_error).__name__}): сервер, возможно, не отвечает — проверьте сеть или обратитесь к администратору",
             to_stderr=True,
         )
         return 1
     if resp.status_code == 404:
         _write_search_output(
-            f"error: server 版本过旧，不支持{label}检索，请管理员先升级 server",
+            f"error: версия сервера слишком стара, {label}: поиск не поддерживается, попросите администратора обновить сервер",
             to_stderr=True,
         )
         return 1
     if resp.status_code != 200:
         _write_search_output(
-            f"error: {label}检索失败 HTTP {resp.status_code}",
+            f"error: {label}, поиск не удался, HTTP {resp.status_code}",
             to_stderr=True,
         )
         return 1
@@ -1808,7 +1793,7 @@ def _cmd_search_local(args, *, post=None) -> int:
     query = " ".join(args.terms).strip()
     if getattr(args, "download", False):
         _write_search_output(
-            "warning: --download 仅 team 模式有效，本地技能已在本机，忽略",
+            'warning: --download работает только в team-режиме; локальные навыки уже на этой машине, игнорируется',
             to_stderr=True,
         )
 
@@ -1841,21 +1826,18 @@ def _cmd_search_local(args, *, post=None) -> int:
     if not hits:
         if not st.get("running"):
             _write_search_output(
-                "⚠ 本地 daemon 未运行（先 `xskill serve`），"
-                "本次搜索回退 BM25 关键词检索",
+                '⚠ локальный демон не запущен (сначала `xskill serve`); этот поиск выполнен по ключевым словам BM25',
                 to_stderr=True,
             )
         elif not semantic_ok:
             _write_search_output(
-                "⚠ 本地语义搜索不可用（embedding 未配置或索引缺失），"
-                "本次搜索回退 BM25 关键词检索",
+                '⚠ локальный семантический поиск недоступен (embedding не настроен или индекс отсутствует); этот поиск выполнен по ключевым словам BM25',
                 to_stderr=True,
             )
         bm25_hits = _local_bm25_hits(query, top_k=args.top_k)
         if bm25_hits and semantic_ok:
             _write_search_output(
-                "⚠ 语义索引无命中（索引未建或 embedding 未配置），"
-                "以下为 BM25 关键词匹配结果",
+                '⚠ в семантическом индексе нет совпадений (индекс не построен или embedding не настроен); ниже — результаты сопоставления по ключевым словам BM25',
                 to_stderr=True,
             )
         hits = bm25_hits
@@ -1865,7 +1847,7 @@ def _cmd_search_local(args, *, post=None) -> int:
         _write_search_output(_json.dumps(hits, ensure_ascii=True, indent=2))
         return 0
     if not hits:
-        _write_search_output("本地技能库无匹配 skill")
+        _write_search_output('В локальной библиотеке навыков нет совпадений')
         return 0
     _render_local_search_results(hits, query, keyword_only=used_bm25)
     return 0
@@ -1949,10 +1931,10 @@ def _render_local_search_results(
     hits: list[dict], query: str, *, keyword_only: bool,
 ) -> None:
     """渲染本地技能库搜索结果（本机 skill，无下载步骤）。"""
-    mode_label = "BM25 关键词" if keyword_only else "语义"
+    mode_label = 'BM25 (ключевые слова)' if keyword_only else 'семантика'
     output_lines = [
-        f"搜索：{query}（本地技能库，{mode_label}）",
-        f"找到 {len(hits)} 个 skill",
+        f"Поиск: {query} (локальная библиотека навыков, {mode_label})",
+        f"Найдено {len(hits)} навыков",
         "=" * 64,
     ]
     for index, row in enumerate(hits, start=1):
@@ -1964,11 +1946,11 @@ def _render_local_search_results(
         description = " ".join(str(row.get("description") or "").split())
         if len(description) > 180:
             description = f"{description[:177].rstrip()}..."
-        output_lines.append(f"描述：{description or '（无描述）'}")
+        output_lines.append(f"Описание: {description or '(без описания)'}")
         if row.get("similarity") is not None:
-            output_lines.append(f"匹配：语义相似度 {row['similarity']:.4f}")
+            output_lines.append(f"Совпадение: семантическое сходство {row['similarity']:.4f}")
         elif row.get("bm25_score") is not None:
-            output_lines.append(f"匹配：BM25 {row['bm25_score']:.2f}")
+            output_lines.append(f"Совпадение: BM25 {row['bm25_score']:.2f}")
     output_lines.append("=" * 64)
     _write_search_output("\n".join(output_lines))
 
@@ -1987,7 +1969,7 @@ def cmd_download(args, http=None, headers=None) -> int:
         not skill_id or skill_id in {".", ".."}
         or "/" in skill_id or "\\" in skill_id or "\x00" in skill_id
     ):
-        _write_search_output("error: 非法 skill ID", to_stderr=True)
+        _write_search_output('error: недопустимый ID навыка', to_stderr=True)
         return 2
     if http is None:
         http, headers = _team_client_http_and_headers()
@@ -2003,15 +1985,15 @@ def cmd_download(args, http=None, headers=None) -> int:
         )
         if metadata_response.status_code != 200:
             _write_search_output(
-                f"error: 找不到可下载的 skill（HTTP "
-                f"{metadata_response.status_code}）",
+                f"error: навык для загрузки не найден (HTTP "
+                f"{metadata_response.status_code})",
                 to_stderr=True,
             )
             return 1
         result = metadata_response.json().get("result")
         if not isinstance(result, dict):
             _write_search_output(
-                "error: server 返回了无效的 skill 元信息",
+                'error: сервер вернул некорректные метаданные навыка',
                 to_stderr=True,
             )
             return 1
@@ -2021,7 +2003,7 @@ def cmd_download(args, http=None, headers=None) -> int:
         )
         if bundle.status_code != 200:
             _write_search_output(
-                f"error: 下载 skill 失败（HTTP {bundle.status_code}）",
+                f"error: не удалось загрузить навык (HTTP {bundle.status_code})",
                 to_stderr=True,
             )
             return 1
@@ -2040,7 +2022,7 @@ def cmd_download(args, http=None, headers=None) -> int:
         httpx.HTTPError, OSError, RuntimeError, ValueError, zipfile.BadZipFile,
     ) as download_error:
         _write_search_output(
-            f"error: 下载失败（{type(download_error).__name__}）",
+            f"error: ошибка загрузки ({type(download_error).__name__})",
             to_stderr=True,
         )
         return 1
@@ -2049,7 +2031,7 @@ def cmd_download(args, http=None, headers=None) -> int:
             output, ensure_ascii=True, indent=2,
         ))
     else:
-        _render_search_results([output], skill_id, heading="下载")
+        _render_search_results([output], skill_id, heading='Загрузка')
     return 0
 
 
@@ -2070,13 +2052,13 @@ def cmd_upload(args, http=None, headers=None) -> int:
     skill_dir = Path(args.path).expanduser().resolve()
     skill_md = skill_dir / "SKILL.md"
     if not skill_md.is_file():
-        print(f"error: {skill_dir} 下没有 SKILL.md，不是合法 skill 目录",
+        print(f"error: {skill_dir}: внутри нет SKILL.md — это не корректный каталог навыка",
               file=sys.stderr)
         return 2
     try:
         frontmatter, _body = parse_strict(skill_md.read_text(encoding="utf-8"))
     except (FrontmatterError, UnicodeDecodeError) as bad_skill:
-        print(f"error: SKILL.md 校验失败: {bad_skill}", file=sys.stderr)
+        print(f"error: проверка SKILL.md не пройдена: {bad_skill}", file=sys.stderr)
         return 2
 
     buffer = _io.BytesIO()
@@ -2090,7 +2072,7 @@ def cmd_upload(args, http=None, headers=None) -> int:
                 zf.write(file_path, file_path.relative_to(skill_dir).as_posix())
     payload = buffer.getvalue()
     if len(payload) > 20 * 1024 * 1024:
-        print("error: 打包后超过 20MB，请清理 skill 目录里的大文件",
+        print('error: после упаковки размер превысил 20MB — очистите каталог навыка от больших файлов',
               file=sys.stderr)
         return 2
 
@@ -2104,25 +2086,24 @@ def cmd_upload(args, http=None, headers=None) -> int:
                          files={"file": (archive_name, payload, "application/zip")},
                          headers=headers)
         if resp.status_code == 404:
-            print("error: server 版本过旧，不支持 skill 上传（需 ≥0.6.17），"
-                  "请管理员先升级 server", file=sys.stderr)
+            print('error: версия server слишком стара, загрузка навыков не поддерживается (нужно ≥0.6.17), попросите администратора обновить сервер', file=sys.stderr)
             return 1
         if resp.status_code != 200:
-            print(f"error: 上传失败 HTTP {resp.status_code}: {resp.text[:300]}",
+            print(f"error: ошибка загрузки, HTTP {resp.status_code}: {resp.text[:300]}",
                   file=sys.stderr)
             return 1
         stored = resp.json()
     except (httpx.HTTPError, OSError) as network_error:
-        print(f"error: 无法连接 team server（{type(network_error).__name__}: "
-              f"{network_error}），server 可能未响应，请检查网络或联系管理员",
+        print(f"error: не удалось подключиться к team server ({type(network_error).__name__}: "
+              f"{network_error}): сервер, возможно, не отвечает — проверьте сеть или обратитесь к администратору",
               file=sys.stderr)
         return 1
     if args.json:
         print(_json.dumps(stored, ensure_ascii=False, indent=2))
         return 0
     print(f"uploaded: {stored['display_name']}  ({stored['skill_id']})")
-    print(f"  server 路径: {stored['stored_path']}")
-    print("  团队成员现在可以: xskill search "
+    print(f"  путь на сервере: {stored['stored_path']}")
+    print('  Теперь участники команды могут: xskill search '
           f"{stored['display_name']}")
     return 0
 
@@ -2150,7 +2131,7 @@ def cmd_generate(args, http=None, headers=None) -> int:
 
     instruction = " ".join(args.instruction).strip()
     if not instruction:
-        print("error: instruction 不能为空", file=sys.stderr)
+        print('error: instruction не может быть пустым', file=sys.stderr)
         return 2
     names = [
         part.strip()
@@ -2169,20 +2150,20 @@ def cmd_generate(args, http=None, headers=None) -> int:
         )
         if resp.status_code == 404:
             print(
-                "error: server 版本过旧，不支持 generate，请管理员先升级 server",
+                'error: версия server слишком стара, generate не поддерживается, попросите администратора обновить сервер',
                 file=sys.stderr,
             )
             return 1
         if resp.status_code != 200:
             print(
-                f"error: generate 提交失败 HTTP {resp.status_code}: "
+                f"error: не удалось отправить generate, HTTP {resp.status_code}: "
                 f"{resp.text[:300]}",
                 file=sys.stderr,
             )
             return 1
         job_id = resp.json().get("job_id")
         if not job_id:
-            print("error: server 未返回 job_id", file=sys.stderr)
+            print('error: сервер не вернул job_id', file=sys.stderr)
             return 1
         print(f"generate job {job_id}", flush=True)
         stream_timeout = httpx.Timeout(None)
@@ -2198,7 +2179,7 @@ def cmd_generate(args, http=None, headers=None) -> int:
             ) as stream:
                 if stream.status_code != 200:
                     print(
-                        f"error: 无法读取 generate 日志 HTTP {stream.status_code}",
+                        f"error: не удалось прочитать лог generate, HTTP {stream.status_code}",
                         file=sys.stderr,
                     )
                     return 1
@@ -2219,35 +2200,34 @@ def cmd_generate(args, http=None, headers=None) -> int:
                         elif event.get("type") == "ping":
                             status = event.get("status") or ""
                             if status == "queued":
-                                print("仍在排队，等待席位…", flush=True)
+                                print('Всё ещё в очереди, ожидание слота…', flush=True)
                             else:
-                                print("仍在执行…", flush=True)
+                                print('Всё ещё выполняется…', flush=True)
                         elif event.get("type") == "done":
                             final = event
                 if final is None and buffer.strip():
                     final = _parse_sse_block(buffer)
     except (httpx.HTTPError, OSError) as network_error:
         print(
-            f"error: 无法连接 team server（{type(network_error).__name__}），"
-            "server 可能未响应，请检查网络或联系管理员",
+            f"error: не удалось подключиться к team server ({type(network_error).__name__}): сервер, возможно, не отвечает — проверьте сеть или обратитесь к администратору",
             file=sys.stderr,
         )
         return 1
     if not final:
-        print("error: generate 结束但没有收到完成事件", file=sys.stderr)
+        print('error: generate завершился, но событие завершения не получено', file=sys.stderr)
         return 1
     if not final.get("ok"):
-        err = final.get("error") or "generate 失败"
+        err = final.get("error") or 'ошибка generate'
         print(f"error: {err}", file=sys.stderr)
         return 1
     skills = final.get("skill_names") or []
     pinned = final.get("pinned") or []
     if skills:
-        print("generate 完成: " + "、".join(skills))
+        print('generate завершён: ' + ', '.join(skills))
     else:
-        print("generate 完成")
+        print('generate завершён')
     if pinned:
-        print("已钉到发起人推荐列表: " + "、".join(pinned))
+        print('Закреплено в списке рекомендаций инициатора: ' + ', '.join(pinned))
     return 0
 
 
@@ -2280,17 +2260,16 @@ def _print_import_result(imported, *, json_mode: bool) -> None:
             "pinned": imported.pinned,
         }, ensure_ascii=False, indent=2))
         return
-    verb = "更新" if imported.existed else "纳入"
-    print(f"imported: {imported.name}  ({verb} 主干 {imported.sha[:8]})")
+    verb = 'обновление' if imported.existed else 'импорт'
+    print(f"imported: {imported.name}  ({verb} в master {imported.sha[:8]})")
     if imported.pinned:
-        print("已钉到发起人推荐列表: " + "、".join(imported.pinned))
+        print('Закреплено в списке рекомендаций инициатора: ' + ', '.join(imported.pinned))
     if imported.baby_overwritten:
-        print("  原来停在预备分支 baby 的草稿已被这次导入覆盖")
+        print('  черновик, оставшийся в служебной ветке baby, перезаписан этим импортом')
     if imported.staging_kept:
-        print("  灰度分支 staging 仍在，继续和新主干对比"
-              f"（清了当前轮主干体验分 {imported.main_round_scores_cleared} 条）")
+        print(f"  canary-ветка staging осталась, продолжает сравнение с новым master (очищены UX-оценки master текущего раунда: {imported.main_round_scores_cleared} шт.)")
     if imported.stash_path:
-        print(f"  未提交内容已拷到 {imported.stash_path}，本机已换成这次导入的版本")
+        print(f"  несохранённые изменения скопированы в {imported.stash_path}; локальная копия заменена на импортированную версию")
     for warning in imported.warnings:
         print(f"warning: {warning}", file=sys.stderr)
 
@@ -2375,7 +2354,7 @@ def _cmd_import_team(args, sources, *, http=None, headers=None) -> int:
             stash = stash or extra
         payload = pack_import_zip(source, include_git=True)
         if len(payload) > 50 * 1024 * 1024:
-            print(f"error: {name} 打包后超过 50MB", file=sys.stderr)
+            print(f"error: {name}: после упаковки превысил 50MB", file=sys.stderr)
             return 2
         try:
             resp = http.post(
@@ -2385,15 +2364,15 @@ def _cmd_import_team(args, sources, *, http=None, headers=None) -> int:
                 headers=headers,
             )
         except (httpx.HTTPError, OSError) as network_error:
-            print(f"error: 无法连接 team server（{type(network_error).__name__}: "
-                  f"{network_error}）", file=sys.stderr)
+            print(f"error: не удалось подключиться к team server ({type(network_error).__name__}: "
+                  f"{network_error})", file=sys.stderr)
             return 1
         if resp.status_code == 404:
-            print("error: server 版本过旧，不支持技能纳入（需含 /skills/import）",
+            print('error: версия server слишком стара, импорт навыков не поддерживается (нужен endpoint /skills/import)',
                   file=sys.stderr)
             return 1
         if resp.status_code != 200:
-            print(f"error: 纳入失败 HTTP {resp.status_code}: {resp.text[:300]}",
+            print(f"error: ошибка импорта, HTTP {resp.status_code}: {resp.text[:300]}",
                   file=sys.stderr)
             return 1
         body = resp.json()
@@ -2422,7 +2401,7 @@ def _cmd_import_team(args, sources, *, http=None, headers=None) -> int:
                 history_path=history_path,
             )
         except RuntimeError as follow_error:
-            print(f"error: 本机跟上这次主干失败: {follow_error}", file=sys.stderr)
+            print(f"error: локальная машина не догнала этот master: {follow_error}", file=sys.stderr)
             return 1
         _print_import_result(imported, json_mode=args.json)
     return 0
@@ -2434,7 +2413,7 @@ def cmd_read(args, xskill=None) -> int:
     del xskill
     path = getattr(args, "path", None)
     if not path:
-        print("error: 用法 xskill read <db路径>", file=sys.stderr)
+        print('error: использование: xskill read <путь к db>', file=sys.stderr)
         return 2
     from xskill.pipeline.db_ingest import read_db_files
     try:
@@ -2448,11 +2427,10 @@ def cmd_read(args, xskill=None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(
-        f"read: {len(summary['db_files'])} db 文件 → 桥接 {summary['bridged']} "
-        f"条轨迹到 {summary['target_dir']}"
+        f"read: {len(summary['db_files'])} db-файлов → перенесено {summary['bridged']} траекторий в {summary['target_dir']}"
     )
     if not args.no_register:
-        print("已注册为 watch_dir —— 启动 `xskill serve` 后将自动拆分入库。")
+        print('Зарегистрировано как watch_dir — после запуска `xskill serve` выполнится автоматическая разбивка и загрузка в базу.')
     return 0
 
 
@@ -2472,27 +2450,27 @@ def cmd_read_atom(args, http=None, headers=None) -> int:
 def _render_read_payload(payload: dict, *, unknown_names: list[str] | None = None) -> None:
     if unknown_names:
         _write_search_output(
-            "warning: 未识别工号 " + "、".join(unknown_names),
+            'warning: нераспознанные табельные номера: ' + ', '.join(unknown_names),
             to_stderr=True,
         )
     kind = str(payload.get("kind") or "traj")
     title = payload.get("traj_id") or payload.get("atom_id") or "(unnamed)"
     lines = [
-        f"读取：{title}",
-        f"当前行号：L{payload.get('offset_start')}-L{payload.get('offset_end')}",
-        f"总行号：L{payload.get('total_start')}-L{payload.get('total_end')}",
+        f"Чтение: {title}",
+        f"Текущие строки: L{payload.get('offset_start')}-L{payload.get('offset_end')}",
+        f"Всего строк: L{payload.get('total_start')}-L{payload.get('total_end')}",
     ]
     if kind == "atom":
         if payload.get("atom_id"):
-            lines.append(f"Atom ID：{payload['atom_id']}")
-        lines.append(f"轨迹 ID：{payload.get('traj_id') or '-'}")
+            lines.append(f"ID атома: {payload['atom_id']}")
+        lines.append(f"ID траектории: {payload.get('traj_id') or '-'}")
     else:
-        lines.append(f"轨迹 ID：{payload.get('traj_id') or '-'}")
+        lines.append(f"ID траектории: {payload.get('traj_id') or '-'}")
     if payload.get("user"):
-        lines.append(f"工号：{payload['user']}")
+        lines.append(f"Табельный номер: {payload['user']}")
     if payload.get("truncated"):
         nxt = payload.get("offset_end")
-        lines.append(f"warning: 单次最多 200 行，下一段从 L{nxt} 继续")
+        lines.append(f"warning: за один раз максимум 200 строк, продолжение со строки L{nxt}.")
     lines.append("=" * 64)
     text = str(payload.get("text") or "")
     if text.endswith("\n"):
@@ -2509,7 +2487,7 @@ def _cmd_read_kind(args, *, kind: str, http=None, headers=None) -> int:
     target = str(getattr(args, "target", "") or "").strip()
     usage = "xskill atom read <atom_id>" if kind == "atom" else "xskill traj read <traj_id>"
     if not target:
-        _write_search_output(f"error: 用法 {usage}", to_stderr=True)
+        _write_search_output(f"error: использование: {usage}", to_stderr=True)
         return 2
     start, end, offset_error = parse_read_offsets(
         getattr(args, "offset_start", None),
@@ -2555,7 +2533,7 @@ def _cmd_read_kind_local(
 
     if names:
         _write_search_output(
-            "warning: --name 仅 team 检索有效，本机读取忽略",
+            'warning: --name работает только в team-режиме, локальное чтение его игнорирует',
             to_stderr=True,
         )
     if kind == "traj":
@@ -2570,20 +2548,19 @@ def _cmd_read_kind_local(
                 target, offset_start=offset_start, offset_end=offset_end,
             )
     except Exception as read_error:
-        label = "Atom" if kind == "atom" else "轨迹"
+        label = "Atom" if kind == "atom" else 'траектория'
         _write_search_output(
-            f"error: 本地{label}读取失败（{type(read_error).__name__}）",
+            f"error: локально: {label}, чтение не удалось ({type(read_error).__name__})",
             to_stderr=True,
         )
         return 1
     if payload is None:
-        label = "Atom" if kind == "atom" else "轨迹"
-        _write_search_output(f"error: 未找到{label} {target}", to_stderr=True)
+        label = "Atom" if kind == "atom" else 'траектория'
+        _write_search_output(f"error: объект не найден: {label} {target}", to_stderr=True)
         return 1
     if payload["offset_start"] >= payload["total_end"] and payload["total_lines"] > 0:
         _write_search_output(
-            "error: 行号超出总区间 "
-            f"L{payload['total_start']}-L{payload['total_end']}",
+            f"error: номер строки вне общего диапазона L{payload['total_start']}-L{payload['total_end']}",
             to_stderr=True,
         )
         return 2
@@ -2623,13 +2600,12 @@ def _cmd_read_kind_team(
         if kind == "atom"
         else "/api/v1/team/trajectories/read"
     )
-    label = "Atom" if kind == "atom" else "轨迹"
+    label = "Atom" if kind == "atom" else 'траектория'
     try:
         resp = http.get(path, params=params, headers=headers)
     except (httpx.HTTPError, OSError) as network_error:
         _write_search_output(
-            f"error: 无法连接 team server（{type(network_error).__name__}），"
-            "server 可能未响应，请检查网络或联系管理员",
+            f"error: не удалось подключиться к team server ({type(network_error).__name__}): сервер, возможно, не отвечает — проверьте сеть или обратитесь к администратору",
             to_stderr=True,
         )
         return 1
@@ -2641,11 +2617,11 @@ def _cmd_read_kind_team(
             detail = ""
         if detail == "others_read_disabled":
             _write_search_output(
-                "error: server 未开放阅读他人轨迹",
+                'error: сервер не разрешает чтение чужих траекторий',
                 to_stderr=True,
             )
         else:
-            _write_search_output(f"error: {label}读取被拒绝", to_stderr=True)
+            _write_search_output(f"error: {label}, чтение отклонено", to_stderr=True)
         return 1
     if resp.status_code == 404:
         detail = ""
@@ -2654,29 +2630,29 @@ def _cmd_read_kind_team(
         except Exception:
             detail = ""
         if detail == "not found":
-            _write_search_output(f"error: 未找到{label} {target}", to_stderr=True)
+            _write_search_output(f"error: объект не найден: {label} {target}", to_stderr=True)
         else:
             _write_search_output(
-                f"error: server 版本过旧，不支持{label}读取，请管理员先升级 server",
+                f"error: версия сервера слишком стара, {label}: чтение не поддерживается, попросите администратора обновить сервер",
                 to_stderr=True,
             )
         return 1
     if resp.status_code in (400, 422):
         _write_search_output(
-            f"error: {label}读取参数不合法",
+            f"error: {label}, недопустимые параметры чтения",
             to_stderr=True,
         )
         return 2
     if resp.status_code != 200:
         _write_search_output(
-            f"error: {label}读取失败 HTTP {resp.status_code}",
+            f"error: {label}, чтение не удалось, HTTP {resp.status_code}",
             to_stderr=True,
         )
         return 1
     body = resp.json()
     payload = body.get("result") if isinstance(body, dict) else None
     if not isinstance(payload, dict):
-        _write_search_output(f"error: {label}读取失败，返回不是结果对象", to_stderr=True)
+        _write_search_output(f"error: {label}, чтение не удалось: ответ не является объектом результата", to_stderr=True)
         return 1
     if getattr(args, "json", False):
         _write_search_output(_json.dumps(payload, ensure_ascii=True, indent=2))
@@ -2711,15 +2687,13 @@ def cmd_rebuild(args, _xskill) -> int:
         config_model = config_models().get("llm_model")
         if daemon_model != config_model:
             print(
-                f"✗ 运行中的 daemon 在用模型 {daemon_model!r}，但 config.yaml "
-                f"现在是 {config_model!r}。",
+                f"✗ запущенный демон использует модель {daemon_model!r}, а в config.yaml сейчас {config_model!r}.",
                 file=sys.stderr,
             )
             print(
-                "  daemon 的模型是启动时缓存的——直接 rebuild 会用旧模型重生成。\n"
-                "  换模型请先干净重启：停掉 serve（确认进程真退了）→ 重新 "
-                "`xskill serve` → 再 rebuild。\n"
-                "  确认就是要用当前运行的模型重跑，可加 --ignore-model-mismatch。",
+                """  модель демона кэшируется при запуске — прямой rebuild пересоздаст всё старой моделью.
+  Чтобы сменить модель, сначала начисто перезапустите: остановите serve (убедитесь, что процесс действительно завершился) → снова `xskill serve` → затем rebuild.
+  Если нужно перезапустить именно текущей работающей моделью, добавьте --ignore-model-mismatch.""",
                 file=sys.stderr,
             )
             return 2
@@ -2731,45 +2705,42 @@ def cmd_rebuild(args, _xskill) -> int:
         skill_count, kept_names = SkillRepo(get_skill_dir()).wipe_all_skills(
             db_path=get_registry_db_path(),
         )
-        print(f"--force: 清空蒸馏 skill（删 {skill_count} 个）")
+        print(f"--force: дистиллированные навыки очищены (удалено {skill_count})")
         if kept_names:
             print(
-                "--force: 保留 "
-                f"{len(kept_names)} 个 import 纳入的技能"
+                '--force: сохранено '
+                f"{len(kept_names)} навыков, внесённых через import"
             )
         deleted_counts = clear_rebuild_derived_state()
         print(
-            "--force: 清空看板派生数据（"
-            f"recommendation_log={deleted_counts['recommendation_log']}, "
+            f"--force: производные данные дашборда очищены (recommendation_log={deleted_counts['recommendation_log']}, "
             f"atom_adoption={deleted_counts['atom_adoption']}, "
             f"canary_decision={deleted_counts['canary_decision']}, "
-            f"skill_trigger_eval={deleted_counts['skill_trigger_eval']}）"
+            f"skill_trigger_eval={deleted_counts['skill_trigger_eval']})"
         )
         install_history_path = XSKILL_HOME / "install_history.jsonl"
         if install_history_path.is_file():
             install_history_path.unlink()
-            print("--force: 删除安装历史 install_history.jsonl")
+            print('--force: история установок install_history.jsonl удалена')
         else:
-            print("--force: 安装历史为空")
+            print('--force: история установок пуста')
 
     reset_trajectory_ids = reset_trajectories(eco=args.eco, traj_id=args.traj)
     print(
-        f"rebuild: 重置 {len(reset_trajectory_ids)} 条轨迹"
-        "（已删 atom + index.pkl，将从头重拆）"
+        f"rebuild: сброшено {len(reset_trajectory_ids)} траекторий (атомы и index.pkl удалены, разбивка начнётся заново)"
     )
 
     from xskill.pipeline.cold_start import ColdStartSignal
     cold_start_signal = ColdStartSignal(XSKILL_HOME)
     cold_start_signal.create(reset_trajectory_ids)
     print(
-        "cold-start: 已写入本批轨迹快照信号，watcher 会在这批轨迹处理完成后 flush "
-        f"({cold_start_signal.file_path})"
+        f"cold-start: записан сигнал-снимок этой пачки траекторий; watcher выполнит flush после её обработки ({cold_start_signal.file_path})"
     )
 
     if read_status().get("running"):
-        print("watcher 运行中 —— 30s 内将自动重跑这些轨迹。")
+        print('watcher работает — эти траектории будут перепущены автоматически в течение 30 с.')
     else:
-        print("⚠ 未检测到运行中的 daemon —— 请 `xskill serve` 启动后才会重跑。")
+        print('⚠ работающий демон не обнаружен — перезапуск случится только после запуска `xskill serve`.')
     return 0
 
 
@@ -2795,7 +2766,7 @@ def cmd_repair_baselines(args) -> int:
             "copy baseline repair ledger read failed error_type=%s",
             type(ledger_error).__name__,
         )
-        print("error: 无法读取本机安装账本", file=sys.stderr)
+        print('error: не удалось прочитать локальную книгу установок', file=sys.stderr)
         return 1
 
     results: list[dict[str, str]] = []
@@ -2841,16 +2812,16 @@ def cmd_repair_baselines(args) -> int:
             indent=2,
         ))
     elif not results:
-        print("没有匹配的 active copy 安装。")
+        print('Подходящих активных copy-установок нет.')
     else:
         labels = {
-            CopyBaselineRepairStatus.CURRENT.value: "无需修复",
-            CopyBaselineRepairStatus.REPAIRABLE.value: "可安全修复",
-            CopyBaselineRepairStatus.REPAIRED.value: "已修复",
-            CopyBaselineRepairStatus.DIVERGED.value: "已跳过：source 与安装副本存在分叉",
-            CopyBaselineRepairStatus.INVALID.value: "已跳过：安装身份或元数据无效",
-            CopyBaselineRepairStatus.CONCURRENT.value: "已跳过：安装在检查期间发生换代",
-            CopyBaselineRepairStatus.FAILED.value: "修复失败：文件在检查期间变化或不可安全读取",
+            CopyBaselineRepairStatus.CURRENT.value: 'починка не требуется',
+            CopyBaselineRepairStatus.REPAIRABLE.value: 'можно безопасно починить',
+            CopyBaselineRepairStatus.REPAIRED.value: 'починено',
+            CopyBaselineRepairStatus.DIVERGED.value: 'пропущено: источник и копия установки разошлись',
+            CopyBaselineRepairStatus.INVALID.value: 'пропущено: некорректная идентичность или метаданные установки',
+            CopyBaselineRepairStatus.CONCURRENT.value: 'пропущено: установка была заменена во время проверки',
+            CopyBaselineRepairStatus.FAILED.value: 'ошибка починки: файл изменился во время проверки или недоступен для безопасного чтения',
         }
         for result in results:
             print(
@@ -2873,40 +2844,38 @@ def cmd_repair_baselines(args) -> int:
 # ═══════════════════════════════════════════════════════════════
 
 
-_PRIVACY_HELP_DESCRIPTION = """\
-管理本机轨迹是否上传到 team server。规则只保存在本机，不会发送服务器。
+_PRIVACY_HELP_DESCRIPTION = """Управляет тем, какие локальные траектории загружаются на team server. Правила хранятся только на этой машине и не отправляются на сервер.
 
-模式决定"没写规则的项目怎么办"，server 与本机各有一个设置，生效的是更严的那个：
-  allowlist  默认不上传，只上传你用 allow 放行的项目
-  denylist   默认上传，只跳过你用 deny 排除的项目（server 默认）"""
+Режим определяет, что делать с проектами без явных правил; и на сервере, и локально есть своя настройка — действует более строгая:
+  allowlist  по умолчанию ничего не загружается, только проекты, разрешённые через allow
+  denylist   по умолчанию загружается всё, кроме исключённого через deny (по умолчанию на сервере)"""
 
-_PRIVACY_HELP_EPILOG = """\
-说明:
-  · 项目按绝对路径匹配，会解析符号链接；macOS 与 Windows 上不区分大小写。
-    子目录规则优先于父目录规则。
-  · 不上传的轨迹不会被读取、不会上传，也不会记为已上传；之后放行会在
-    下一轮扫描中正常上传。
-  · 轨迹 sidecar 没记录工作目录时（目前 Cursor 与 Trae 都不记）无法归属到项目：
-    allowlist 模式下不上传，denylist 模式下上传。status 会单独列出。
+_PRIVACY_HELP_EPILOG = """Пояснения:
+  · Проекты сопоставляются по абсолютному пути; символьные ссылки разрешаются; в macOS и Windows регистр не учитывается.
+    Правила подкаталогов имеют приоритет над правилами родительского каталога.
+  · Траектории, не подлежащие загрузке, не читаются, не отправляются и не помечаются как загруженные; позднее разрешение приведёт к
+    обычной загрузке в следующем проходе сканирования.
+  · Если в sidecar траектории не записан рабочий каталог (сейчас Cursor и Trae его не пишут), привязать траекторию к проекту нельзя:
+    в режиме allowlist она не загружается, в режиме denylist загружается. status показывает их отдельно.
 
 examples:
-  xskill privacy mode allowlist            # 本机改为白名单，server 无法放宽
+  xskill privacy mode allowlist            # локальный whitelist; сервер не сможет ослабить
   cd ~/code/my-service && xskill privacy allow
   xskill privacy deny ~/code/secret-project
   xskill privacy status
 """
 
 _PRIVACY_ORIGIN_LABEL = {
-    "local": "本机设置",
-    "server_required": "server 要求",
-    "server_default": "server 默认",
-    "server_missing": "server 未下发，按 denylist",
-    "disconnected": "未连接 server",
+    "local": 'локальная настройка',
+    "server_required": 'требуется сервером',
+    "server_default": 'по умолчанию сервера',
+    "server_missing": 'сервер не задал — действует denylist',
+    "disconnected": 'сервер не подключён',
 }
 
 _PRIVACY_MODE_MEANING = {
-    "allowlist": "默认不上传，只上传你放行的项目",
-    "denylist": "默认上传，只跳过你排除的项目",
+    "allowlist": 'по умолчанию ничего не загружается, только разрешённые вам проекты',
+    "denylist": 'по умолчанию загружается всё, кроме исключённых вами проектов',
 }
 
 
@@ -2959,30 +2928,30 @@ def cmd_privacy(args) -> int:
                   "mode": effective,
                   "mode_origin": mode_origin(server_mode, policy.local_mode, connected=state is not None)},
                  [f"mode: {policy.local_mode}"
-                  + ("（跟随 server）" if policy.local_mode == "auto" else "（本机设置）")
-                  + f"  server: {server_mode or '(未连接)' if state is None else server_mode or '未下发'}"
-                  + f"  生效: {effective}"])
+                  + (' (следует серверу)' if policy.local_mode == "auto" else ' (локальная настройка)')
+                  + f"  server: {server_mode or '(не подключено)' if state is None else server_mode or 'не задан'}"
+                  + f"  действует: {effective}"])
             return 0
         if args.target not in LOCAL_MODES:
-            _write_search_output(f"error: mode 只能是 {' / '.join(LOCAL_MODES)}", to_stderr=True)
+            _write_search_output(f"error: mode может быть только {' / '.join(LOCAL_MODES)}", to_stderr=True)
             return 2
         policy.local_mode = args.target
         save_policy(policy, policy_path)
         effective = effective_mode(server_mode, policy.local_mode)
-        server_text = server_mode or ("(未连接)" if state is None else "未下发")
-        head = (f"Mode: {policy.local_mode}（本机设置；server 当前 {server_text}，生效 {effective}"
-                + ("，server 要求" if server_mode == "allowlist" and policy.local_mode != "allowlist" else "")
-                + "）")
+        server_text = server_mode or ('(не подключено)' if state is None else 'не задан')
+        head = (f"Mode: {policy.local_mode}(локальная настройка; сейчас у сервера {server_text}, действует {effective}"
+                + (', требуется сервером' if server_mode == "allowlist" and policy.local_mode != "allowlist" else "")
+                + ')')
         if policy.local_mode == "auto":
-            head = f"Mode: auto（跟随 server；server 当前 {server_text}，生效 {effective}）"
+            head = f"Mode: auto (следует серверу; сейчас у сервера {server_text}, действует {effective})"
         lines = [head]
         allowed_count = sum(1 for rule in policy.projects.values() if rule.rule == "allow")
         if policy.local_mode == "allowlist":
-            lines.append(f"  未放行的项目从下一轮扫描起不再上传。已放行 {allowed_count} 个项目不受影响。")
+            lines.append(f"  Проекты без разрешения больше не загружаются со следующего прохода сканирования. Уже разрешено {allowed_count} проектов — они не затронуты.")
         elif policy.local_mode == "denylist" and server_mode == "allowlist":
-            lines.append("  server 要求白名单，本机设置暂不生效；server 放宽后自动按 denylist 运行。")
+            lines.append('  Сервер требует whitelist, локальная настройка пока не действует; после ослабления требования сервера автоматически переключится на denylist.')
         elif effective == "denylist":
-            lines.append("  未排除的项目默认上传。")
+            lines.append('  Проекты без исключений загружаются по умолчанию.')
         emit({"status": "set", "local_mode": policy.local_mode, "server_mode": server_mode,
               "mode": effective}, lines)
         return 0
@@ -2992,19 +2961,18 @@ def cmd_privacy(args) -> int:
         if as_json:
             _write_search_output(_json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
             return 0
-        server_text = report.server_mode or ("(未连接)" if state is None else "未下发")
-        _write_search_output(f"mode: {report.mode}（{_PRIVACY_ORIGIN_LABEL[report.origin]}；server {server_text}）"
-              f"  {_PRIVACY_MODE_MEANING[report.mode]}")
+        server_text = report.server_mode or ('(не подключено)' if state is None else 'не задан')
+        _write_search_output(f"mode: {report.mode} ({_PRIVACY_ORIGIN_LABEL[report.origin]}; сервер {server_text})  {_PRIVACY_MODE_MEANING[report.mode]}")
         _write_search_output("")
         rows = [(summary.path, summary.traj, ", ".join(summary.harnesses),
-                 summary.rule or ("默认·上传" if summary.effective == "upload" else "默认·不上传"))
+                 summary.rule or ('по умолчанию загрузка' if summary.effective == "upload" else 'по умолчанию без загрузки'))
                 for summary in report.projects]
         for extra in (report.no_cwd, report.broken_sidecar):
             if extra.traj:
                 rows.append((extra.path, extra.traj, ", ".join(extra.harnesses),
-                             "默认·上传" if extra.effective == "upload" else "默认·不上传"))
+                             'по умолчанию загрузка' if extra.effective == "upload" else 'по умолчанию без загрузки'))
         if not rows:
-            _write_search_output("(本机尚未发现任何轨迹)")
+            _write_search_output('(на этой машине траектории ещё не найдены)')
             return 0
         import unicodedata
 
@@ -3018,28 +2986,27 @@ def cmd_privacy(args) -> int:
         for path, traj, harnesses, decision in rows:
             _write_search_output(f"{padded(path, path_width)}  {traj:>5}  {padded(harnesses, harness_width)}  {decision}")
         _write_search_output("")
-        _write_search_output(f"上传 {report.upload} 条，不上传 {report.skip} 条。")
+        _write_search_output(f"Загружено {report.upload}, не загружено {report.skip}.")
         if report.no_cwd.traj:
-            _write_search_output(f"提示：{report.no_cwd.traj} 条轨迹的 sidecar 未记录工作目录（Cursor / Trae 等），无法按项目放行。")
+            _write_search_output(f"Подсказка: {report.no_cwd.traj} траекторий не записали рабочий каталог в sidecar (Cursor / Trae и т.п.) — разрешить по проектам нельзя.")
         if report.broken_sidecar.traj:
-            _write_search_output(f"提示：{report.broken_sidecar.traj} 条轨迹的 sidecar 缺失或损坏，无法归属项目。")
+            _write_search_output(f"Подсказка: {report.broken_sidecar.traj} траекторий с отсутствующим или повреждённым sidecar — привязать к проекту нельзя.")
         if not report.complete:
-            _write_search_output("提示：本机轨迹较多，清单在时间预算内未统计完整。")
+            _write_search_output('Подсказка: локальных траекторий много, список учтён не полностью из-за временного бюджета.')
         return 0
 
     if action == "review":
         if not sys.stdin.isatty() or not sys.stdout.isatty():
-            _write_search_output("error: review 需要交互式终端。脚本里请用 xskill privacy allow <path> / deny <path>。", to_stderr=True)
+            _write_search_output('error: review требует интерактивный терминал. В скриптах используйте xskill privacy allow <path> / deny <path>.', to_stderr=True)
             return 2
         report = _privacy_report(state, policy)
-        _write_search_output(f"mode: {report.mode}  本机发现 {len(report.projects)} 个项目。"
-              "每项输入 a=放行 d=排除 回车=保持不变 q=退出")
+        _write_search_output(f"mode: {report.mode}  Обнаружено {len(report.projects)} проектов. Для каждого введите: a=разрешить, d=исключить, Enter=без изменений, q=выход")
         _write_search_output("")
         allowed = denied = kept = 0
         for index, summary in enumerate(report.projects, start=1):
-            current = summary.rule or ("默认·上传" if summary.effective == "upload" else "默认·不上传")
-            _write_search_output(f"[{index}/{len(report.projects)}] {summary.path}   {summary.traj} 条  "
-                  f"{', '.join(summary.harnesses)}   当前: {current}")
+            current = summary.rule or ('по умолчанию загрузка' if summary.effective == "upload" else 'по умолчанию без загрузки')
+            _write_search_output(f"[{index}/{len(report.projects)}] {summary.path}   {summary.traj} траекторий  "
+                  f"{', '.join(summary.harnesses)}   текущее: {current}")
             choice = input("  > ").strip().lower()
             if choice == "q":
                 break
@@ -3056,11 +3023,10 @@ def cmd_privacy(args) -> int:
         save_policy(policy, policy_path)
         final_report = _privacy_report(state, policy)
         _write_search_output("")
-        _write_search_output(f"完成：放行 {allowed} 个，排除 {denied} 个，保持不变 {kept} 个。"
-              f"上传 {final_report.upload} 条，不上传 {final_report.skip} 条。")
+        _write_search_output(f"Готово: разрешено {allowed}, исключено {denied}, без изменений {kept}. Загружено {final_report.upload}, не загружено {final_report.skip}.")
         if final_report.no_cwd.traj:
-            default_text = "上传" if final_report.no_cwd.effective == "upload" else "不上传"
-            _write_search_output(f"另有 {final_report.no_cwd.traj} 条轨迹未记录工作目录（Cursor / Trae 等），按模式默认处理（{default_text}）。")
+            default_text = 'загрузка' if final_report.no_cwd.effective == "upload" else 'без загрузки'
+            _write_search_output(f"Кроме того, {final_report.no_cwd.traj} траекторий не записали рабочий каталог (Cursor / Trae и т.п.) — обрабатываются по умолчанию режима ({default_text}).")
         return 0
 
     target_path = Path(args.target) if args.target else Path.cwd()
@@ -3073,9 +3039,9 @@ def cmd_privacy(args) -> int:
             return 1
         save_policy(policy, policy_path)
         effective = effective_mode(server_mode, policy.local_mode)
-        default_text = "不上传" if effective == "allowlist" else "上传"
+        default_text = 'без загрузки' if effective == "allowlist" else 'загрузка'
         emit({"status": "cleared", "path": shown, "mode": effective},
-             [f"Cleared: {shown}", f"  回到模式默认（{effective}：{default_text}）。"])
+             [f"Cleared: {shown}", f"  возврат к значению по умолчанию режима ({effective}: {default_text})."])
         return 0
 
     rule = "allow" if action == "allow" else "deny"
@@ -3093,18 +3059,18 @@ def cmd_privacy(args) -> int:
                "unattributed": no_cwd_count, "mode": effective}
     if rule == "allow":
         lines = [f"Allowed: {shown}",
-                 f"  该目录及子目录下的轨迹将上传（含已有的 {len(matched)} 条，下一轮扫描开始）。"]
+                 f"  Траектории этого каталога и подкаталогов будут загружаться, включая уже имеющиеся {len(matched)} шт. (с следующего прохода сканирования)."]
         if not Path(shown).exists():
-            lines[1] = "  提示：该目录当前不存在，规则已保存，将对之后在此目录下产生的轨迹生效。"
+            lines[1] = '  Подсказка: каталога сейчас нет, правило сохранено и будет действовать для траекторий, появляющихся здесь позднее.'
         if no_cwd_count:
-            lines.append(f"  注意：本机另有 {no_cwd_count} 条轨迹未记录工作目录（Cursor / Trae 等），本规则对它们不生效。")
-        lines.append("  取消：xskill privacy deny  或  xskill privacy clear")
+            lines.append(f"  Внимание: на этой машине есть ещё {no_cwd_count} траекторий без записанного рабочего каталога (Cursor / Trae и т.п.) — это правило на них не действует.")
+        lines.append('  Отмена: xskill privacy deny  или  xskill privacy clear')
         emit(payload, lines)
         return 0
     lines = [f"Denied: {shown}",
-             f"  该目录及子目录下的轨迹不会读取、不会上传（含已有的 {len(matched)} 条）。"]
+             f"  Траектории этого каталога и подкаталогов не будут читаться и загружаться, включая уже имеющиеся {len(matched)} шт."]
     if not Path(shown).exists():
-        lines[1] = "  提示：该目录当前不存在，规则已保存，将对之后在此目录下产生的轨迹生效。"
+        lines[1] = '  Подсказка: каталога сейчас нет, правило сохранено и будет действовать для траекторий, появляющихся здесь позднее.'
     import sqlite3
     previously_uploaded: set[str] = set()
     for db_path in sorted((XSKILL_HOME / "clients").glob("*/client_state.db")):
@@ -3123,9 +3089,9 @@ def cmd_privacy(args) -> int:
     uploaded_count = len(previously_uploaded)
     payload["previously_uploaded"] = uploaded_count
     if uploaded_count:
-        lines.append(f"  注意：其中 {uploaded_count} 条此前已上传过，本规则只阻止之后的上传，不会删除服务器上的副本。")
+        lines.append(f"  Внимание: {uploaded_count} из них уже загружены ранее; это правило блокирует только последующие загрузки и не удаляет копии на сервере.")
     if effective == "allowlist":
-        lines.append("  当前模式下该目录本来就不上传；此规则会在 server 切换为 denylist 后继续生效。")
+        lines.append('  В текущем режиме этот каталог и так не загружается; правило продолжит действовать после переключения сервера на denylist.')
     emit(payload, lines)
     return 0
 
@@ -3209,18 +3175,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--port", type=int, default=8000)
     p_serve.add_argument(
         "--home", type=str, default=None,
-        help="[debug only] 把生态扫描的 home 指向此目录，只看该目录下的 "
-             ".claude/projects/*.jsonl + 装 skill 到 .claude/skills/。"
-             "必须同时 --debug。用于隔离调试 (e.g. /tmp/xskill-test-home)。",
+        help='[debug only] направить home сканирования экосистем в этот каталог: читать только .claude/projects/*.jsonl этого каталога + устанавливать навыки в .claude/skills/. Требует одновременно --debug. Для изолированной отладки (например /tmp/xskill-test-home).',
     )
     p_serve.add_argument(
         "--server", action="store_true",
-        help="team server 模式：收 client 上传轨迹、跑全部 agent、"
-             "提供 /api/v1/team/* 同步接口。不加则 standalone（仅本机）。",
+        help='Режим team server: принимать загружаемые клиентами траектории, запускать всех агентов, предоставлять синхронизацию через /api/v1/team/*. Без этого флага — standalone (только локально).',
     )
     p_serve.add_argument(
         "--force", action="store_true",
-        help="已有 daemon 在跑时强行接管（默认拒绝启动，防双 daemon 抢 registry）",
+        help='Принудительно забрать управление, когда демон уже работает (по умолчанию запуск отклоняется — защита от двух демонов, делящих registry)',
     )
 
     p_reg = sub.add_parser("registry", help="Manage watched directories")
@@ -3230,251 +3193,247 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg.add_argument("--label", type=str, default="",
                        help="human-friendly label (for add)")
 
-    p_search = sub.add_parser("search", help="搜索 skill")
+    p_search = sub.add_parser("search", help='Поиск навыка')
     p_search.add_argument(
         "terms", nargs="+", metavar="QUERY",
-        help="技能搜索词。轨迹请用 xskill traj search，Atom 请用 xskill atom search",
+        help='Поисковый запрос по навыкам. Для траекторий — xskill traj search, для атомов — xskill atom search',
     )
     p_search.add_argument("--top-k", "-k", type=int, default=5,
-                          help="返回条数（skillhub 搜索最多 10）")
+                          help='Сколько возвращать (в поиске SkillHub максимум 10)')
     p_search.add_argument(
         "--download", action="store_true",
-        help="兼容旧 search：下载命中到 10 槽 LRU 并安装到已检测 harness",
+        help='Совместимость со старым search: скачать совпадения в 10-слотовый LRU и установить в обнаруженные harness',
     )
-    p_search.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_search.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
     p_search_mode = p_search.add_mutually_exclusive_group()
     p_search_mode.add_argument(
         "--team", action="store_true",
-        help="强制走 team SkillHub 搜索（需先 xskill connect）",
+        help='Принудительно искать через team SkillHub (сначала нужен xskill connect)',
     )
     p_search_mode.add_argument(
         "--local", action="store_true",
-        help="强制搜本地技能库（daemon 语义检索，不可用回退 BM25）",
+        help='Принудительно искать в локальной библиотеке навыков (семантический поиск демона; при недоступности — откат на BM25)',
     )
 
-    p_traj = sub.add_parser("traj", help="检索或读取已上传轨迹")
+    p_traj = sub.add_parser("traj", help='Поиск или чтение загруженных траекторий')
     traj_sub = p_traj.add_subparsers(dest="traj_action", required=True)
     p_traj_search = traj_sub.add_parser(
-        "search", help="全文检索已上传轨迹，一行一条命中",
+        "search", help='Полнотекстовый поиск по загруженным траекториям; одна строка — одно совпадение',
     )
     p_traj_search.add_argument(
         "terms", nargs="*", metavar="QUERY",
-        help="检索词；加 --cards 时也可以直接跟 traj_id",
+        help='Поисковые запросы; с --cards можно сразу указывать traj_id',
     )
     p_traj_search.add_argument(
-        "--top-k", "-k", type=int, default=30, help="列表每页条数（最多 30）",
+        "--top-k", "-k", type=int, default=30, help='Записей на страницу (максимум 30)',
     )
     p_traj_search.add_argument(
-        "--page", type=int, default=1, help="页码，从 1 起",
+        "--page", type=int, default=1, help='Номер страницы, начиная с 1',
     )
     p_traj_search.add_argument(
         "--cards", action="store_true",
-        help="返回轨迹卡片，每页最多 8 张",
+        help='Возвращать карточки траекторий, максимум 8 на страницу',
     )
     p_traj_search.add_argument(
         "--name", default="",
-        help="限定工号，逗号分隔；仅 team 模式有效",
+        help='Отбор по табельным номерам через запятую; только team-режим',
     )
-    p_traj_search.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_traj_search.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
     p_traj_search_mode = p_traj_search.add_mutually_exclusive_group()
     p_traj_search_mode.add_argument(
         "--team", action="store_true",
-        help="强制走 team 检索（需先 xskill connect）",
+        help='Принудительно искать через team (сначала нужен xskill connect)',
     )
     p_traj_search_mode.add_argument(
         "--local", action="store_true",
-        help="强制搜本机已登记轨迹目录",
+        help='Принудительно искать в зарегистрированных на этой машине каталогах траекторий',
     )
     p_traj_read = traj_sub.add_parser(
-        "read", help="按行号读一条已上传轨迹原文",
+        "read", help='Читать исходный текст загруженной траектории по номерам строк',
     )
-    p_traj_read.add_argument("target", metavar="TRAJ_ID", help="轨迹 ID")
+    p_traj_read.add_argument("target", metavar="TRAJ_ID", help='ID траектории')
     p_traj_read.add_argument(
         "--offset-start", type=int, default=None,
-        help="起始行号，从 1 起，半开区间",
+        help='Начальный номер строки, с 1, полуоткрытый интервал',
     )
     p_traj_read.add_argument(
         "--offset-end", type=int, default=None,
-        help="结束行号（不含）。单次最多 200 行",
+        help='Конечный номер строки (не включая). Максимум 200 строк за раз',
     )
-    p_traj_read.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_traj_read.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
     p_traj_read.add_argument(
         "--name", default="",
-        help="限定工号，逗号分隔；仅 team 模式有效。读他人需 server 开放",
+        help='Отбор по табельным номерам через запятую; только team-режим. Чтение чужого требует разрешения на сервере',
     )
     p_traj_read_mode = p_traj_read.add_mutually_exclusive_group()
     p_traj_read_mode.add_argument(
         "--team", action="store_true",
-        help="强制走 team 读取（需先 xskill connect）",
+        help='Принудительно читать через team (сначала нужен xskill connect)',
     )
     p_traj_read_mode.add_argument(
         "--local", action="store_true",
-        help="强制读本机已登记轨迹目录",
+        help='Принудительно читать из зарегистрированных на этой машине каталогов траекторий',
     )
 
     p_atom = sub.add_parser(
         "atom",
-        help="检索或读取系统拆分产物 Atom（粒度可能随版本变化）",
+        help='Поиск или чтение атомов — фрагментов, создаваемых системной разбивкой (гранулярность может меняться с версиями)',
     )
     atom_sub = p_atom.add_subparsers(dest="atom_action", required=True)
     p_atom_search = atom_sub.add_parser(
         "search",
-        help="搜已拆 Atom。Atom 为系统拆分产物，粒度可能随版本变化",
+        help='Поиск по уже созданным атомам. Атомы — фрагменты системной разбивки; гранулярность может меняться с версиями',
     )
     p_atom_search.add_argument(
-        "terms", nargs="+", metavar="QUERY", help="Atom 检索词",
+        "terms", nargs="+", metavar="QUERY", help='Поисковый запрос по атомам',
     )
     p_atom_search.add_argument(
-        "--top-k", "-k", type=int, default=5, help="返回条数（最多 20）",
+        "--top-k", "-k", type=int, default=5, help='Сколько возвращать (максимум 20)',
     )
     p_atom_search.add_argument(
         "--name", default="",
-        help="限定工号，逗号分隔；仅 team 模式有效",
+        help='Отбор по табельным номерам через запятую; только team-режим',
     )
-    p_atom_search.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_atom_search.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
     p_atom_search_mode = p_atom_search.add_mutually_exclusive_group()
     p_atom_search_mode.add_argument(
         "--team", action="store_true",
-        help="强制走 team 检索（需先 xskill connect）",
+        help='Принудительно искать через team (сначала нужен xskill connect)',
     )
     p_atom_search_mode.add_argument(
         "--local", action="store_true",
-        help="强制搜本机已拆 Atom",
+        help='Принудительно искать по локальным атомам',
     )
     p_atom_read = atom_sub.add_parser(
         "read",
-        help="按行号读一个 Atom 对应的轨迹原文。粒度可能随版本变化",
+        help='Читать по номерам строк исходный траектории, соответствующий атому. Гранулярность может меняться с версиями',
     )
     p_atom_read.add_argument("target", metavar="ATOM_ID", help="Atom ID")
     p_atom_read.add_argument(
         "--offset-start", type=int, default=None,
-        help="起始行号，从 1 起，半开区间，且夹在该 Atom 区间内",
+        help='Начальный номер строки, с 1, полуоткрытый интервал, в пределах диапазона этого атома',
     )
     p_atom_read.add_argument(
         "--offset-end", type=int, default=None,
-        help="结束行号（不含）。单次最多 200 行",
+        help='Конечный номер строки (не включая). Максимум 200 строк за раз',
     )
-    p_atom_read.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_atom_read.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
     p_atom_read.add_argument(
         "--name", default="",
-        help="限定工号，逗号分隔；仅 team 模式有效。读他人需 server 开放",
+        help='Отбор по табельным номерам через запятую; только team-режим. Чтение чужого требует разрешения на сервере',
     )
     p_atom_read_mode = p_atom_read.add_mutually_exclusive_group()
     p_atom_read_mode.add_argument(
         "--team", action="store_true",
-        help="强制走 team 读取（需先 xskill connect）",
+        help='Принудительно читать через team (сначала нужен xskill connect)',
     )
     p_atom_read_mode.add_argument(
         "--local", action="store_true",
-        help="强制读本机已拆 Atom",
+        help='Принудительно читать локальные атомы',
     )
 
     p_download = sub.add_parser(
-        "download", help="按 search 返回的 skill ID 显式下载并持久安装",
+        "download", help='Явно скачать и постоянно установить навык по ID, возвращённому search',
     )
-    p_download.add_argument("skill_id", help="xskill search 返回的 skill ID")
+    p_download.add_argument("skill_id", help='ID навыка, возвращённый xskill search')
     p_download.add_argument(
         "--agent", action="append", choices=_DOWNLOAD_AGENT_CHOICES,
         default=[], metavar="AGENT",
-        help="安装目标，可重复（如 claude-code、codex、cursor）",
+        help='Куда устанавливать, можно повторять (например claude-code, codex, cursor)',
     )
     p_download.add_argument(
         "-y", "--yes", action="store_true",
-        help="不询问；未指定 --agent 时自动选择已检测 harness",
+        help='Без вопросов; если --agent не указан, автоматически выбирать обнаруженные harness',
     )
     p_download.add_argument(
-        "--json", action="store_true", help="机读 JSON 输出",
+        "--json", action="store_true", help='JSON-вывод для машинной обработки',
     )
 
     p_upload = sub.add_parser(
-        "upload", help="打包一个 skill 文件夹上传到 team server 的 user skillhub",
+        "upload", help='Упаковать папку навыка и загрузить в user skillhub на team server',
     )
-    p_upload.add_argument("path", type=str, help="包含 SKILL.md 的 skill 目录")
-    p_upload.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_upload.add_argument("path", type=str, help='Каталог навыка, содержащий SKILL.md')
+    p_upload.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
 
     p_gen = sub.add_parser(
         "generate",
-        help="按指令在 team server 上即时生成或改写 skill（直接提交主干）",
+        help='Мгновенно создать или переписать навык на team server по инструкции (коммит напрямую в master)',
     )
     p_gen.add_argument(
         "instruction", nargs="+", metavar="PROMPT",
-        help="给生成代理的定向指令",
+        help='Инструкция для агента-генератора',
     )
     p_gen.add_argument(
         "--name", default="",
-        help="优先阅读的工号，逗号分隔；不传则提示词里写可看全量",
+        help='Табельные номера в приоритете чтения, через запятую; если не переданы, в промпте указывается, что доступна вся база',
     )
 
     p_import = sub.add_parser(
-        "import", help="把已有技能目录纳入自有仓（不是 upload）",
+        "import", help='Внести существующий каталог навыков в собственный репозиторий (не upload)',
     )
-    p_import.add_argument("path", type=str, help="技能目录，或含多个技能的父目录")
-    p_import.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_import.add_argument("path", type=str, help='Каталог навыка или родительский каталог с несколькими навыками')
+    p_import.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
 
     p_init = sub.add_parser(
         "init",
-        help="本机引导：扫描 harness、转换轨迹、可选装 /xskill-helper；连团队可跳过",
+        help='Локальная первичная настройка: сканирование harness, преобразование траекторий, опциональная установка /xskill-helper; подключение к команде можно пропустить',
     )
     p_init.add_argument("-y", "--yes", action="store_true",
-                        help="非交互：扫描全部，并把 helper 装到已扫到的 harness")
+                        help='Неинтерактивно: сканировать всё и установить helper во все найденные harness')
     p_init.add_argument("--skills-only", action="store_true", dest="skills_only",
-                        help="只装 /xskill-helper，不扫描转换轨迹")
+                        help='Только установить /xskill-helper, без сканирования и преобразования траекторий')
     p_init.add_argument("--no-skill", action="store_true", dest="no_skill",
-                        help="只扫描转换轨迹，不装 /xskill-helper")
+                        help='Только сканировать и преобразовывать траектории, без установки /xskill-helper')
     p_init.add_argument("--force", action="store_true",
-                        help="已有本机索引时仍重新扫描转换")
+                        help='Пересканировать и пересоздать, даже если локальный индекс уже есть')
     p_init.add_argument("--harness", action="append", default=[],
-                        help="只把 /xskill-helper 装到这些生态（可重复）")
+                        help='Устанавливать /xskill-helper только в эти экосистемы (можно повторять)')
     p_init.add_argument("--target-root", default=None,
-                        help="[测试/隔离] 安装与探测的 HOME 根（默认真实 HOME）")
+                        help='[тест/изоляция] корень HOME для установки и обнаружения (по умолчанию — настоящий HOME)')
 
     p_conn = sub.add_parser(
         "connect", help="Join a team server as a thin client",
     )
     p_conn.add_argument(
         "address", nargs="?", default=None,
-        help="server 地址 host:port。省略则复用已存连接（~/.xskill/team_client.json）。",
+        help='Адрес сервера host:port. Если пропущен — использовать сохранённое подключение (~/.xskill/team_client.json).',
     )
     p_conn.add_argument("--token", default=None,
-                        help="join token（server 启动 `xskill serve --server` 时打印）")
+                        help='join token (печатается сервером при запуске `xskill serve --server`)')
     p_conn.add_argument("--label", default="",
-                        help="本 client 的可读标签（默认主机名）")
+                        help='Человекочитаемая метка этого клиента (по умолчанию — имя хоста)')
     p_conn.add_argument(
         "--use-proxy", action="store_true",
-        help="经系统/环境代理连 server（默认直连，绕开公司 SWG 代理）。"
-             "仅当本机唯一出网路径是代理、且代理能到 server 时才需要。",
+        help='Подключаться к серверу через системный прокси/переменные окружения (по умолчанию — напрямую, в обход корпоративного SWG-прокси). Нужно только если единственный путь наружу — прокси и через него доступен сервер.',
     )
     p_conn.add_argument(
         "--name", default=None, metavar="EMPLOYEE_ID",
-        help="工号 / 用户 ID（推荐必填）。server 用它派生确定性 client_id——"
-             "同一工号在不同设备或重装后身份保持一致，推荐算法也能跨设备积累。"
-             "server 若设置了 allow_anonymous: false，则不带 --name 会被拒绝（403）。",
+        help='Табельный номер / ID пользователя (рекомендуется обязательно). Сервер выводит из него детерминированный client_id: одна и та же идентичность на разных устройствах и после переустановки; алгоритм рекомендаций накапливает данные между устройствами. Если на сервере выставлено allow_anonymous: false, подключение без --name будет отклонено (403).',
     )
     p_conn.add_argument(
         "--foreground", action="store_true",
-        help="前台阻塞运行守护循环（默认交给操作系统守护设施后台常驻）。"
-             "常驻任务内部 execute 的就是这个形态；调试时也可手动用。",
+        help='Запустить демон-цикл в переднем плане с блокировкой (по умолчанию передаётся системным средствам автозапуска и работает в фоне). Фоновая задача исполняет именно этот режим; можно запустить вручную для отладки.',
     )
     p_conn.add_argument(
         "--no-auto-update", action="store_true", dest="no_auto_update",
-        help="禁用自动更新检查（默认每小时查一次 PyPI，有新版则升级重启）。",
+        help='Отключить проверку автообновления (по умолчанию раз в час запрашивается PyPI; при новой версии — обновление и перезапуск).',
     )
     p_conn.add_argument(
         "--no-skill", action="store_true", dest="no_skill",
-        help="只连 server，不把 /xskill-helper 使用指南装进本机已探测的 agent",
+        help='Только подключиться к серверу, не устанавливая руководство /xskill-helper в обнаруженные на этой машине агенты',
     )
     p_conn.add_argument(
         "--target-root", default=None,
-        help="[测试/隔离] 安装与探测的 HOME 根（默认真实 HOME）",
+        help='[тест/изоляция] корень HOME для установки и обнаружения (по умолчанию — настоящий HOME)',
     )
     p_conn.add_argument(
         "--privacy", choices=["allowlist", "denylist", "auto"], default=None,
-        help="连接前设置本机上传模式（同 xskill privacy mode）。allowlist=只上传放行的项目",
+        help='Задать локальный режим загрузки перед подключением (то же, что xskill privacy mode). allowlist = загружать только разрешённые проекты',
     )
 
     p_privacy = sub.add_parser(
         "privacy",
-        help="管理本机哪些项目的轨迹上传到 team server",
+        help='Управлять тем, чьи локальные траектории загружаются на team server',
         description=_PRIVACY_HELP_DESCRIPTION,
         epilog=_PRIVACY_HELP_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -3486,81 +3445,81 @@ def build_parser() -> argparse.ArgumentParser:
         help="status | mode [allowlist|denylist|auto] | allow [path] | deny [path] | clear [path] | review",
     )
     p_privacy.add_argument("target", nargs="?", type=str,
-                           help="mode 的取值，或项目路径（默认当前目录）")
-    p_privacy.add_argument("--json", action="store_true", help="机读 JSON 输出")
+                           help='Значение mode или путь к проекту (по умолчанию — текущий каталог)')
+    p_privacy.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
 
     p_start = sub.add_parser(
-        "start", help="把 connect 装成后台常驻（开机自启 + 崩溃自愈）",
+        "start", help='Установить connect как фоновую службу (автозапуск + самовосстановление после сбоев)',
     )
-    p_start.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_start.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
 
-    p_stop = sub.add_parser("stop", help="停止并撤销 connect 常驻任务")
-    p_stop.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_stop = sub.add_parser("stop", help='Остановить и удалить фоновую задачу connect')
+    p_stop.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
 
-    p_status = sub.add_parser("status", help="查看 connect 常驻任务状态")
+    p_status = sub.add_parser("status", help='Показать состояние фоновой задачи connect')
 
-    p_update = sub.add_parser("update", help="立即检查 PyPI 新版并升级（有新版则重启）")
+    p_update = sub.add_parser("update", help='Немедленно проверить новую версию на PyPI и обновиться (при наличии — с перезапуском)')
     p_update.add_argument(
         "--use-proxy", action="store_true",
-        help="server wheel 回退经系统/环境代理拉取（默认直连，绕开公司 SWG 代理）。",
+        help='Резервное получение wheel с сервера через системный прокси/переменные окружения (по умолчанию — напрямую, в обход корпоративного SWG-прокси).',
     )
-    p_status.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_status.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
 
     sub.add_parser(
         "dashboard",
-        help="打印免密登录链接，点击即以自己的身份进入 server 看板",
+        help='Напечатать ссылку входа без пароля: клик открывает дашборд сервера от вашего имени',
     )
 
     p_stats = sub.add_parser(
         "stats", help="Show token usage & estimated cost (Issue #43)",
     )
-    p_stats.add_argument("--json", action="store_true", help="机读 JSON 输出")
+    p_stats.add_argument("--json", action="store_true", help='JSON-вывод для машинной обработки')
     p_stats.add_argument("--watch", action="store_true",
-                         help="htop 式整屏刷新（每 2s）")
+                         help='Полноэкранное обновление в стиле htop (каждые 2 с)')
 
     p_read = sub.add_parser(
         "read",
-        help="把 ngagent、opencode 的 db 桥接入库",
+        help='Подключить db от ngagent и opencode через мост в базу',
     )
-    p_read.add_argument("path", help="db 文件或目录")
+    p_read.add_argument("path", help='Файл или каталог db')
     p_read.add_argument("--eco", default="ngagent",
                         choices=sorted(SQLITE_SPEC_BY_ECO),
-                        help="db 所属生态（默认 ngagent）")
+                        help='Экосистема, к которой относится db (по умолчанию ngagent)')
     p_read.add_argument("--recursive", "-r", action="store_true",
-                        help="目录模式下递归查找 *.db")
+                        help='В режиме каталога рекурсивно искать *.db')
     p_read.add_argument("--no-register", action="store_true",
-                        help="只桥接不注册 watch_dir（一般不用）")
+                        help='Только мост, без регистрации watch_dir (обычно не нужно)')
 
     p_rebuild = sub.add_parser(
-        "rebuild", help="用现有原始轨迹重跑蒸馏（换强模型重生成 skill）",
+        "rebuild", help='Перезапустить дистилляцию на существующих исходных траекториях (пересоздать навыки более сильной моделью)',
     )
     p_rebuild.add_argument(
         "--force", action="store_true",
-        help="先清空蒸馏所得 skill（import 纳入的留下）和已拆原子再全量重跑",
+        help='Сначала очистить дистиллированные навыки (внесённые через import — остаются) и разбитые атомы, затем полный перезапуск',
     )
     p_rebuild.add_argument("--eco", default=None,
-                           help="只重跑某生态的轨迹（默认全部）")
+                           help='Перезапускать только траектории одной экосистемы (по умолчанию — все)')
     p_rebuild.add_argument("--traj", default=None,
-                           help="只重跑某条轨迹 id（调试用）")
+                           help='Перезапускать только один id траектории (для отладки)')
     p_rebuild.add_argument(
         "--ignore-model-mismatch", action="store_true",
-        help="跳过'daemon 模型≠config 模型'护栏，用当前运行的模型重跑",
+        help='Пропустить защитный барьер «модель демона ≠ модель в config», перезапустить текущей работающей моделью',
     )
 
     p_repair_baselines = sub.add_parser(
         "repair-baselines",
-        help="安全审计并重算历史 copy 安装基线",
+        help='Безопасный аудит и пересчёт базовых линий исторических copy-установок',
     )
     p_repair_baselines.add_argument(
         "--skill", default=None,
-        help="只处理指定 skill 名（默认处理全部 active copy 安装）",
+        help='Обрабатывать только указанное имя навыка (по умолчанию — все активные copy-установки)',
     )
     p_repair_baselines.add_argument(
         "--dry-run", action="store_true",
-        help="只审计并报告可修复项，不写安装账本",
+        help='Только аудит и отчёт о том, что можно починить, без записи в книгу установок',
     )
     p_repair_baselines.add_argument(
-        "--json", action="store_true", help="机读 JSON 输出",
+        "--json", action="store_true", help='JSON-вывод для машинной обработки',
     )
 
     return p
@@ -3653,13 +3612,13 @@ def main() -> int:
             return cmd_search_traj(args)
         if args.traj_action == "read":
             return cmd_read_traj(args)
-        parser.error("traj 需要 search 或 read")
+        parser.error('для traj требуется search или read')
     if args.command == "atom":
         if args.atom_action == "search":
             return cmd_search_atom(args)
         if args.atom_action == "read":
             return cmd_read_atom(args)
-        parser.error("atom 需要 search 或 read")
+        parser.error('для atom требуется search или read')
     if args.command == "download":
         return cmd_download(args)
     if args.command == "upload":

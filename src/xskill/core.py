@@ -208,11 +208,11 @@ class XSkill:
             print(f"  clients join with:")
             print(f"    xskill connect <THIS_HOST>:{port} --token {token}")
             if privacy_mode == "allowlist":
-                print("  privacy mode: allowlist  (要求客户端只上传各自放行的项目，旧版客户端不识别；"
-                      "config team.server.privacy_mode 可改为 denylist)")
+                print("  privacy mode: allowlist  (клиенты грузят только явно разрешённые проекты; старые версии клиентов это не понимают;"
+                      "config team.server.privacy_mode можно переключить на denylist)")
             else:
-                print("  privacy mode: denylist  (默认上传，用户可 deny 项目或本机改为 allowlist；"
-                      "config team.server.privacy_mode=allowlist 可要求全员白名单)")
+                print("  privacy mode: denylist  (по умолчанию грузится всё; пользователь может запретить проекты или переключить локально на allowlist;"
+                      "config team.server.privacy_mode=allowlist требует whitelist от всех)")
         elif home_root:
             print(f"xskill serve at http://{host}:{port}/  [debug home: {home_root}]")
         else:

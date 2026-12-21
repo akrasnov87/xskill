@@ -181,7 +181,7 @@ def search_all(
 
 def print_results(results: list[dict]):
     if not results:
-        print("  (无匹配结果)")
+        print("  (нет совпадений)")
         return
     for i, r in enumerate(results, 1):
         sim = r.get("vector_similarity")
@@ -198,17 +198,17 @@ def print_results(results: list[dict]):
 
 
 def main(traj_dir: Path | None = None):
-    parser = argparse.ArgumentParser(description="XSkill AtomTask 检索")
-    parser.add_argument("path", nargs="?", type=str, help="轨迹目录路径")
-    parser.add_argument("--dataset", type=str, help="数据集目录名")
-    parser.add_argument("--query", type=str, help="自然语言查询")
+    parser = argparse.ArgumentParser(description="Поиск AtomTask в XSkill")
+    parser.add_argument("path", nargs="?", type=str, help="путь к каталогу траекторий")
+    parser.add_argument("--dataset", type=str, help="имя каталога датасета")
+    parser.add_argument("--query", type=str, help="запрос на естественном языке")
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--min-sim", type=float, default=0.0)
-    parser.add_argument("--json", action="store_true", help="输出 JSON")
+    parser.add_argument("--json", action="store_true", help="вывести JSON")
     args = parser.parse_args()
 
     if not args.query:
-        parser.error("--query 必填")
+        parser.error("--query обязателен")
     config = load_config()
     base = traj_dir or get_traj_dir()
     if args.path:

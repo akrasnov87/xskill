@@ -427,8 +427,8 @@ def _fmt_tokens(n: int) -> str:
 
 
 _PRICE_WARN_REASON = {
-    "schema_changed": "上游格式变更", "source_moved": "上游地址失效",
-    "unreachable": "上游不可达", "unknown": "刷新异常",
+    "schema_changed": "изменён формат апстрима", "source_moved": "адрес апстрима больше не работает",
+    "unreachable": "апстрим недоступен", "unknown": "сбой обновления",
 }
 
 
@@ -436,10 +436,10 @@ def _price_warn_line(health: Optional[dict]) -> Optional[str]:
     """价格表刷新失效时的看板告警行;健康/无记录 → None(不显示)。"""
     if not health or health.get("ok"):
         return None
-    reason = _PRICE_WARN_REASON.get(health.get("kind"), "刷新异常")
+    reason = _PRICE_WARN_REASON.get(health.get("kind"), "сбой обновления")
     sd = health.get("stale_days")
-    aged = f"{sd:g}d 未刷新" if sd is not None else "从未成功刷新"
-    return f"  ⚠ 价格表 {aged} · {reason},沿用旧价"
+    aged = f"не обновлялся {sd:g}d" if sd is not None else "ни разу не обновлялся"
+    return f"  ⚠ Таблица цен: {aged} · {reason}, использую старые цены"
 
 
 def render_stats(summary: dict, *, status: Optional[dict] = None,
@@ -460,19 +460,19 @@ def render_stats(summary: dict, *, status: Optional[dict] = None,
 
     # ── 进程 + 处理模型 ──
     if status.get("running"):
-        lines.append(f"  ● serve 运行中   pid {status.get('pid')} · :{status.get('port')}")
+        lines.append(f"  ● serve запущен   pid {status.get('pid')} · :{status.get('port')}")
     else:
-        lines.append("  ○ serve 未运行")
+        lines.append("  ○ serve не запущен")
     if status.get("llm_model"):
         prov = (status.get("llm_base_url") or "").split("://")[-1].split("/")[0]
         em = f"  · embed {status.get('embed_model')}" if status.get("embed_model") else ""
-        lines.append(f"  处理模型  {status['llm_model']} @ {prov}{em}")
+        lines.append(f"  Модель       {status['llm_model']} @ {prov}{em}")
     lines.append(bar_line)
 
     # ── 成本/用量 ──
-    est = " · 估算" if summary.get("estimated") else ""
-    lines.append(f"  💰 成本{est}      今日 ${summary.get('today_usd', 0):.4f}"
-                 f"  ·  累计 ${summary.get('total_usd', 0):.4f}")
+    est = " · оценка" if summary.get("estimated") else ""
+    lines.append(f"  💰 Расходы{est}   Сегодня ${summary.get('today_usd', 0):.4f}"
+                 f"  ·  Всего ${summary.get('total_usd', 0):.4f}")
     lines.append(f"     {_fmt_tokens(summary.get('total_tokens', 0))} tokens"
                  f"  ·  {summary.get('total_calls', 0)} calls")
     if warn:
@@ -489,7 +489,7 @@ def render_stats(summary: dict, *, status: Optional[dict] = None,
     # ── 用户 agent 模型占比(轨迹来源)──
     models = models or []
     if models:
-        lines.append("  🧩 用户模型 (轨迹占比)")
+        lines.append("  🧩 Модели ваших агентов (доля траекторий)")
         for m in models[:8]:
             bar = "█" * int(round((m.get("pct") or 0) / 100 * 14))
             lines.append(f"     {m['model']:<22}{bar:<14} {m.get('pct', 0):>5.1f}%"
