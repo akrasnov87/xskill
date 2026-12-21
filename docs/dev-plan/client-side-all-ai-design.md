@@ -1,9 +1,9 @@
 # Перенос всех ИИ-вычислений на клиентов (clients-only AI)
 
-> Статус: **этап 1 (cluster-jobs) — 0.7.19; этап 2 (edit v2: progressive
-> baby batches, graduate, jam) — 0.7.22; этап 5 (Ollama-embedding на
-> dev-ws-v-08 + LLM убран из config.yaml) — включён, идёт пересборка
-> векторных индексов**. Этапы 3 (desc_opt), 4 (generate), 6 (clients-only
+> Статус: **этап 1 (cluster-jobs) — 0.7.19; этап 2 (edit v2) — 0.7.22;
+> этап 3 (desc_opt/trigger_probe на клиенте) — 0.7.23; этап 5
+> (Ollama-embedding на dev-ws-v-08 + LLM убран из config.yaml) — включён,
+> идёт пересборка векторных индексов**. Этапы 4 (generate), 6 (clients-only
 > switch) — план · Ветка: `feat/client-side-split` · Дата: 2026-12-21
 > Предыдущие этапы: `docs/dev-plan/client-side-split-design.md`,
 > `docs/dev-plan/client-side-edit-jobs-design.md`
@@ -258,6 +258,22 @@ ai:
 **Приёмка:** серверный `desc_opt` не вызывается при `ai_on_clients`; e2e на
 `mediawiki-upload-fallback-api`-подобном навыке: клиент прогоняет кейсы,
 description обновляется, коммит проходит.
+
+**Статус (0.7.23): механизм реализован, в конфиге `skill_opt.enabled: false`**
+(включать осознанно: до `max_llm_calls` LLM-вызовов на правку/graduate навыка;
+на qwen4 1-сессии это может надолго занять edit-воркер — лучше на deepseek или
+с уменьшенными `n_cases`/`max_iters`/`max_llm_calls`).
+- `description_opt.optimize_description`: `catalog_provider` (decoy-каталог с
+  сервера) и `record_eval=False` (клиент не пишет в серверный registry).
+- `POST /api/v1/team/desc-opt/catalog` (auth): сервер строит decoy-каталог для
+  query (локальный Ollama-embedding + `build_probe_catalog`).
+- `edit_jobs`: payload несёт `skill_opt`-конфиг; `edit_worker` после LLM-правки
+  (и в `mode=graduate` при включённом desc_opt) запускает
+  `optimize_description` в temp-директории, каталоги тянет через REST,
+  возвращает обновлённый `SKILL.md`; ошибка desc_opt не блокирует edit.
+- `usage` stats: строка `desc_opt (trigger_probe)`.
+- Тесты: catalog_provider/record_eval=False, client desc_opt on/off, API endpoint
+  — 71 passed.
 
 ### Этап 4. GenerateAgent на клиентов
 

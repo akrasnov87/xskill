@@ -504,6 +504,24 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — desc_opt + trigger_probe на клиенте (0.7.23, этап 3 all-ai)
+
+- `description_opt.optimize_description`: `catalog_provider` (decoy-каталог
+  запрашивается у сервера) + `record_eval=False` (без записи в серверный registry).
+- API `POST /api/v1/team/desc-opt/catalog` (auth): сервер строит decoy-каталог
+  по query через локальный Ollama-embedding + `build_probe_catalog`.
+- `edit_jobs` payload содержит `skill_opt`; клиентский `edit_worker` после
+  LLM-редактирования (и в `mode=graduate` при включённом desc_opt) запускает
+  `optimize_description` в temp-каталоге, каталоги получает через REST, шлёт
+  обновлённый `SKILL.md` в complete; ошибка desc_opt не блокирует edit.
+- `xskill stats`: строка «desc_opt (trigger_probe)» в блоке клиентской обработки.
+- Конфиг: `skill_opt.enabled: false` (включать осознанно — до 400 LLM-вызовов
+  на правку; на qwen4 1-сессии долго).
+- Тесты: catalog_provider/record_eval=False, desc_opt on/off на клиенте, API —
+  71 passed.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
