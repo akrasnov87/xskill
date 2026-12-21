@@ -11,3 +11,4 @@
 | [thresholds.md](thresholds.md) | ([оригинал](../thresholds.md)) — Список всех порогов, лимитов и градаций оценок в конвейере xskill v2 (AtomTask). |
 | [runtime-data-structure.md](runtime-data-structure.md) | ([оригинал](../runtime-data-structure.md)) — Структуры данных trajectory во время выполнения: тройка файлов, класс Trajectory, таблица SQLite. |
 | [client-side-all-ai-design.md](../dev-plan/client-side-all-ai-design.md) | — Форк: перенос всех LLM-вычислений на клиентов, локальный Ollama-embedding на сервере, клиентский и серверный `config`/`client.yaml`. |
+| [mcp-integration-roadmap.md](../dev-plan/mcp-integration-roadmap.md) | — Оценка проекта и дорожная карта MCP-интеграции с OpenCode (stdio MCP-сервер, tools, этапы). |
