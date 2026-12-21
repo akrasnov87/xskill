@@ -158,6 +158,43 @@
 
 ---
 
+## 2026-12-21 — Client-side split: split у клиента, «мозг» на сервере (ветка feat/client-side-split)
+
+Полный дизайн: `docs/dev-plan/client-side-split-design.md`. Цель — снять с
+сервера самую тяжёлую LLM-стадию (split, промпты до 102K токенов; 41.3M
+токенов на сервере vs 83K embeddings), отдав её машинам разработчиков.
+
+Фазы (коммиты ветки):
+- `dab503a` — дизайн-док (решения: payload v1 = траектория+атомы; общий
+  LiteLLM-ключ разработчика; split.enabled=true по умолчанию; ветка → merge).
+- `68aab2d` — **фаза 1, сервер**: AtomDTO + atoms[]/split_v в протоколе;
+  atom_import.py (валидация недоверенного входа, тайлинг offsets, лимиты,
+  sanitize; сброс устаревших атомов при re-upload; fallback на серверный
+  split); импорт в /upload ДО записи .md (watcher не успевает отсечь split).
+  Ключ: покрытие до EOF → TaskAgent.run возвращает [] без LLM (resume>total).
+- `24ce0fe` — **фаза 2, клиент**: team/client/splitter.py (фоновый воркер,
+  зеркало sanitize(redact(content)), TaskAgent с LLM из ~/.xskill/client.yaml,
+  state-машина route(): ready/defer/fallback, defer_timeout, reset при shrink);
+  daemon.py (создание splitter'а из client.yaml, маршрутизация upload, start/stop);
+  серверная дорисовка пустого raw_segment из траектории (payload −2x).
+- `7ac3bd9` — **фаза 3, observability**: use_step() для atom_split/atom_cluster/
+  skill_edit/desc_opt/generate (раньше всё падало в step='llm' — экономию
+  было не измерить); тесты атрибуции.
+- `3e7c296` — фикс регрессии OpenCode v2: определять схему БД (v1/v2) вместо
+  жёсткого session_v2 (сломалось у v1-БД и фикстур тестов).
+- `f1e4308` — починка i18n-тестов: апстримные тесты проверяли китайские строки
+  вывода (последствия локализации 8d5db6f/d7ef074) — заменены на русские;
+  + заглушка location в frontend-smoke (после prefix-патча a0f89f7).
+
+Dogfood (21.12): сервер и локальный клиент переустановлены с ветки;
+`~/.xskill/client.yaml` (split.enabled=true, qwen4 @ litellm); connect-демон
+перезапущен — splitter запущен.
+
+Статус: **ветка, НЕ мержена в main** (по решению владельца — merge после
+готовности и проверки на бою).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
