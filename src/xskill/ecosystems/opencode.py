@@ -111,7 +111,7 @@ _NOISE_PART_TYPES = {"step-start", "step-finish"}
 
 def _render_tool_part(part: dict) -> str:
     """一个 ``tool`` part → ``## Tool Call: <tool>`` 段。"""
-    tool = part.get("tool") or "?"
+    tool = part.get("tool") or part.get("name") or "?"
     state = part.get("state") or {}
     status = state.get("status", "?")
     head = f"## Tool Call: {tool}" + (" [ERROR]" if status == "error" else "")
@@ -121,7 +121,16 @@ def _render_tool_part(part: dict) -> str:
     if status == "error":
         lines += ["error:", "```", str(state.get("error") or ""), "```"]
     else:
-        lines += ["output:", "```", str(state.get("output") or ""), "```"]
+        output = state.get("output")
+        if not output:
+            chunks = []
+            for item in state.get("content") or []:
+                if isinstance(item, dict) and item.get("text"):
+                    chunks.append(str(item["text"]))
+                elif isinstance(item, str):
+                    chunks.append(item)
+            output = "\n".join(chunks)
+        lines += ["output:", "```", str(output or ""), "```"]
     return "\n".join(lines)
 
 
@@ -334,7 +343,7 @@ class SqliteIngester:
             cur = conn.cursor()
             # 抓增量 session
             cur.execute(
-                "SELECT id, directory, time_updated FROM session "
+                "SELECT id, directory, time_updated FROM session_v2 "
                 "WHERE time_updated > ? ORDER BY time_updated",
                 (self._cursor_ms,),
             )
@@ -349,16 +358,18 @@ class SqliteIngester:
 
                 # 抽这条 session 的所有 message（含 id —— 用来关联 part 表）
                 cur.execute(
-                    "SELECT id, data FROM message WHERE session_id = ? "
-                    "ORDER BY time_created",
+                    "SELECT id, type, data FROM session_message "
+                    "WHERE session_id = ? AND type IN ('user', 'assistant') "
+                    "ORDER BY time_created, seq",
                     (sid,),
                 )
                 msg_rows = cur.fetchall()
                 # OpenCode 把消息内容存在 part 表（message 只是信封）。一次取
                 # 全 session 的 part，按 message_id 分组挂回各 message。
                 cur.execute(
-                    "SELECT message_id, data FROM part WHERE session_id = ? "
-                    "ORDER BY time_created",
+                    "SELECT message_id, data FROM session_part "
+                    "WHERE session_id = ? "
+                    "ORDER BY time_created, ordinal",
                     (sid,),
                 )
                 parts_by_msg: dict[str, list[dict]] = {}
@@ -366,9 +377,22 @@ class SqliteIngester:
                     parts_by_msg.setdefault(mid, []).append(
                         self._parse_json_col(pdata))
                 messages = []
-                for mid, mdata in msg_rows:
+                for mrow in msg_rows:
+                    if len(mrow) == 3:  # v2: (id, type, data)
+                        mid, mtype, mdata = mrow
+                    else:               # v1: (id, data)
+                        mid, mdata = mrow
+                        mtype = ""
                     msg = self._parse_json_col(mdata)
-                    msg["_parts"] = parts_by_msg.get(mid, [])
+                    if not msg.get("role"):
+                        msg["role"] = mtype or "assistant"
+                    parts = parts_by_msg.get(mid, [])
+                    # v2: у user-сообщений нет parts — текст лежит в data.text
+                    if (msg.get("role") == "user"
+                            and not any(p.get("type") == "text" for p in parts)
+                            and str(msg.get("text") or "").strip()):
+                        parts = [{"type": "text", "text": msg["text"]}] + parts
+                    msg["_parts"] = parts
                     messages.append(msg)
 
                 # 生成 traj_id：含 project basename + sid8（同 CC 命名风格）；
@@ -376,8 +400,10 @@ class SqliteIngester:
                 traj_id = self._sqlite_traj_id(sid, directory)
                 # 用户 agent 模型(批2):message.data.model = {providerID, modelID}
                 model = next(
-                    (m["model"].get("modelID") for m in messages
-                     if isinstance(m.get("model"), dict) and m["model"].get("modelID")),
+                    (m["model"].get("modelID") or m["model"].get("id")
+                     for m in messages
+                     if isinstance(m.get("model"), dict)
+                     and (m["model"].get("modelID") or m["model"].get("id"))),
                     "",
                 )
                 # 拼 markdown 内容
