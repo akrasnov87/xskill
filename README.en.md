@@ -16,7 +16,7 @@
 [![Live demo](https://img.shields.io/badge/demo-xskill.wiki-0E7C86?style=flat-square)](https://xskill.wiki/story/)
 [![LINUX DO](https://img.shields.io/badge/LINUX%20DO-community-FFB003?style=flat-square)](https://linux.do)
 
-[简体中文](README.md) · [Русский](README.ru.md) · **English**
+[简体中文](README.zh-CN.md) · [Русский](README.md) · **English**
 
 <sub>📄 Paper: <em>xskill: Team-Level Skill Distillation, Sharing, and Evolution for Coding Agents</em> · <a href="paper/xskill_v4.pdf">PDF (19 pp)</a></sub>
 
