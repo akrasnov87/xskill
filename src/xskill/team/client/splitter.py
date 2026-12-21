@@ -43,6 +43,14 @@ logger = logging.getLogger("xskill.team.client.splitter")
 CLIENT_CONFIG_NAME = "client.yaml"
 DEFAULT_DEFER_TIMEOUT = 3600     # сек: сколько деферить загрузку в ожидании split
 DEFAULT_MAX_WORKERS = 1
+# Суточный бюджет токенов клиентского split/роутера (0 = без лимита).
+# При исчерпании траектория грузится без атомов (fallback на серверный split);
+# необработанные до конца суток дождутся следующего дня / сервера.
+DEFAULT_MAX_TOKENS_PER_DAY = 2_000_000
+# Срез промпта роутера: максимум атомов за вызов и длина фрагмента на атом.
+# Атомы сверх лимита proposals не получают → уходят в серверный TCA (fallback).
+ROUTER_MAX_ATOMS = 12
+ROUTER_EXCERPT_CHARS = 600
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -125,6 +133,12 @@ class ClientSplitter:
         self._max_workers = int(
             split_cfg.get("max_workers",
                           DEFAULT_MAX_WORKERS if max_workers is None else max_workers))
+        self.max_tokens_per_day = int(
+            split_cfg.get("max_tokens_per_day", DEFAULT_MAX_TOKENS_PER_DAY) or 0)
+        self.router_max_atoms = int(
+            split_cfg.get("router_max_atoms") or ROUTER_MAX_ATOMS)
+        self.router_excerpt_chars = int(
+            split_cfg.get("router_excerpt_chars") or ROUTER_EXCERPT_CHARS)
         self._factory_cache = None
         self._router_llm_cache = None
         self._q: "queue.Queue[Optional[tuple]]" = queue.Queue()
@@ -210,6 +224,45 @@ class ClientSplitter:
             logger.warning("client-split: не удалось сохранить state %s", p,
                            exc_info=True)
 
+    # ── суточный бюджет токенов ──────────────────────────────────
+
+    def _today_token_spend(self) -> int:
+        """Токены клиентского split/роутера за сегодня (UTC) из локального ledger.
+
+        Источник — ~/.xskill/registry.db (llm_usage, шаги atom_split/atom_router).
+        Нет БД / ошибка чтения → 0 (guard не блокирует).
+        """
+        db = self.home / "registry.db"
+        if not db.is_file():
+            return 0
+        try:
+            import sqlite3
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            try:
+                row = con.execute(
+                    "SELECT COALESCE(SUM(total), 0) FROM llm_usage "
+                    "WHERE date(ts) = date('now') "
+                    "AND step IN ('atom_split', 'atom_router')"
+                ).fetchone()
+                return int(row[0] or 0)
+            finally:
+                con.close()
+        except Exception:
+            logger.debug("client-split: не удалось прочитать суточный расход",
+                         exc_info=True)
+            return 0
+
+    def _budget_exhausted(self) -> bool:
+        if self.max_tokens_per_day <= 0:
+            return False
+        spend = self._today_token_spend()
+        if spend >= self.max_tokens_per_day:
+            logger.info(
+                "client-split: суточный бюджет исчерпан (%d >= %d токенов)",
+                spend, self.max_tokens_per_day)
+            return True
+        return False
+
     # ── LLM-фабрика (ленивая) ────────────────────────────────────
 
     def _get_factory(self):
@@ -267,8 +320,9 @@ class ClientSplitter:
         if llm is None:
             return 0
         lines = []
-        for a in atoms:
-            excerpt = (a.raw_segment or "").strip().replace("\n", " ")[:1200]
+        for a in atoms[: max(1, self.router_max_atoms)]:
+            excerpt = ((a.raw_segment or "").strip().replace("\n", " ")
+                       [: self.router_excerpt_chars])
             lines.append(
                 f"- atom_id={a.atom_id}\n"
                 f"  intent: {a.intent}\n"
@@ -279,7 +333,9 @@ class ClientSplitter:
         prompt = self.ROUTER_PROMPT.format(
             catalog=block, atoms="\n".join(lines))
         try:
-            raw = llm.chat(prompt, system=self.ROUTER_SYSTEM)
+            from xskill.usage import use_step
+            with use_step("atom_router"):
+                raw = llm.chat(prompt, system=self.ROUTER_SYSTEM)
         except Exception:
             logger.warning("client-cluster: LLM-роутер упал %s", traj_id,
                            exc_info=True)
@@ -349,6 +405,11 @@ class ClientSplitter:
             # грузим без атомов (fallback на серверный split).
             return ("fallback", [])
 
+        if self._budget_exhausted():
+            logger.info("client-split: %s — суточный бюджет токенов исчерпан, "
+                        "грузим без атомов (server split fallback)", traj_id)
+            return ("fallback", [])
+
         expired = (now - st.first_seen_ts) >= self.defer_timeout
         if expired:
             logger.info("client-split: %s — defer_timeout истёк, "
@@ -393,6 +454,9 @@ class ClientSplitter:
 
     def _split_one(self, traj_id: str, content_sha: str,
                    content: str, model: str) -> None:
+        if self._budget_exhausted():
+            # воркер-обёртка пометит state failed → route уйдёт в fallback
+            raise RuntimeError("daily token budget exceeded")
         from xskill.pipeline.atom import AtomTaskStore
         from xskill.utils.sanitize import sanitize_trajectory_text
 

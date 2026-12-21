@@ -308,3 +308,95 @@ def test_propose_routing_no_catalog_skips(splitter):
     # каталог не загружен → 0 предложений, без LLM-вызова
     assert splitter._propose_routing("traj_n", store.list_by_traj("traj_n")) == 0
     assert not splitter._proposals_path("traj_n").exists()
+
+
+# ── guards: суточный бюджет токенов + срез промпта роутера ─────────
+
+def test_today_token_spend_reads_local_ledger(tmp_path):
+    import sqlite3, time as _t
+    db = tmp_path / "registry.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE llm_usage (ts TEXT, step TEXT, total INT)")
+    now = _t.strftime("%Y-%m-%d %H:%M:%S", _t.gmtime())
+    con.executemany("INSERT INTO llm_usage VALUES (?,?,?)", [
+        (now, "atom_split", 500),
+        (now, "atom_router", 300),
+        (now, "llm", 9999),            # чужие шаги не считаем
+        ("2020-01-01 00:00:00", "atom_split", 7777),  # не сегодня
+    ])
+    con.commit(); con.close()
+    sp = ClientSplitter(tmp_path, dict(CFG))
+    assert sp._today_token_spend() == 800
+
+
+def test_budget_exhausted_route_fallback(tmp_path, monkeypatch):
+    sp = ClientSplitter(tmp_path, dict(CFG))
+    sp.max_tokens_per_day = 1000
+    monkeypatch.setattr(sp, "_today_token_spend", lambda: 1500)
+    kind, atoms = sp.route("traj_b", "sha1", content="a\nb\n")
+    assert kind == "fallback" and atoms == []
+
+
+def test_budget_not_exhausted_under_limit(tmp_path, monkeypatch):
+    sp = ClientSplitter(tmp_path, dict(CFG))
+    sp.max_tokens_per_day = 1000
+    monkeypatch.setattr(sp, "_today_token_spend", lambda: 10)
+    kind, _ = sp.route("traj_b", "sha1", content="a\nb\n")
+    assert kind == "defer"
+
+
+def test_budget_zero_means_unlimited(tmp_path, monkeypatch):
+    sp = ClientSplitter(tmp_path, dict(CFG))
+    sp.max_tokens_per_day = 0
+    monkeypatch.setattr(sp, "_today_token_spend", lambda: 10**12)
+    kind, _ = sp.route("traj_b", "sha1", content="a\nb\n")
+    assert kind == "defer"
+
+
+def test_worker_marks_failed_on_budget(tmp_path, monkeypatch):
+    sp = ClientSplitter(tmp_path, dict(CFG))
+    sp.max_tokens_per_day = 1000
+    monkeypatch.setattr(sp, "_today_token_spend", lambda: 5000)
+    sp.start()
+    try:
+        sp.submit("traj_wb", "sha1", "a\nb\n", "")
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            st = sp.load_state("traj_wb")
+            if st and st.status == "failed":
+                break
+            time.sleep(0.05)
+        st = sp.load_state("traj_wb")
+        assert st is not None and st.status == "failed"
+        assert "budget" in st.error
+        # после failed route уходит в fallback для того же sha
+        kind, _ = sp.route("traj_wb", "sha1")
+        assert kind == "fallback"
+    finally:
+        sp.stop()
+
+
+def test_router_prompt_limits_atoms_and_excerpt(tmp_path, monkeypatch):
+    from xskill.pipeline.atom import AtomTask, AtomTaskStore
+    sp = ClientSplitter(tmp_path, dict(CFG))
+    store = AtomTaskStore(sp.mirror_root)
+    atoms = [AtomTask(
+        atom_id=f"atom_traj_l_{i:04d}", traj_id="traj_l",
+        offset_start=i, offset_end=i + 1, intent=f"i{i}", summary="s",
+        raw_segment="x" * 2000) for i in range(1, 21)]
+    store.save_many(atoms)
+    sp.update_catalog("- fix-foo[main]: описание")
+    captured = {}
+
+    class _LLM:
+        def chat(self, prompt, system=""):
+            captured["prompt"] = prompt
+            return "{}"
+
+    monkeypatch.setattr(sp, "_get_router_llm", lambda: _LLM())
+    sp._propose_routing("traj_l", store.list_by_traj("traj_l"))
+    prompt = captured["prompt"]
+    assert "atom_traj_l_0012" in prompt
+    assert "atom_traj_l_0013" not in prompt      # атомы сверх лимита не в промпте
+    assert "x" * 601 not in prompt               # фрагмент урезан до 600
+    assert "x" * 600 in prompt
