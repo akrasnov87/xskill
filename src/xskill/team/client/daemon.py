@@ -176,7 +176,10 @@ class TeamClient:
         # Конфиг: <xskill_home>/client.yaml, секция split. Нет конфига /
         # enabled!=true / неполная llm-секция → splitter=None, прежнее поведение.
         from xskill.team.client.splitter import ClientSplitter, load_split_config
-        self._split_cfg = load_split_config(self._xskill_home)
+        # Конфиг клиентского split'а: <home_root>/.xskill/client.yaml. В
+        # продакшне home_root=Path.home() → ~/.xskill/client.yaml; в тестах
+        # home_root=tmp → изолировано от реального ~/.xskill.
+        self._split_cfg = load_split_config(Path(self.home_root) / ".xskill")
         self.splitter = (
             ClientSplitter(self._xskill_home, self._split_cfg)
             if self._split_cfg else None
