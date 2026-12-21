@@ -411,6 +411,10 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
                 for seat in pool.get("seats") or []
             ]
             pool["queue"] = []
+        cluster_jobs = live.get("client_cluster_jobs") or {}
+        for item in (cluster_jobs.get("active") or []) + (cluster_jobs.get("recent") or []):
+            item.pop("atom_ids", None)
+            item.pop("trajs", None)
         edit_jobs = live.get("client_edit_jobs") or {}
         for item in edit_jobs.get("active") or []:
             item.pop("skill_name", None)

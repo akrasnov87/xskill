@@ -51,6 +51,8 @@ from xskill.team.shared.protocol import (
     EditJobCompleteRequest, EditJobFailRequest,
     GenerateAccepted, GenerateRequest, PushEditResponse, RegisterRequest, RegisterResponse,
     UploadRejection, UploadRequest, UploadResponse,
+    ClusterJobCompleteRequest,
+    ClusterJobFailRequest,
 )
 from xskill.utils.sanitize import sanitize_trajectory_text
 
@@ -2136,6 +2138,122 @@ async def team_edit_job_fail(
     client_id = _auth(x_xskill_token, x_xskill_client)
     from xskill.team.server import edit_jobs as EJ
     ok = await run_in_threadpool(EJ.fail_job, job_id, client_id, req.reason)
+    if not ok:
+        raise HTTPException(status_code=409, detail="job not leased by this client")
+    return {"ok": True}
+
+
+# ── cluster-jobs: TaskClusterAgent на клиентах (этап 1 client-side all-ai) ──
+
+def _cluster_jobs_config() -> dict:
+    try:
+        from xskill.api import app as app_mod
+        return (app_mod._config or {}).get("cluster_jobs") or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        return {}
+
+
+def _cluster_watch_dirs() -> list[dict]:
+    """Watch-dir'ы с atom-сторами (клиентские sessions + траектории сервера)."""
+    out: list[dict] = []
+    try:
+        from xskill.pipeline.registry import list_watch_dirs
+        out = list_watch_dirs()
+    except Exception:  # pylint: disable=broad-exception-caught
+        out = []
+    if _ctx.traj_root is not None:
+        seen = {str(Path(str(w.get("path") or ""))) for w in out}
+        for d in Path(_ctx.traj_root).glob("clients/*/sessions"):
+            if d.is_dir() and str(d) not in seen:
+                out.append({"path": str(d), "label": d.parent.name})
+    return out
+
+
+@router.post("/cluster-jobs/claim")
+async def team_cluster_jobs_claim(
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import cluster_jobs as CJ
+    job = await run_in_threadpool(
+        CJ.claim_next, client_id,
+        config={"cluster_jobs": _cluster_jobs_config()})
+    return {"job": job}
+
+
+@router.post("/cluster-jobs/release")
+async def team_cluster_jobs_release(
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import cluster_jobs as CJ
+    released = await run_in_threadpool(CJ.release_client_jobs, client_id)
+    return {"released": released}
+
+
+@router.get("/cluster-jobs/{job_id}")
+async def team_cluster_job_detail(
+    job_id: str,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import cluster_jobs as CJ
+    job = await run_in_threadpool(CJ.get_job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="cluster job not found")
+    return {"job": job}
+
+
+@router.post("/cluster-jobs/{job_id}/heartbeat")
+async def team_cluster_job_heartbeat(
+    job_id: str,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import cluster_jobs as CJ
+    lease = await run_in_threadpool(
+        CJ.heartbeat_job, job_id, client_id,
+        config={"cluster_jobs": _cluster_jobs_config()})
+    if lease is None:
+        raise HTTPException(status_code=409, detail="job not leased by this client")
+    return {"ok": True, "lease_until": lease}
+
+
+@router.post("/cluster-jobs/{job_id}/complete")
+async def team_cluster_job_complete(
+    job_id: str,
+    req: ClusterJobCompleteRequest,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import cluster_jobs as CJ
+    try:
+        return await run_in_threadpool(
+            CJ.complete_job, job_id, client_id, req.decisions,
+            skill_dir=_ctx.skill_dir, watch_dirs=_cluster_watch_dirs(),
+            config={"cluster_jobs": _cluster_jobs_config()})
+    except CJ.ClusterJobError as err:
+        raise HTTPException(status_code=409, detail=str(err)) from err
+
+
+@router.post("/cluster-jobs/{job_id}/fail")
+async def team_cluster_job_fail(
+    job_id: str,
+    req: ClusterJobFailRequest,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import cluster_jobs as CJ
+    ok = await run_in_threadpool(
+        CJ.fail_job, job_id, client_id, req.reason,
+        watch_dirs=_cluster_watch_dirs(),
+        config={"cluster_jobs": _cluster_jobs_config()})
     if not ok:
         raise HTTPException(status_code=409, detail="job not leased by this client")
     return {"ok": True}

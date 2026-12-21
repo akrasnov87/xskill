@@ -200,6 +200,20 @@ class TeamClient:
         if self.edit_worker is not None:
             logger.info("edit-worker: включён (model=%s)",
                         (self._edit_cfg.get("llm") or {}).get("model"))
+        # --- cluster-jobs (TaskClusterAgent на клиенте, этап 1 all-ai):
+        # секция cluster в client.yaml (llm/rate_limit наследуются из split)
+        from xskill.team.client.cluster_worker import (
+            ClusterWorker, load_cluster_config,
+        )
+        self._cluster_cfg = load_cluster_config(Path(self.home_root) / ".xskill")
+        self.cluster_worker = (
+            ClusterWorker(Path(self.home_root) / ".xskill", self._cluster_cfg,
+                          http=self.http, headers_fn=self._hdr)
+            if self._cluster_cfg else None
+        )
+        if self.cluster_worker is not None:
+            logger.info("cluster-worker: включён (model=%s)",
+                        (self._cluster_cfg.get("llm") or {}).get("model"))
         self.auto_update = auto_update
         # updater 的 server 方向请求跟随 connect 的 --use-proxy；默认直连内网 server。
         self.use_proxy = use_proxy
@@ -835,6 +849,8 @@ class TeamClient:
             self.splitter.start()
         if self.edit_worker is not None:
             self.edit_worker.start()
+        if self.cluster_worker is not None:
+            self.cluster_worker.start()
         # 先同步一次拿最新模式，避免离线期间 server 收紧后首轮按旧模式上传。
         try:
             self.sync()
@@ -858,6 +874,8 @@ class TeamClient:
                 self.splitter.stop()
             if self.edit_worker is not None:
                 self.edit_worker.stop()
+            if self.cluster_worker is not None:
+                self.cluster_worker.stop()
             if updater:
                 updater.stop()
             self.collector.stop_ingesters()

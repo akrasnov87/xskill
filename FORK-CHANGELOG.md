@@ -410,6 +410,31 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — Client-side cluster-jobs: TaskClusterAgent на клиентах (0.7.19, этап 1 all-ai)
+
+- `team/server/cluster_jobs.py`: очередь `cluster_jobs` (SQLite
+  `~/.xskill/cluster_jobs.db`): `ensure_job_for_batch` (батч атомов + снапшот
+  каталога навыков, дедуп по активным задачам), `claim_next` (атомарная
+  аренда), heartbeat/fail/release, `complete_job`: строгая валидация
+  недоверенных `decisions` (только atom_id из задачи, каждый атом покрыт,
+  ws 1..10, существующий skill / kebab-case new_skill), применение
+  `add_atom_contributions` + `init_skill_repo_on_baby`, маркер атомов
+  `clustered=True`. `max_attempts` → атомы dropped (clustered), без зацикливания.
+- REST: `/api/v1/team/cluster-jobs/{claim,release,{id}/heartbeat,{id}/complete,{id}/fail}`
+  + протокол `ClusterJobCompleteRequest`/`ClusterJobFailRequest`.
+- Watcher (`runner._submit_cluster_batches`): при `cluster_jobs.enabled` в
+  server_mode создаёт cluster-jobs вместо серверного TCA-пула; серверный
+  cluster-LLM не вызывается.
+- Клиент (`team/client/cluster_worker.py`): claim → промпт (каталог + атомы) →
+  LLM (шаг `atom_cluster_client`) → JSON decisions → complete/fail; секция
+  `cluster` в client.yaml (llm/rate_limit наследуются из split); пул воркеров.
+- Дашборд: `client_cluster_jobs` в `/pipeline/live` + под-дорожка «Cluster на
+  клиентах» в колонке Cluster; `xskill stats`: строка «Cluster (TCA)».
+- Тесты: tests/test_cluster_jobs.py + tests/test_client_cluster_worker.py (24)
+  + регрессия 122.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

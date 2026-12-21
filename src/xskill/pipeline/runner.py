@@ -3462,7 +3462,14 @@ class DirectoryWatcher:
 
     def _submit_cluster_batches(self) -> None:
         """Fill the cluster pool without ever waiting in the watcher thread."""
-        if not self.pending_atoms or self._pools["cluster"].available_capacity <= 0:
+        if not self.pending_atoms:
+            return
+        cj_cfg = self.config.get("cluster_jobs") or {}
+        if (self.server_mode and bool(cj_cfg.get("enabled"))
+                and not self.restricted_distillation):
+            self._submit_cluster_jobs(cj_cfg)
+            return
+        if self._pools["cluster"].available_capacity <= 0:
             return
         self._reconcile_cluster_catalog_if_due()
         while self.pending_atoms:
@@ -3482,6 +3489,40 @@ class DirectoryWatcher:
                 "atom_ids": atom_ids,
             }
             self.cluster_futures.add(future)
+
+    def _submit_cluster_jobs(self, cj_cfg: dict) -> None:
+        """cluster-jobs v1: вместо серверного TCA создать задачи клиентам.
+
+        Батч атомов → ``cluster_jobs.ensure_job_for_batch`` (батч + снапшот
+        каталога). Клиент выполняет LLM-классификацию своим ключом, сервер
+        валидирует решения и применяет их. При ошибке создания задачи атомы
+        остаются в pending до следующего скана.
+        """
+        from xskill.team.server import cluster_jobs as CJ
+        self._reconcile_cluster_catalog_if_due()
+        try:
+            watch_dirs = list_watch_dirs(**self._db_kw())
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("cluster_jobs: list_watch_dirs failed", exc_info=True)
+            watch_dirs = []
+        batch_size = max(1, int(cj_cfg.get("batch_size") or self.cluster_batch_size))
+        while self.pending_atoms:
+            n = min(batch_size, len(self.pending_atoms))
+            atom_ids = [self.pending_atoms[i] for i in range(n)]
+            try:
+                action = CJ.ensure_job_for_batch(
+                    atom_ids, skill_dir=self.skill_dir,
+                    watch_dirs=watch_dirs, config=self.config)
+            except Exception:  # pylint: disable=broad-exception-caught
+                logger.exception(
+                    "cluster_jobs: ensure failed for %d atom(s)", n)
+                break
+            if action not in ("created", "active", "none"):
+                break
+            for _ in atom_ids:
+                self.pending_atoms.popleft()
+            if action == "created":
+                logger.info("cluster_jobs: создана задача на %d атом(ов)", n)
 
     def _reconcile_cluster_catalog_if_due(self) -> None:
         """低频修复磁盘→catalog 投影漂移；正常 batch 只读 generation 快照。"""

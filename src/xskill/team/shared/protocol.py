@@ -157,6 +157,15 @@ class EditJobFailRequest(BaseModel):
     reason: str = ""
 
 
+class ClusterJobCompleteRequest(BaseModel):
+    """Результат cluster-job: решения «атом → навык/новый навык»."""
+    decisions: list[dict] = Field(default_factory=list)
+
+
+class ClusterJobFailRequest(BaseModel):
+    reason: str = ""
+
+
 class PushEditResponse(BaseModel):
     branch: str            # user-staging/<client_id>
     ref_sha: str

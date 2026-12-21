@@ -118,8 +118,58 @@ def pipeline_live(db_path: Optional[Path]) -> dict:
         "pending_atoms": int(cluster.get("pending_atoms") or 0),
         "pools": pools,
         "client_edit_jobs": edit_jobs_snapshot(),
+        "client_cluster_jobs": cluster_jobs_snapshot(),
     }
 
+
+
+def cluster_jobs_snapshot() -> dict:
+    """Снимок client-side cluster-jobs для экрана «Конвейер»: кто из
+    клиентов классифицирует атомы (cluster_worker)."""
+    try:
+        from xskill.team.server import cluster_jobs as CJ
+        rows = CJ.list_jobs(limit=200)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.debug("cluster jobs snapshot failed", exc_info=True)
+        return {"active": [], "recent": [], "by_client_completed": {}}
+    names: dict[str, str] = {}
+    try:
+        from xskill.config import get_team_clients_db_path
+        from xskill.team.server.client_registry import ClientRegistry
+        for r in ClientRegistry(get_team_clients_db_path()).list():
+            cid = str(r.get("client_id") or "")
+            if cid:
+                names[cid] = str(r.get("user_name") or cid)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+    active, recent = [], []
+    by_client: dict[str, int] = {}
+    for row in rows:
+        cid = row.get("client_id")
+        state = row.get("state") or ""
+        item = {
+            "job_id": row.get("job_id"),
+            "state": state,
+            "client": names.get(cid or "", cid or "") or None,
+            "client_id": cid,
+            "atoms_count": row.get("atoms_count"),
+            "atom_ids": row.get("atom_ids") or [],
+            "trajs": row.get("trajs") or [],
+            "attempts": row.get("attempts"),
+            "error": (row.get("error") or "")[:200] or None,
+            "created_at": row.get("created_at"),
+            "updated_at": row.get("updated_at"),
+            "lease_until": row.get("lease_until"),
+        }
+        if state in ("pending", "leased"):
+            active.append(item)
+        else:
+            recent.append(item)
+        if state == "completed" and cid:
+            name = names.get(cid, cid)
+            by_client[name] = by_client.get(name, 0) + 1
+    return {"active": active, "recent": recent[:10],
+            "by_client_completed": by_client}
 
 
 def edit_jobs_snapshot() -> dict:

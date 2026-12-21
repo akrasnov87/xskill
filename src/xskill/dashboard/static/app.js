@@ -1408,6 +1408,52 @@ function pmClientEditLane(d) {
   </div>`;
 }
 
+function pmClientClusterLane(d) {
+  // Клиентские cluster-jobs (TaskClusterAgent на клиентах) внутри колонки Cluster.
+  const cj = (d && d.client_cluster_jobs) || null;
+  if (!cj) return '';
+  const active = cj.active || [];
+  const leased = active.filter(j => j.state === 'leased');
+  const pending = active.filter(j => j.state === 'pending');
+  const recent = cj.recent || [];
+  const completed = recent.filter(j => j.state === 'completed');
+  const failed = recent.filter(j => j.state === 'failed');
+  const byClient = cj.by_client_completed || {};
+  const bc = Object.keys(byClient).length
+    ? Object.entries(byClient).map(([n, c]) => `${esc(n)}: ${c}`).join(' · ')
+    : '—';
+  const stateRu = { pending: 'ждёт клиента', leased: 'в работе', completed: 'готово', failed: 'ошибка' };
+  const card = j => {
+    const badge = j.state === 'leased' ? 'pm-badge pm-badge-run' : 'pm-badge';
+    const ts = (j.trajs || []).slice(0, 2).join(', ');
+    return `<div class="pm-card">
+      <div class="nm">${esc(j.atoms_count != null ? j.atoms_count + ' атом(ов)' : 'атомы')}</div>
+      <div class="inf"><span class="${badge}">${esc(stateRu[j.state] || j.state || '')}</span>${j.client ? ` · клиент <b>${esc(j.client)}</b>` : ''}${j.attempts ? ` · попытка ${esc(j.attempts)}` : ''}</div>
+      ${ts ? `<div class="inf font-mono">${esc(ts)}</div>` : ''}
+      ${j.error ? `<div class="inf">${esc(j.error)}</div>` : ''}
+    </div>`;
+  };
+  const MAX_PENDING = 8;
+  const laneCards = [
+    ...leased.map(card),
+    ...pending.slice(0, MAX_PENDING).map(card),
+  ];
+  const more = pending.length > MAX_PENDING
+    ? `<div class="text-[10.5px] text-slate-400">… и ещё ${pending.length - MAX_PENDING} ждут клиента</div>`
+    : '';
+  const foot = failed.length
+    ? `Ошибок ${failed.length} · Завершили: ${bc}`
+    : `Завершили: ${bc}`;
+  return `<div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+    <div class="flex items-baseline justify-between gap-2">
+      <div class="text-[10.5px] text-slate-400 font-medium">Cluster на клиентах: в работе ${leased.length} · ждут ${pending.length}${completed.length ? ' · готово ' + completed.length : ''}</div>
+      <div class="text-[10.5px] text-slate-400">${foot}</div>
+    </div>
+    <div class="pm-lane">${laneCards.join('') || '<div class="text-[11px] text-slate-400">—</div>'}</div>
+    ${more}
+  </div>`;
+}
+
 function pmRenderStages() {
   const wrap = document.getElementById('pm-stages');
   const d = pmState;
@@ -1470,6 +1516,7 @@ function pmRenderStages() {
       <div class="pm-lane">${queueCards || '<div class="text-[11px] text-slate-400">—</div>'}</div>
       <div class="pm-foot"><span>Готово ${pool.completed || 0}</span><span>Ошибок ${pool.failed || 0}</span></div>
       ${def.key === 'edit' ? pmClientEditLane(d) : ''}
+      ${def.key === 'cluster' ? pmClientClusterLane(d) : ''}
     </section>`;
   }).join('');
 }

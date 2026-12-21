@@ -1,6 +1,7 @@
 # Перенос всех ИИ-вычислений на клиентов (clients-only AI)
 
-> Статус: **план работ** · Ветка: `feat/client-side-split` · Дата: 2026-12-21
+> Статус: **этап 1 (cluster-jobs) реализован в 0.7.19**; этапы 2–6 — план ·
+> Ветка: `feat/client-side-split` · Дата: 2026-12-21
 > Предыдущие этапы: `docs/dev-plan/client-side-split-design.md`,
 > `docs/dev-plan/client-side-edit-jobs-design.md`
 
