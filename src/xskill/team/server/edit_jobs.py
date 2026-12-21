@@ -293,6 +293,32 @@ def _rank_owners(candidates: list[dict], owner_by_atom: dict[str, str],
     return ranked
 
 
+def _skill_catalog(skill_dir: Optional[Path]) -> list[dict]:
+    """Лёгкий каталог навыков (name + description) для клиентского desc_opt:
+    локальный выбор decoy-навыков без обращения к серверному embedding."""
+    if skill_dir is None:
+        return []
+    root = Path(skill_dir)
+    if not root.is_dir():
+        return []
+    from xskill.skill.frontmatter import parse as fm_parse
+    out: list[dict] = []
+    for d in sorted(root.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        MD = d / "SKILL.md"
+        if not MD.is_file():
+            continue
+        try:
+            fm, _body = fm_parse(MD.read_text(encoding="utf-8"))
+            desc = str(fm.get("description") or "").strip().replace("\n", " ")
+        except Exception:
+            continue
+        if desc:
+            out.append({"name": d.name, "description": desc[:400]})
+    return out
+
+
 def _skill_files_at_ref(skill_path: Path, ref: str) -> Optional[dict[str, str]]:
     """Текстовые файлы навыка на указанной ветке (dulwich, без checkout)."""
     try:
@@ -393,6 +419,7 @@ def _build_payload(
             "total_candidates": 0,
             "batch_size": 0,
             "skill_opt": dict((config or {}).get("skill_opt") or {}),
+            "skill_catalog": _skill_catalog(skill_path.parent),
         }
         return payload, None, {}
     elif branch not in ("baby", "main"):
@@ -429,6 +456,7 @@ def _build_payload(
         "total_candidates": len(all_candidates),
         "batch_size": len(norm_cands),
         "skill_opt": dict((config or {}).get("skill_opt") or {}),
+        "skill_catalog": _skill_catalog(skill_path.parent),
     }
     return payload, owner, owners
 

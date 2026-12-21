@@ -365,6 +365,45 @@ class EditWorker:
         "- JSON должен быть целиком закрыт: `}}\n"
     )
 
+    @staticmethod
+    def _local_probe_catalog(
+        skill_name: str, catalog: list, query: str,
+        max_skills: int = 12, desc_cap: int = 256,
+    ) -> list[dict]:
+        """Локальный выбор decoy-навыков из лёгкого каталога (без сервера).
+
+        Семантический отбор (embedding) остаётся на сервере; здесь —
+        лексическая близость query ↔ name+description + детерминированное
+        заполнение каталога до max_skills, чтобы desc_opt работал полностью на
+        клиенте (trigger_probe всё равно проверяет конкуренцию).
+        """
+        import re
+        token_re = re.compile(r"[0-9a-zA-Zа-яА-ЯёЁ_-]{3,}")
+
+        def tokens(text: str) -> set[str]:
+            return {t.lower() for t in token_re.findall(str(text or ""))}
+
+        q_tokens = tokens(query)
+        entries: list[tuple[float, str, str]] = []
+        for item in catalog or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            desc = str(item.get("description") or "").strip()
+            if not name or name == skill_name or not desc:
+                continue
+            name_tokens = tokens(name)
+            desc_tokens = tokens(desc)
+            overlap = len(q_tokens & desc_tokens)
+            name_overlap = len(q_tokens & name_tokens)
+            score = overlap + 0.5 * name_overlap
+            if desc_cap > 0:
+                desc = desc[:desc_cap]
+            entries.append((score, name, desc))
+        entries.sort(key=lambda x: (-x[0], x[1]))
+        limit = max(1, int(max_skills or 12))
+        return [{"name": n, "description": d} for _s, n, d in entries[:limit]]
+
     def _run_desc_opt(self, job: dict, files: dict) -> tuple[dict, Optional[dict]]:
         """description optimization + trigger_probe на клиенте (этап 3).
 
@@ -394,17 +433,16 @@ class EditWorker:
         factory = make_default_factory({"llm": llm_cfg})
         skill_name = str(job.get("skill_name") or "")
 
+        catalog_snapshot = job.get("skill_catalog") or []
+        max_skills = int(opt.get("catalog_max_skills", 12) or 12)
+        desc_cap = int(opt.get("catalog_desc_cap", 256) or 256)
+
         def _catalog_provider(query: str) -> list:
-            try:
-                resp = self.http.post(
-                    "/api/v1/team/desc-opt/catalog", headers=self._headers(),
-                    json={"skill_name": skill_name, "query": str(query)})
-                if resp.status_code == 200:
-                    return (resp.json() or {}).get("catalog") or []
-                logger.debug("desc-opt: catalog HTTP %s", resp.status_code)
-            except Exception:
-                logger.debug("desc-opt: catalog request failed", exc_info=True)
-            return []
+            # Полностью локальный выбор decoy-каталога из снапшота навыков
+            # (серверный /desc-opt/catalog не требуется).
+            return self._local_probe_catalog(
+                skill_name, catalog_snapshot, str(query),
+                max_skills=max_skills, desc_cap=desc_cap)
 
         with tempfile.TemporaryDirectory(prefix="xskill-desc-opt-") as td:
             root = Path(td)

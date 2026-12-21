@@ -286,6 +286,11 @@ def test_tick_graduate_mode_needs_no_llm(tmp_path):
 def test_edit_worker_desc_opt_runs_on_client_and_uses_server_catalog(tmp_path, monkeypatch):
     job = _job()
     job["skill_opt"] = {"enabled": True, "n_cases": 2}
+    job["skill_catalog"] = [
+        {"name": "other", "description": "очистка и разбор CSV-файлов"},
+        {"name": "fix-foo", "description": "сам навык — исключается"},
+        {"name": "unrelated", "description": "работа с kubernetes"},
+    ]
     http = _FakeHttp(job)
     w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
                    http=http, headers_fn=lambda: {})
@@ -306,7 +311,9 @@ def test_edit_worker_desc_opt_runs_on_client_and_uses_server_catalog(tmp_path, m
 
     def fake_optimize(skill_dir, **kwargs):
         provider = kwargs["catalog_provider"]
-        assert provider("clean csv") == [{"name": "other", "description": "d"}]
+        cat = provider("очистка csv файлов")
+        assert cat and cat[0]["name"] == "other"
+        assert all(e["name"] != "fix-foo" for e in cat)
         md = skill_dir / "SKILL.md"
         md.write_text(md.read_text(encoding="utf-8").replace("description: old", "description: new desc"),
                       encoding="utf-8")
@@ -314,7 +321,7 @@ def test_edit_worker_desc_opt_runs_on_client_and_uses_server_catalog(tmp_path, m
 
     monkeypatch.setattr("xskill.skill.description_opt.optimize_description", fake_optimize)
     assert w.tick() is True
-    assert catalog_calls and catalog_calls[0]["skill_name"] == "fix-foo"
+    assert not catalog_calls  # локальный выбор: серверный catalog endpoint не нужен
     body = http.calls[-1][1]
     assert "description: new desc" in body["files"]["SKILL.md"]
 
