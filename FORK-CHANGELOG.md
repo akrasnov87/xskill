@@ -264,6 +264,25 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — Guard'ы расхода токенов на клиенте (0.7.4) + команда `xskill` в PATH
+
+- `9d0fe19`: клиентские ограничители токенов:
+  * `rate_limit` (`rpm`, `tpm`, `token_burst`, `max_inflight`) — для split-фабрики
+    и роутера (TokenBucket; `tpm` — потолок токенов/мин);
+  * `split.max_tokens_per_day` (дефолт 2 000 000, 0 = без лимита) — считается по
+    локальному ledger `~/.xskill/registry.db` (llm_usage, шаги atom_split/atom_router
+    за сегодня UTC); при исчерпании — fallback на серверный split (`route()` →
+    fallback, воркер → state failed «daily token budget exceeded»);
+  * срез промпта роутера: `router_max_atoms` 12 (остальные атомы → серверный TCA),
+    `router_excerpt_chars` 600 (было 1200);
+  * атрибуция роутера: `use_step("atom_router")`.
+- Версия сервера/клиента — **0.7.4** (wheel 0.7.3 удалён, новый содержит guard'ы).
+- Команда `xskill` в PATH:
+  * локально: `~/.local/bin/xskill → ~/venvs/xskill/bin/xskill`;
+  * сервер: `~/.local/bin/xskill`, `/usr/local/bin/xskill` + PATH в `~/.bashrc`/`~/.profile`.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
