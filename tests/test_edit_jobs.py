@@ -314,3 +314,40 @@ def test_release_client_jobs_on_restart(tmp_path):
     # другой (или тот же после рестарта) клиент сразу забирает задачу
     job2 = EJ.claim_next("cid2", skill_dir=skill_dir, db_path=db)
     assert job2 is not None and job2["job_id"] == job["job_id"]
+
+
+def test_pending_not_expired_while_client_is_active(tmp_path):
+    """Большая очередь: старый pending не должен уходить в fallback, пока
+    клиент активно берёт/завершает задачи (иначе хвост очереди сгорает
+    через fallback_after_seconds и ошибочно уходит на сервер)."""
+    skill_dir, skill, db = _setup(tmp_path)
+    cfg = {"edit_jobs": {"fallback_after_seconds": 0.01}}
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config=cfg, db_path=db) == "created"
+    import sqlite3, time
+    con = sqlite3.connect(db)
+    # сымитировать: задача висит дольше fallback_after
+    con.execute("UPDATE edit_jobs SET created_at=?", (time.time() - 10,))
+    con.commit(); con.close()
+    # без активности клиента — fallback
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config=cfg, db_path=db) == "fallback"
+
+    # второй скилл: задача висит, но у клиента есть свежая завершённая работа
+    b2 = tmp_path / "b"
+    b2.mkdir()
+    skill2 = _make_baby_skill(b2, name="sk2")
+    C.add_atom_contributions(skill2, [
+        ("atom_traj_y_0001", 6, "n"),
+        ("atom_traj_y_0002", 5, ""),
+    ])
+    db2 = b2 / "edit_jobs.db"
+    cfg2 = {"edit_jobs": {"fallback_after_seconds": 3600}}
+    assert EJ.ensure_job_or_fallback(skill2, watch_dirs=[], config=cfg2, db_path=db2) == "created"
+    con = sqlite3.connect(db2)
+    now = time.time()
+    con.execute("UPDATE edit_jobs SET created_at=?, updated_at=?", (now - 7200, now))
+    con.execute(
+        "INSERT INTO edit_jobs (job_id, skill_name, branch, base_sha, state, "
+        "created_at, updated_at, payload_json) VALUES (?,?,?,?,?,?,?,?)",
+        ("done1", "other", "baby", "", "completed", now - 60, now - 60, "{}"))
+    con.commit(); con.close()
+    assert EJ.ensure_job_or_fallback(skill2, watch_dirs=[], config=cfg2, db_path=db2) == "active"

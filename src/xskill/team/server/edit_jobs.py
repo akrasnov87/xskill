@@ -337,13 +337,29 @@ def ensure_job_or_fallback(
         if row is not None:
             if (row["state"] == "pending"
                     and now - float(row["created_at"]) >= cfg["fallback_after"]):
-                con.execute(
-                    "UPDATE edit_jobs SET state='expired', updated_at=? "
-                    "WHERE job_id=?", (now, row["job_id"]))
-                con.commit()
-                logger.info("edit_jobs: %s pending job истёк → server fallback",
-                            name)
-                return "fallback"
+                # Таймаут fallback — про «клиентов нет/они не берут задачи»,
+                # а не про возраст хвоста большой очереди. Если клиент активен
+                # (держит аренду или недавно завершил задачу), старый pending
+                # не отдаём серверу — пусть клиент дорабатывает очередь.
+                client_alive = (
+                    con.execute(
+                        "SELECT 1 FROM edit_jobs WHERE state='leased' LIMIT 1"
+                    ).fetchone() is not None
+                    or con.execute(
+                        "SELECT 1 FROM edit_jobs WHERE state='completed' "
+                        "AND updated_at >= ? LIMIT 1",
+                        (now - cfg["fallback_after"],),
+                    ).fetchone() is not None
+                )
+                if not client_alive:
+                    con.execute(
+                        "UPDATE edit_jobs SET state='expired', updated_at=? "
+                        "WHERE job_id=?", (now, row["job_id"]))
+                    con.commit()
+                    logger.info(
+                        "edit_jobs: %s pending job истёк → server fallback",
+                        name)
+                    return "fallback"
             return "active"
         failures = con.execute(
             "SELECT COUNT(*) AS c FROM edit_jobs WHERE skill_name=? "
