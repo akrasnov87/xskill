@@ -239,6 +239,31 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — Client-side cluster v1: routing proposals (`0cbb1a5`)
+
+Следующий перенос после split: постоянная LLM-стадия cluster (TCA) ~2.37M
+токенов/109 вызовов. Теперь клиент сам предлагает маршрутизацию атомов по
+СУЩЕСТВУЮЩИМ навыкам, сервер валидирует и применяет.
+
+- Клиент (`team/client/splitter.py`): `update_catalog(catalog_block)` из /sync;
+  `_propose_routing()` — один LLM-вызов на траекторию (каталог + атомы
+  intent/summary/tags/фрагмент → JSON {atom_id: [{skill_name, weightscore 1-10,
+  note}]}); файл `_states/<traj>.proposals.json`; best-effort (ошибка роутера не
+  блокирует split). `load_atoms_dto` прикрепляет `routing_proposals` к AtomDTO.
+- Сервер: `team/server/routing_import.py` — валидация (навык есть в skill_dir,
+  weightscore int 1..10, ≤3 предложений, note ≤200), запись в `.candidates.yml`
+  (`candidates.add_atom_contributions` под skill_repo_lock), пометка
+  `atom.clustered=True` (watcher пропускает TCA), adoption-телеметрия;
+  атом без валидных предложений остаётся unconsumed → серверный TCA (fallback).
+  Новые навыки — только серверный TCA.
+- Протокол: `RoutingProposal`, `AtomDTO.routing_proposals`,
+  `SyncResponse.catalog_block` (TTL-кэш 30с на сервере).
+- Тесты: 8 новых; прогон 83 passed.
+- Раскатано: сервер (0.7.2) и клиент переустановлены с ветки, каталог до клиента
+  доехал (32.8 КБ).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
