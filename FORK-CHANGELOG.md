@@ -541,6 +541,28 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — GenerateAgent на клиентах: generate-jobs (0.7.25, этап 4 all-ai)
+
+- Server `generate_jobs`: REST-очередь `generate-jobs` (claim/release/heartbeat/
+  complete/fail) поверх файловой очереди: lease/heartbeat/reclaim, `max_attempts`,
+  выдача клиенту снапшота всех навыков (SKILL.md+references/scripts, ~1.4 MB),
+  строгая валидация возвращённых файлов/frontmatter, коммит в main
+  (`commit_generate_to_main_branch`) + `pin_generated_skills`.
+- API: `/api/v1/team/generate-jobs/{claim,release,{id}/heartbeat,complete,fail}`.
+- Client `generate_worker.py`: `GenerateAgent` выполняется локально в temp-
+  каталоге своим LLM-ключом; `traj_search`/`atom_search`/`traj_cards`/`read_traj`
+  — REST-прокси к серверу (траектории и embeddings на сервере), skill/wiki
+  инструменты — локально; результат: файлы закоммиченных навыков + лог.
+- `GenerateAgent.tools_override` для клиентских прокси-инструментов; daemon
+  запускает/останавливает `GenerateWorker`; `client.yaml: generate.enabled`.
+- Server config: `generate_jobs: {enabled: true, lease_ttl_seconds: 1800,
+  max_attempts: 2}`.
+- `xskill stats`: строка GenerateAgent в клиентском блоке.
+- Тесты: `tests/test_generate_jobs.py` + `tests/test_client_generate_worker.py` —
+  36 passed (с usage); README/README.en/план обновлены.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
