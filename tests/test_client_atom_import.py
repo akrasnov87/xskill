@@ -231,6 +231,24 @@ def test_reupload_with_rejected_atoms_clears_stale(client, tmp_path):
     assert not any(tasks.glob("atom_*.json")), "устаревшие атомы не сброшены"
 
 
+def test_raw_segment_backfilled_from_trajectory(client, tmp_path):
+    """Пустой raw_segment в DTO → сервер дорисует его из приложенной
+    траектории (экономия payload + побайтовое совпадение с sanitize)."""
+    hdr = _register(client)
+    content = "alpha\nbeta\ngamma\n"  # 3 строки
+    a = _atom(TRAJ_ID, 1, 1, 4, raw_segment="")   # явный пустой сегмент
+    body = {"trajectories": [{
+        "traj_id": TRAJ_ID, "content": content, "sha256": _sha(content),
+        "atoms": [a],
+    }]}
+    r = client.post("/api/v1/team/upload", headers=hdr, json=body)
+    assert r.status_code == 200
+    sess = _sessions(tmp_path, hdr["X-Xskill-Client"])
+    data = json.loads((sess / TRAJ_ID / "tasks" / f"atom_{TRAJ_ID}_0001.json")
+                      .read_text(encoding="utf-8"))
+    assert data["raw_segment"] == content   # строки [1,4) = весь файл
+
+
 # ── юнит-тесты валидатора ──────────────────────────────────────────
 
 def test_validate_strips_control_chars():

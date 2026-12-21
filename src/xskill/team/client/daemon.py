@@ -172,6 +172,19 @@ class TeamClient:
         )
         self.collector.server_privacy_mode = state.server_privacy_mode
         self._stop = threading.Event()
+        # --- client-side split (design: docs/dev-plan/client-side-split-design.md)
+        # Конфиг: <xskill_home>/client.yaml, секция split. Нет конфига /
+        # enabled!=true / неполная llm-секция → splitter=None, прежнее поведение.
+        from xskill.team.client.splitter import ClientSplitter, load_split_config
+        self._split_cfg = load_split_config(self._xskill_home)
+        self.splitter = (
+            ClientSplitter(self._xskill_home, self._split_cfg)
+            if self._split_cfg else None
+        )
+        if self.splitter is not None:
+            logger.info("client-split: включён (model=%s @ %s)",
+                        (self._split_cfg.get("llm") or {}).get("model"),
+                        (self._split_cfg.get("llm") or {}).get("base_url"))
         self.auto_update = auto_update
         # updater 的 server 方向请求跟随 connect 的 --use-proxy；默认直连内网 server。
         self.use_proxy = use_proxy
@@ -197,11 +210,31 @@ class TeamClient:
             return 0
         if not pending:
             return 0
-        req = UploadRequest(trajectories=[
-            UploadTrajectory(traj_id=p.traj_id, content=p.content, sha256=p.sha256,
-                             model=p.model, harness=p.harness)
-            for p in pending
-        ])
+        # --- client-side split: маршрутизация каждой траектории ---
+        # ready    → грузим С атомами (сервер импортирует, split не тратит LLM);
+        # defer    → split ещё идёт, загрузку откладываем (копим до defer_timeout);
+        # fallback → грузим БЕЗ атомов (split не удался/истёк таймаут — сервер
+        #            порежет сам, прежнее поведение).
+        items = []
+        deferred = 0
+        for p in pending:
+            atoms: list = []
+            if self.splitter is not None:
+                kind, atoms = self.splitter.route(
+                    p.traj_id, p.sha256, content=p.content, model=p.model)
+                if kind == "defer":
+                    deferred += 1
+                    continue
+            items.append(UploadTrajectory(
+                traj_id=p.traj_id, content=p.content, sha256=p.sha256,
+                model=p.model, harness=p.harness,
+                atoms=atoms, split_v=1 if atoms else 0))
+        if deferred:
+            logger.info("client-split: %d траекторий отложены (split в очереди)",
+                        deferred)
+        if not items:
+            return 0
+        req = UploadRequest(trajectories=items)
         resp = self.http.post("/api/v1/team/upload", headers=self._hdr(),
                               json=req.model_dump())
         if resp.status_code != 200:
@@ -781,6 +814,8 @@ class TeamClient:
         if updater:
             updater.start()
         self.collector.start_ingesters()
+        if self.splitter is not None:
+            self.splitter.start()
         # 先同步一次拿最新模式，避免离线期间 server 收紧后首轮按旧模式上传。
         try:
             self.sync()
@@ -800,6 +835,8 @@ class TeamClient:
                 self._tick()
                 self._stop.wait(self.poll_interval)
         finally:
+            if self.splitter is not None:
+                self.splitter.stop()
             if updater:
                 updater.stop()
             self.collector.stop_ingesters()

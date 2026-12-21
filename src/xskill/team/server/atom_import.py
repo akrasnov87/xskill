@@ -132,6 +132,12 @@ def validate_atoms(
             raise AtomImportError(f"{a.atom_id}: пустой summary")
         raw_segment = _clean_field(
             a.raw_segment, MAX_RAW_SEGMENT_LEN, f"{a.atom_id}.raw_segment")
+        if not raw_segment.strip():
+            # Клиент может не слать raw_segment — дорисовываем из приложенной
+            # траектории: экономит payload (~2x на полного тайлинга) и
+            # гарантирует побайтовое совпадение с санитизированным контентом.
+            _lines = clean_text.splitlines(keepends=True)
+            raw_segment = "".join(_lines[a.offset_start - 1:a.offset_end - 1])
         context_prefix = _clean_field(
             a.context_prefix, MAX_CONTEXT_PREFIX_LEN, f"{a.atom_id}.context_prefix")
         tags = _clean_list(a.tags, MAX_TAGS, MAX_TAG_LEN, f"{a.atom_id}.tags")
