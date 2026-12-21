@@ -1,12 +1,10 @@
 # Перенос всех ИИ-вычислений на клиентов (clients-only AI)
 
-> Статус: **этапы 1 (cluster-jobs) — 0.7.19, 2 (edit v2) — 0.7.22,
-> 3 (desc_opt на клиенте) — 0.7.23, 5 (Ollama-embedding на dev-ws-v-08 +
-> LLM убран из config.yaml) и 6 (clients-only switch: `ai_on_clients: true`)
-> — 0.7.24 — реализованы.** Этап 4 (GenerateAgent на клиенте) — отложен:
-> при `llm=off` серверный generate выключен (guard), `xskill generate` на
-> сервере недоступен до его переноса. Ветка: `feat/client-side-split` ·
-> Дата: 2026-12-21
+> Статус: **все этапы 1–6 реализованы**: 1 (cluster-jobs) — 0.7.19,
+> 2 (edit v2) — 0.7.22, 3 (desc_opt на клиенте) — 0.7.23, 5
+> (Ollama-embedding на dev-ws-v-08 + LLM убран из config.yaml) и 6
+> (clients-only switch) — 0.7.24, 4 (GenerateAgent на клиенте) — 0.7.25.
+> Ветка: `feat/client-side-split` · Дата: 2026-12-21
 > Предыдущие этапы: `docs/dev-plan/client-side-split-design.md`,
 > `docs/dev-plan/client-side-edit-jobs-design.md`
 
@@ -279,9 +277,22 @@ description обновляется, коммит проходит.
 
 ### Этап 4. GenerateAgent на клиентов
 
-> **Статус: отложен (не реализован).** При `llm=off` на сервере серверный
-> GenerateAgent не запускается (guard в `runner._submit_generate_jobs`), поэтому
-> `xskill generate` в clients-only режиме недоступен до переноса этапа 4.
+**Статус (0.7.25): реализовано.**
+- Очередь `generate-jobs` REST: `POST /api/v1/team/generate-jobs/claim`,
+  `release`, `{id}/heartbeat`, `{id}/complete`, `{id}/fail` (поверх
+  файловой очереди `generate_jobs.py`, lease/heartbeat/reclaim, `max_attempts`).
+- При claim клиент получает снапшот всех навыков (SKILL.md + references/scripts)
+  и выполняет `GenerateAgent` локально в temp-каталоге своим LLM-ключом;
+  `traj_search`/`atom_search`/`traj_cards`/`read_traj` — REST-прокси к серверу
+  (`/trajectories/*`, `/atoms/*`), skill/wiki-инструменты работают локально.
+- Клиент возвращает файлы закоммиченных навыков (`commit_generate_main`) + лог;
+  сервер валидирует (пути/frontmatter/имя), пишет в skill_dir, делает
+  `commit_generate_to_main_branch`, пиннит навыки (`pin_generated_skills`) и
+  обновляет статус job (CLI `/generate/{id}/events` стримит лог/пинги).
+- Клиент: `client.yaml: generate.enabled: true` (`workers`, `poll_interval`,
+  `request_timeout`; llm/rate_limit наследуются из split), воркер
+  `team/client/generate_worker.py`; `xskill stats` — строка GenerateAgent.
+- Тесты: `tests/test_generate_jobs.py`, `tests/test_client_generate_worker.py`.
 
 - `generate_jobs.py` остаётся менеджером очереди, но исполнение — клиентское
   задание `generate`: `instruction`, `user_id`, `job_id`, `preferred_names`,
@@ -638,7 +649,7 @@ CREATE INDEX ix_ai_jobs_claim ON ai_jobs(type, state, created_at);
 6. **Этап 5** — локальный embedding на dev-ws-v-08 (Ollama +
    `embeddinggemma:300m-qat-q4_0`, пересчёт индексов, откат) — сделано 0.7.24.
 7. **Этап 6** — `ai_on_clients`/clients-only, документация, e2e — сделано 0.7.24.
-8. **Этап 4** — GenerateAgent на клиентов — отложен (todo).
+8. **Этап 4** — GenerateAgent на клиентов — сделано 0.7.25.
 
 Каждый этап — отдельный коммит(ы) в `feat/client-side-split` с записью в
 `FORK-CHANGELOG.md`, тестами и выкладкой с подъёмом версии. Переходный период:

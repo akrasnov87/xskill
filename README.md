@@ -86,6 +86,7 @@ Claude Code на ноутбуке, Codex на сервере, Cursor в IDE. xsk
 | cluster (TaskClusterAgent, включая новые навыки) | **клиент** (`client.yaml: cluster`) | cluster-jobs (`/api/v1/team/cluster-jobs/*`) |
 | edit / graduate / jam (SkillEditAgent) | **клиент** (`client.yaml: edit`) | edit-jobs v2 (`/api/v1/team/edit-jobs/*`) |
 | desc_opt + trigger_probe | **клиент** (если `skill_opt.enabled: true`) | edit-job payload + `/api/v1/team/desc-opt/catalog` |
+| generate (`GenerateAgent`) | **клиент** (`client.yaml: generate`) | generate-jobs (`/api/v1/team/generate-jobs/*`) |
 | embeddings (поиск, рекомендации, decoys) | **сервер, локально** | Ollama `embeddinggemma:300m-qat-q4_0`, `127.0.0.1:11434` |
 | очереди / lease / валидация / git / canary / UX | сервер | координатор |
 
@@ -114,6 +115,11 @@ edit:
 cluster:
   enabled: true
   workers: 1
+generate:
+  enabled: true
+  workers: 1
+  poll_interval: 10
+  request_timeout: 600
 ```
 
 Серверный `~/.xskill/config.yaml` (LLM нет; embedding — локальный Ollama):
@@ -152,9 +158,9 @@ curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json'
   -d '{"model":"embeddinggemma:300m-qat-q4_0","input":["проверка"]}'
 ```
 
-Ограничения: этап 4 (`GenerateAgent` на клиенте) пока не перенесён — при
-`llm=off` серверный `xskill generate` выключен; `desc_opt` включается
-`skill_opt.enabled: true` (до 400 LLM-вызовов на правку навыка). Подробный
+`xskill generate` выполняется на клиенте (задача `generate-jobs`: снапшот
+навыков + REST-прокси поиска/чтения траекторий; сервер валидирует и коммитит).
+`desc_opt` включается `skill_opt.enabled: true` (до 400 LLM-вызовов на правку). Подробный
 план и дизайн: [`docs/dev-plan/client-side-all-ai-design.md`](docs/dev-plan/client-side-all-ai-design.md),
 журнал изменений: [`FORK-CHANGELOG.md`](FORK-CHANGELOG.md).
 

@@ -170,6 +170,15 @@ class DescOptCatalogRequest(BaseModel):
     skill_name: str
     query: str
 
+class GenerateJobCompleteRequest(BaseModel):
+    """Результат клиентского GenerateAgent: навыки (файлы) + лог."""
+    skills: dict[str, dict] = Field(default_factory=dict)
+    log: str = ""
+
+
+class GenerateJobFailRequest(BaseModel):
+    reason: str = ""
+
 
 class PushEditResponse(BaseModel):
     branch: str            # user-staging/<client_id>

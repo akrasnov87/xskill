@@ -54,6 +54,8 @@ from xskill.team.shared.protocol import (
     ClusterJobCompleteRequest,
     ClusterJobFailRequest,
     DescOptCatalogRequest,
+    GenerateJobCompleteRequest,
+    GenerateJobFailRequest,
 )
 from xskill.utils.sanitize import sanitize_trajectory_text
 
@@ -2313,4 +2315,100 @@ async def team_desc_opt_catalog(
         logger.warning("desc-opt catalog build failed", exc_info=True)
         catalog = []
     return {"catalog": catalog}
+
+
+# ── generate-jobs: GenerateAgent на клиентах (этап 4 all-ai) ──
+
+def _generate_jobs_config() -> dict:
+    try:
+        from xskill.api import app as app_mod
+        return (app_mod._config or {}).get("generate_jobs") or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        return {}
+
+
+@router.post("/generate-jobs/claim")
+async def team_generate_jobs_claim(
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.config import get_logs_dir
+    from xskill.team.server import generate_jobs as GJ
+    job = await run_in_threadpool(
+        GJ.claim_next_for_client, client_id,
+        logs_dir=get_logs_dir(), skill_dir=_ctx.skill_dir,
+        config={"generate_jobs": _generate_jobs_config()})
+    return {"job": job}
+
+
+@router.post("/generate-jobs/release")
+async def team_generate_jobs_release(
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.config import get_logs_dir
+    from xskill.team.server import generate_jobs as GJ
+    released = await run_in_threadpool(
+        GJ.release_client_jobs, client_id,
+        logs_dir=get_logs_dir(),
+        config={"generate_jobs": _generate_jobs_config()})
+    return {"released": released}
+
+
+@router.post("/generate-jobs/{job_id}/heartbeat")
+async def team_generate_job_heartbeat(
+    job_id: str,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.config import get_logs_dir
+    from xskill.team.server import generate_jobs as GJ
+    lease = await run_in_threadpool(
+        GJ.heartbeat_generate_job, job_id, client_id,
+        logs_dir=get_logs_dir(),
+        config={"generate_jobs": _generate_jobs_config()})
+    if lease is None:
+        raise HTTPException(status_code=409, detail="job not leased by this client")
+    return {"ok": True, "lease_until": lease}
+
+
+@router.post("/generate-jobs/{job_id}/complete")
+async def team_generate_job_complete(
+    job_id: str,
+    req: GenerateJobCompleteRequest,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.config import get_logs_dir
+    from xskill.team.server import generate_jobs as GJ
+    try:
+        return await run_in_threadpool(
+            GJ.complete_generate_job, job_id, client_id, req.skills,
+            req.log, skill_dir=_ctx.skill_dir, logs_dir=get_logs_dir(),
+            config={"generate_jobs": _generate_jobs_config()})
+    except GJ.GenerateJobError as err:
+        raise HTTPException(status_code=409, detail=str(err)) from err
+
+
+@router.post("/generate-jobs/{job_id}/fail")
+async def team_generate_job_fail(
+    job_id: str,
+    req: GenerateJobFailRequest,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.config import get_logs_dir
+    from xskill.team.server import generate_jobs as GJ
+    ok = await run_in_threadpool(
+        GJ.fail_generate_job, job_id, client_id, req.reason,
+        logs_dir=get_logs_dir(),
+        config={"generate_jobs": _generate_jobs_config()})
+    if not ok:
+        raise HTTPException(status_code=409, detail="job not leased by this client")
+    return {"ok": True}
 

@@ -683,3 +683,403 @@ def iter_job_events(
             }
             last_emit = time.time()
         time.sleep(poll_seconds)
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Client-side generate-jobs (этап 4 all-ai): REST-очередь для клиентов
+# ═══════════════════════════════════════════════════════════════════
+
+DEFAULT_GENERATE_LEASE_TTL = 1800
+DEFAULT_GENERATE_MAX_ATTEMPTS = 2
+_SKILL_SNAPSHOT_MAX_FILE_BYTES = 100_000
+_SKILL_SNAPSHOT_MAX_TOTAL_BYTES = 16 * 1024 * 1024
+_SKILL_NAME_RE = __import__("re").compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+class GenerateJobError(ValueError):
+    """Ошибка validate/apply результата generate-job."""
+
+
+def _gen_cfg(config: dict | None) -> dict:
+    c = (config or {}).get("generate_jobs") or {}
+    return {
+        "lease_ttl": float(c.get("lease_ttl_seconds", DEFAULT_GENERATE_LEASE_TTL)),
+        "max_attempts": int(c.get("max_attempts", DEFAULT_GENERATE_MAX_ATTEMPTS)),
+    }
+
+
+def _persist_job_status(job: dict[str, Any], **fields: Any) -> None:
+    """Обновить статус job и в памяти (web process), и на диске."""
+    job_id = str(job.get("job_id") or "")
+    with _JOBS_LOCK:
+        cached = _JOBS.get(job_id)
+        if cached is not None:
+            cached.update(fields)
+    log_path = job.get("log_path")
+    if not log_path:
+        return
+    path = Path(log_path)
+    disk = _read_status_file(path) or {}
+    base = {}
+    for key in ("job_id", "client_id", "user_id", "status",
+                "skill_names", "pinned", "error", "created_at"):
+        if key in job:
+            base[key] = job[key]
+        elif key in disk:
+            base[key] = disk[key]
+    base.update(fields)
+    base.setdefault("job_id", job_id)
+    try:
+        _atomic_write_json(_status_path(path), base)
+    except OSError:
+        logger.warning("failed to write generate status %s", log_path, exc_info=True)
+
+
+def _claimed_path(logs_dir: Path, job_id: str) -> Path:
+    return _claimed_dir(logs_dir) / f"{job_id}.json"
+
+
+def _read_claimed(logs_dir: Path, job_id: str) -> tuple[Path, dict[str, Any]] | None:
+    path = _claimed_path(logs_dir, job_id)
+    if not path.is_file():
+        return None
+    try:
+        return path, json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _skill_snapshot(skill_dir: Path | None) -> dict[str, dict[str, str]]:
+    """Текстовый снапшот каталога навыков для выполнения GenerateAgent на клиенте."""
+    if skill_dir is None:
+        return {}
+    root = Path(skill_dir)
+    if not root.is_dir():
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    total = 0
+    for d in sorted(root.iterdir()):
+        if not d.is_dir() or d.name.startswith(".") or not (d / "SKILL.md").is_file():
+            continue
+        files: dict[str, str] = {}
+        for f in sorted(d.rglob("*")):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(d).as_posix()
+            if rel.startswith(".git/") or any(part.startswith(".")
+                                              for part in Path(rel).parts):
+                continue
+            if not (rel == "SKILL.md" or rel.startswith(("references/", "scripts/"))):
+                continue
+            try:
+                data = f.read_bytes()
+                if len(data) > _SKILL_SNAPSHOT_MAX_FILE_BYTES:
+                    continue
+                if total + len(data) > _SKILL_SNAPSHOT_MAX_TOTAL_BYTES:
+                    break
+                text = data.decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            files[rel] = text
+            total += len(data)
+        if files:
+            out[d.name] = files
+    return out
+
+
+def _reclaim_expired_generate(logs_dir: Path, now: float, cfg: dict) -> None:
+    claimed_dir = _claimed_dir(logs_dir)
+    for path in list(claimed_dir.glob("*.json")):
+        try:
+            job = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        job_id = str(job.get("job_id") or path.stem)
+        job.setdefault("job_id", job_id)
+        lease_until = job.get("lease_until")
+        status = ""
+        if job.get("log_path"):
+            disk = _read_status_file(Path(job["log_path"])) or {}
+            status = str(disk.get("status") or "")
+            if status in ("succeeded", "failed"):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+                continue
+        if lease_until is not None and float(lease_until) > now:
+            continue
+        attempts = int(job.get("attempts") or 0)
+        if attempts >= cfg["max_attempts"]:
+            _persist_job_status(
+                job, status="failed",
+                error="generate job lease expired (max attempts)")
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            continue
+        pending = _pending_dir(logs_dir) / path.name
+        job.pop("lease_client_id", None)
+        job.pop("lease_until", None)
+        try:
+            _atomic_write_json(pending, job)
+            path.unlink()
+        except OSError:
+            logger.warning("generate reclaim expired failed: %s", job_id,
+                           exc_info=True)
+        _persist_job_status(job, status="queued", error="")
+        _append_generate_log(
+            job.get("log_path"),
+            f"generate lease expired → returned to pending (attempts={attempts})\n")
+
+
+def claim_next_for_client(
+    client_id: str,
+    *,
+    logs_dir: Path,
+    skill_dir: Path | None,
+    config: dict | None = None,
+) -> dict[str, Any] | None:
+    """Атомарно выдать клиенту самый старый pending generate-job."""
+    cfg = _gen_cfg(config)
+    now = time.time()
+    _reclaim_expired_generate(logs_dir, now, cfg)
+    snapshot: dict[str, dict[str, str]] | None = None
+    for pending_path in list_pending_paths(logs_dir):
+        claimed = _claimed_dir(logs_dir) / pending_path.name
+        try:
+            pending_path.replace(claimed)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            logger.warning("generate claim failed for %s", pending_path,
+                           exc_info=True)
+            continue
+        try:
+            job = json.loads(claimed.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            try:
+                claimed.unlink()
+            except OSError:
+                pass
+            continue
+        attempts = int(job.get("attempts") or 0) + 1
+        lease_until = now + cfg["lease_ttl"]
+        job["job_id"] = str(job.get("job_id") or pending_path.stem)
+        job.update({
+            "lease_client_id": client_id,
+            "lease_until": lease_until,
+            "attempts": attempts,
+        })
+        try:
+            _atomic_write_json(claimed, job)
+        except OSError:
+            logger.warning("generate claim write failed: %s", job["job_id"],
+                           exc_info=True)
+            try:
+                claimed.replace(pending_path)
+            except OSError:
+                pass
+            continue
+        _persist_job_status(
+            job, status="running", error="", skill_names=[], pinned=[])
+        _append_generate_log(
+            job.get("log_path"),
+            f"generate claimed by client {client_id[:8]} (attempt {attempts})\n")
+        if snapshot is None:
+            snapshot = _skill_snapshot(skill_dir)
+        out = dict(job)
+        out["skills"] = snapshot
+        return out
+    return None
+
+
+def heartbeat_generate_job(
+    job_id: str,
+    client_id: str,
+    *,
+    logs_dir: Path,
+    config: dict | None = None,
+) -> float | None:
+    cfg = _gen_cfg(config)
+    found = _read_claimed(logs_dir, job_id)
+    if found is None:
+        return None
+    path, job = found
+    if str(job.get("lease_client_id") or "") != client_id:
+        return None
+    lease_until = time.time() + cfg["lease_ttl"]
+    job["lease_until"] = lease_until
+    try:
+        _atomic_write_json(path, job)
+    except OSError:
+        return None
+    return lease_until
+
+
+def release_client_jobs(
+    client_id: str, *, logs_dir: Path, config: dict | None = None,
+) -> int:
+    """При старте клиента вернуть его незавершённые claimed-задачи в pending."""
+    cfg = _gen_cfg(config)
+    released = 0
+    claimed_dir = _claimed_dir(logs_dir)
+    for path in list(claimed_dir.glob("*.json")):
+        try:
+            job = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if str(job.get("lease_client_id") or "") != client_id:
+            continue
+        job_id = str(job.get("job_id") or path.stem)
+        job["job_id"] = job_id
+        job.pop("lease_client_id", None)
+        job.pop("lease_until", None)
+        pending = _pending_dir(logs_dir) / path.name
+        try:
+            _atomic_write_json(pending, job)
+            path.unlink()
+        except OSError:
+            continue
+        released += 1
+        _persist_job_status(job, status="queued", error="")
+        _append_generate_log(
+            job.get("log_path"),
+            f"generate released by client {client_id[:8]} → pending\n")
+    return released
+
+
+def fail_generate_job(
+    job_id: str,
+    client_id: str,
+    reason: str = "",
+    *,
+    logs_dir: Path,
+    config: dict | None = None,
+) -> bool:
+    cfg = _gen_cfg(config)
+    found = _read_claimed(logs_dir, job_id)
+    if found is None:
+        return False
+    path, job = found
+    if str(job.get("lease_client_id") or "") != client_id:
+        return False
+    job["job_id"] = job_id
+    text = str(reason or "")[:500]
+    attempts = int(job.get("attempts") or 1)
+    if attempts >= cfg["max_attempts"]:
+        _persist_job_status(job, status="failed", error=text)
+        _append_generate_log(job.get("log_path"),
+                             f"generate failed after {attempts} attempt(s): {text}\n")
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return True
+    job.pop("lease_client_id", None)
+    job.pop("lease_until", None)
+    pending = _pending_dir(logs_dir) / path.name
+    try:
+        _atomic_write_json(pending, job)
+        path.unlink()
+    except OSError:
+        return False
+    _persist_job_status(job, status="queued", error="")
+    _append_generate_log(
+        job.get("log_path"),
+        f"generate failed on client (attempt {attempts}/{cfg['max_attempts']}): {text} → pending\n")
+    return True
+
+
+def _validate_generate_skill(skill_name: str, files: Any) -> dict[str, str]:
+    from xskill.skill import candidates  # noqa: F401 — ensure skill pkg
+    from xskill.team.server.edit_jobs import EditJobError, _validate_result_files
+    if not isinstance(skill_name, str) or not _SKILL_NAME_RE.match(skill_name):
+        raise GenerateJobError(f"некорректное имя навыка: {skill_name!r}")
+    if isinstance(files, dict) and "files" in files and isinstance(files.get("files"), dict):
+        files = files["files"]
+    try:
+        return _validate_result_files(skill_name, files)
+    except EditJobError as err:
+        raise GenerateJobError(f"{skill_name}: {err}") from err
+
+
+def complete_generate_job(
+    job_id: str,
+    client_id: str,
+    skills: Any,
+    log_tail: str = "",
+    *,
+    skill_dir: Path | None,
+    logs_dir: Path,
+    config: dict | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Применить результат клиентского GenerateAgent: валидация → запись →
+    commit_generate_to_main_branch → пиннинг."""
+    found = _read_claimed(logs_dir, job_id)
+    if found is None:
+        raise GenerateJobError("generate job not found")
+    path, job = found
+    if str(job.get("lease_client_id") or "") != client_id:
+        raise GenerateJobError("job не арендован этим клиентом")
+    if skill_dir is None:
+        raise GenerateJobError("skill_dir не задан")
+    if not isinstance(skills, dict) or not skills:
+        raise GenerateJobError("skills пуст")
+    if len(skills) > 8:
+        raise GenerateJobError("слишком много навыков в одном generate-job (>8)")
+    cleaned: dict[str, tuple[dict[str, str], str]] = {}
+    for name, spec in skills.items():
+        message = ""
+        if isinstance(spec, dict) and "files" in spec and isinstance(spec.get("files"), dict):
+            message = str(spec.get("message") or "")
+        cleaned[str(name)] = (_validate_generate_skill(str(name), spec), message)
+
+    from xskill.skill.git import commit_generate_to_main_branch
+    user_id = str(job.get("user_id") or "")
+    instruction = str(job.get("instruction") or "")
+    applied: list[str] = []
+    for name, (files, message) in cleaned.items():
+        target = Path(skill_dir) / name
+        target.mkdir(parents=True, exist_ok=True)
+        for rel, content in files.items():
+            dest = target / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding="utf-8")
+        msg_tail = message.strip() or f"generate: {instruction[:160]}"
+        commit_message = f"generate-by: {user_id}\n\n{msg_tail}"
+        try:
+            commit_generate_to_main_branch(str(target), commit_message)
+        except Exception as err:  # noqa: BLE001
+            raise GenerateJobError(f"git commit failed for {name}: {err}") from err
+        applied.append(name)
+
+    max_pinned = None
+    try:
+        from xskill.config import team_server_slots_config
+        max_pinned = team_server_slots_config(
+            config or {}).get("skill_slots")
+    except Exception:
+        logger.debug("skill_slots unavailable for generate pin quota",
+                     exc_info=True)
+    pinned = pin_generated_skills(
+        user_id=user_id,
+        skill_names=applied,
+        db_path=db_path,
+        max_pinned=max_pinned,
+    )
+    if log_tail:
+        _append_generate_log(job.get("log_path"), str(log_tail)[-200_000:])
+    _append_generate_log(
+        job.get("log_path"),
+        f"generate completed on client {client_id[:8]}: {', '.join(applied)}\n")
+    _persist_job_status(
+        job, status="succeeded", skill_names=applied, pinned=pinned, error="")
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    return {"ok": True, "job_id": job_id, "skill_names": applied,
+            "pinned": pinned}

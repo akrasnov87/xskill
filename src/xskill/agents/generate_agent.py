@@ -177,6 +177,8 @@ class GenerateAgent:
     llm_cfg: dict
     logs_dir: Path | None
     extra_read_roots: tuple[Path, ...] = ()
+    # Клиентский all-ai режим: подменить traj-инструменты на REST-прокси
+    tools_override: Any = None
 
     def _trace_path(self, user_id: str, job_id: str) -> Path | None:
         if self.logs_dir is None:
@@ -214,26 +216,29 @@ class GenerateAgent:
             read_roots_block=_read_roots_block(list(self.extra_read_roots)),
             read_target_line=_read_target_line(instruction),
         )
-        tools = [
-            traj_tools.traj_search,
-            traj_tools.atom_search,
-            traj_tools.traj_cards,
-            traj_tools.read_traj,
-            llm_wiki.wiki_status,
-            llm_wiki.wiki_read,
-            llm_wiki.wiki_write,
-            llm_wiki.wiki_edit,
-            llm_wiki.wiki_search,
-            llm_wiki.wiki_log,
-            agent_tools.list_files,
-            agent_tools.grep_files,
-            agent_tools.read_file,
-            agent_tools.skill_read,
-            agent_tools.write_file,
-            agent_tools.edit_file,
-            agent_tools.new_skill_folder,
-            agent_tools.commit_generate_main,
-        ]
+        if self.tools_override is not None:
+            tools = list(self.tools_override)
+        else:
+            tools = [
+                traj_tools.traj_search,
+                traj_tools.atom_search,
+                traj_tools.traj_cards,
+                traj_tools.read_traj,
+                llm_wiki.wiki_status,
+                llm_wiki.wiki_read,
+                llm_wiki.wiki_write,
+                llm_wiki.wiki_edit,
+                llm_wiki.wiki_search,
+                llm_wiki.wiki_log,
+                agent_tools.list_files,
+                agent_tools.grep_files,
+                agent_tools.read_file,
+                agent_tools.skill_read,
+                agent_tools.write_file,
+                agent_tools.edit_file,
+                agent_tools.new_skill_folder,
+                agent_tools.commit_generate_main,
+            ]
         agent = self.agno_agent_factory(instructions=[sysprompt], tools=tools)
         max_context = int(
             (self.llm_cfg or {}).get("max_context") or DEFAULT_MAX_CONTEXT

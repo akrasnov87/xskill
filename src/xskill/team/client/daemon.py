@@ -214,6 +214,21 @@ class TeamClient:
         if self.cluster_worker is not None:
             logger.info("cluster-worker: включён (model=%s)",
                         (self._cluster_cfg.get("llm") or {}).get("model"))
+        # --- generate-jobs (GenerateAgent на клиенте, этап 4 all-ai)
+        from xskill.team.client.generate_worker import (
+            GenerateWorker, load_generate_config,
+        )
+        self._generate_cfg = load_generate_config(
+            Path(self.home_root) / ".xskill")
+        self.generate_worker = (
+            GenerateWorker(Path(self.home_root) / ".xskill",
+                           self._generate_cfg,
+                           http=self.http, headers_fn=self._hdr)
+            if self._generate_cfg else None
+        )
+        if self.generate_worker is not None:
+            logger.info("generate-worker: включён (model=%s)",
+                        (self._generate_cfg.get("llm") or {}).get("model"))
         self.auto_update = auto_update
         # updater 的 server 方向请求跟随 connect 的 --use-proxy；默认直连内网 server。
         self.use_proxy = use_proxy
@@ -851,6 +866,8 @@ class TeamClient:
             self.edit_worker.start()
         if self.cluster_worker is not None:
             self.cluster_worker.start()
+        if self.generate_worker is not None:
+            self.generate_worker.start()
         # 先同步一次拿最新模式，避免离线期间 server 收紧后首轮按旧模式上传。
         try:
             self.sync()
@@ -876,6 +893,8 @@ class TeamClient:
                 self.edit_worker.stop()
             if self.cluster_worker is not None:
                 self.cluster_worker.stop()
+            if self.generate_worker is not None:
+                self.generate_worker.stop()
             if updater:
                 updater.stop()
             self.collector.stop_ingesters()
