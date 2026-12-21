@@ -188,6 +188,11 @@ class EditWorker:
         job_id = str(job.get("job_id") or "")
         logger.info("edit-worker: получена задача %s — навык %s (%s)",
                     job_id[:8], job.get("skill_name"), job.get("branch"))
+        hb_stop = threading.Event()
+        hb = threading.Thread(target=self._heartbeat_loop,
+                              args=(job_id, hb_stop),
+                              name="xskill-edit-hb", daemon=True)
+        hb.start()
         try:
             files, message = self._run_job(job)
             ok = self._complete(job_id, files, message)
@@ -204,6 +209,18 @@ class EditWorker:
             except Exception:
                 logger.debug("edit-worker: fail-запрос не прошёл", exc_info=True)
             return False
+        finally:
+            hb_stop.set()
+
+    def _heartbeat_loop(self, job_id: str, stop: threading.Event) -> None:
+        """Продлевать аренду, пока LLM-редактор работает (qwen4 может долго)."""
+        while not stop.wait(60.0):
+            try:
+                self.http.post(
+                    f"/api/v1/team/edit-jobs/{job_id}/heartbeat",
+                    headers=self._headers())
+            except Exception:
+                logger.debug("edit-worker: heartbeat не прошёл", exc_info=True)
 
     def _claim(self) -> Optional[dict]:
         try:

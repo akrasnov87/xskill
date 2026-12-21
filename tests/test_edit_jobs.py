@@ -287,3 +287,18 @@ def test_edit_jobs_snapshot_for_dashboard(tmp_path, monkeypatch):
     assert snap["active"][0]["client"] == "c-worker"
     assert snap["active"][0]["owner"] == "c-owner"
     assert snap["by_client_completed"] == {"c-worker": 1}
+
+
+def test_expired_lease_reclaimed_to_pool(tmp_path):
+    skill_dir, skill, db = _setup(tmp_path)
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    job = EJ.claim_next("cid1", skill_dir=skill_dir, db_path=db)
+    assert job is not None
+    # аренда истекла (клиент умер) → другой клиент забирает задачу
+    import sqlite3
+    con = sqlite3.connect(db)
+    con.execute("UPDATE edit_jobs SET lease_until=? WHERE job_id=?",
+                (time.time() - 10, job["job_id"]))
+    con.commit(); con.close()
+    job2 = EJ.claim_next("cid2", skill_dir=skill_dir, db_path=db)
+    assert job2 is not None and job2["job_id"] == job["job_id"]

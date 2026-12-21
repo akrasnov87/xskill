@@ -275,6 +275,20 @@ def _build_payload(skill_path: Path, watch_dirs: Optional[list],
 
 # ── жизненный цикл job'ов ─────────────────────────────────────────
 
+def _reclaim_expired_leases(con: sqlite3.Connection, now: float) -> int:
+    """Истёкшие аренды (клиент умер/перезапустился) → обратно в pending."""
+    cur = con.execute(
+        "UPDATE edit_jobs SET state='pending', lease_client_id=NULL, "
+        "lease_until=NULL, updated_at=? "
+        "WHERE state='leased' AND lease_until IS NOT NULL AND lease_until < ?",
+        (now, now))
+    if cur.rowcount:
+        con.commit()
+        logger.info("edit_jobs: возвращено в pending %d истёкших аренд",
+                    cur.rowcount)
+    return int(cur.rowcount or 0)
+
+
 def ensure_job_or_fallback(
     skill_path: Path,
     *,
@@ -294,6 +308,7 @@ def ensure_job_or_fallback(
     now = time.time()
     con = _connect(db_path)
     try:
+        _reclaim_expired_leases(con, now)
         row = con.execute(
             "SELECT job_id, state, created_at FROM edit_jobs "
             "WHERE skill_name=? AND state IN ('pending','leased') "
@@ -391,6 +406,7 @@ def claim_next(
     now = time.time()
     con = _connect(db_path)
     try:
+        _reclaim_expired_leases(con, now)
         rows = con.execute(
             "SELECT * FROM edit_jobs WHERE state='pending' "
             "ORDER BY created_at ASC").fetchall()
