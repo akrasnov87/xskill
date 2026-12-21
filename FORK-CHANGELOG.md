@@ -283,6 +283,19 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — Дизайн client-side edit-jobs (SkillEditAgent на клиентов, ownership-first)
+
+- `223cc87`: `docs/dev-plan/client-side-edit-jobs-design.md`
+- Идея: последний крупный серверный LLM-этап (`skill_edit`) уезжает на клиентов;
+  сервер оставляет гейтинг/git/canary/валидацию/коммит.
+- Распределение **ownership-first**: «причина» (автор атома, дотолкнувшего порог /
+  топ-контрибьютор) получает targeted-job с TTL 15–30 мин → затем пул (pull) →
+  серверный fallback. REST API `/api/v1/team/edit-jobs` (claim/job/atom/traj/
+  heartbeat/complete/fail), lease+heartbeat, идемпотентность по base_sha.
+- Статус: дизайн, реализация не начата.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
