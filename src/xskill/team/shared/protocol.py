@@ -51,6 +51,30 @@ class RegisterResponse(BaseModel):
     privacy_mode: str | None = None
 
 
+class AtomDTO(BaseModel):
+    """客户端随轨迹上传的原子（client-side split）。
+
+    设计：docs/dev-plan/client-side-split-design.md。客户端在本地用 TaskAgent
+    + 自己的 LLM 切好轨迹后把原子发来；服务端校验后导入 AtomTaskStore，
+    绕过 split 队列（watcher 看到 last_offset=EOF 就不再烧 LLM）。
+
+    ``ux_score`` / ``clustered`` 有意缺席——这两个字段只允许服务端
+    （UX-судья / cluster-агент）设置，客户端传入会被 pydantic 忽略。
+    """
+    atom_id: str
+    traj_id: str
+    offset_start: int
+    offset_end: int
+    intent: str
+    summary: str
+    tags: list[str] = Field(default_factory=list)
+    used_skills: list[str] = Field(default_factory=list)
+    pre_atom_id: str | None = None
+    post_atom_id: str | None = None
+    context_prefix: str = ""
+    raw_segment: str = ""
+
+
 class UploadTrajectory(BaseModel):
     traj_id: str           # 形如 traj_cc_<project>_<sid8>，必须 traj_ 前缀
     content: str           # 已脱敏的 markdown 全文
@@ -61,6 +85,9 @@ class UploadTrajectory(BaseModel):
     #                        codex / opencode）；client 按本机 bridge 目录推断。
     #                        server 端据此做"按 coding agent 分组"统计，替代把所有
     #                        team 上传一律标成 team_client。
+    # --- client-side split（见 AtomDTO 与 design doc）---
+    atoms: list[AtomDTO] = Field(default_factory=list)
+    split_v: int = 0       # 1 = 客户端已在本地完成 split；服务端应导入 atoms
 
 
 class UploadRequest(BaseModel):

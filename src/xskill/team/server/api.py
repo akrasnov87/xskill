@@ -734,6 +734,31 @@ async def team_upload(
         # sha256 完整性校验已过（上面），落盘前再做一遍内容清洗：客户端桥接常把
         # 终端 ANSI 码 / 控制字符灌进 .md，会让 splitlines 行号错位、污染模型输入。
         clean = sanitize_trajectory_text(t.content)
+        # --- client-side split: атомы кладём ПЕРЕД .md ---
+        # watcher глобит только traj_*.md; к моменту, когда он заметит файл,
+        # атомы уже лежат в AtomTaskStore (last_offset у EOF → стадия split
+        # не тратит LLM-токены). Отказ импорта атомов не фатален: fallback —
+        # серверный split (устаревшие атомы при этом сброшены).
+        if t.atoms:
+            from xskill.team.server.atom_import import import_client_atoms
+            try:
+                n_imported, covered_eof = import_client_atoms(
+                    sessions_dir=sessions_dir,
+                    traj_id=t.traj_id,
+                    model=t.model or "",
+                    atoms=t.atoms,
+                    clean_text=clean,
+                )
+                logger.info(
+                    "client-split: traj=%s imported=%d covered_eof=%s",
+                    t.traj_id, n_imported, covered_eof,
+                )
+            except Exception:
+                logger.warning(
+                    "client-split: traj=%s atoms rejected — "
+                    "fallback to server split",
+                    t.traj_id, exc_info=True,
+                )
         md_path = sessions_dir / f"{t.traj_id}.md"
         md_path.write_text(clean, encoding="utf-8")
         try:
