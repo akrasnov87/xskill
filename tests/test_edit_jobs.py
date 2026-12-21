@@ -351,3 +351,50 @@ def test_pending_not_expired_while_client_is_active(tmp_path):
         ("done1", "other", "baby", "", "completed", now - 60, now - 60, "{}"))
     con.commit(); con.close()
     assert EJ.ensure_job_or_fallback(skill2, watch_dirs=[], config=cfg2, db_path=db2) == "active"
+
+
+def test_last_editor_owner_overrides_atom_weights(tmp_path):
+    """Last-editor приоритетнее вклада атомов: если навык последним менял
+    клиент (completed job с result_sha == HEAD), следующий job — его."""
+    skill_dir, skill, db = _setup(tmp_path)
+    head = EJ._skill_head_sha(skill)
+    import sqlite3, time
+    now = time.time()
+    con = EJ._connect(db)
+    con.execute(
+        "INSERT INTO edit_jobs (job_id, skill_name, branch, base_sha, state, "
+        "preferred_client_id, lease_client_id, created_at, updated_at, "
+        "result_sha, payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("prev1", skill.name, "baby", head, "completed", "cidX", "cidD",
+         now - 300, now - 100, head, "{}"))
+    con.commit(); con.close()
+    # атомы без известных владельцев — старый rule дал бы owner=None,
+    # но last_editor должен выставить cidD
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    con = EJ._connect(db)
+    row = con.execute(
+        "SELECT preferred_client_id FROM edit_jobs WHERE state='pending'").fetchone()
+    con.close()
+    assert row[0] == "cidD"
+
+
+def test_last_editor_ignored_if_skill_changed_since(tmp_path):
+    """Если после клиентской правки навык изменился (result_sha != HEAD) —
+    последний редактор не применяется, работает старое правило."""
+    skill_dir, skill, db = _setup(tmp_path)
+    import sqlite3, time
+    now = time.time()
+    con = EJ._connect(db)
+    con.execute(
+        "INSERT INTO edit_jobs (job_id, skill_name, branch, base_sha, state, "
+        "preferred_client_id, lease_client_id, created_at, updated_at, "
+        "result_sha, payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("prev1", skill.name, "baby", "deadbeef", "completed", "cidX", "cidD",
+         now - 300, now - 100, "deadbeef", "{}"))
+    con.commit(); con.close()
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    con = EJ._connect(db)
+    row = con.execute(
+        "SELECT preferred_client_id FROM edit_jobs WHERE state='pending'").fetchone()
+    con.close()
+    assert row[0] is None

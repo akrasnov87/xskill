@@ -371,6 +371,19 @@ def ensure_job_or_fallback(
         if built is None:
             return "fallback"
         payload, owner = built
+        owner_rule = "atoms"
+        # last_editor: если навык последним менял клиент (его edit-job завершён
+        # и result_sha == текущему HEAD навыка), следующую правку отдаём ему —
+        # независимо от того, кто автор атомов-кандидатов.
+        last = con.execute(
+            "SELECT lease_client_id, result_sha FROM edit_jobs "
+            "WHERE skill_name=? AND state='completed' "
+            "AND lease_client_id IS NOT NULL AND lease_client_id != '' "
+            "ORDER BY updated_at DESC LIMIT 1", (name,)).fetchone()
+        if (last is not None and last["lease_client_id"]
+                and (last["result_sha"] or "") == (payload.get("base_sha") or "")):
+            owner = last["lease_client_id"]
+            owner_rule = "last_editor"
         job_id = uuid.uuid4().hex
         con.execute(
             "INSERT INTO edit_jobs (job_id, skill_name, branch, base_sha, state, "
@@ -380,8 +393,8 @@ def ensure_job_or_fallback(
              "pending", owner, (now + cfg["owner_ttl"]) if owner else None,
              now, now, json.dumps(payload, ensure_ascii=False)))
         con.commit()
-        logger.info("edit_jobs: создан job %s для %s (branch=%s, owner=%s)",
-                    job_id[:8], name, payload["branch"], owner or "-")
+        logger.info("edit_jobs: создан job %s для %s (branch=%s, owner=%s, rule=%s)",
+                    job_id[:8], name, payload["branch"], owner or "-", owner_rule)
         return "created"
     finally:
         con.close()
