@@ -1358,39 +1358,48 @@ function pmTaskCard(task, poolKey, selKey) {
   </div>`;
 }
 
-function pmRenderClientEdit(d) {
-  const el = document.getElementById('pm-client-edit');
-  if (!el) return;
+function pmClientEditLane(d) {
+  // Клиентские edit-jobs внутри колонки SkillEditAgent: у задачи есть
+  // владелец (owner-first) и состояние; слоты серверных воркеров они не занимают.
   const ej = (d && d.client_edit_jobs) || null;
-  if (!ej) { el.innerHTML = ''; return; }
+  if (!ej) return '';
   const active = ej.active || [];
-  const recent = (ej.recent || []).slice(0, 8);
+  const leased = active.filter(j => j.state === 'leased');
+  const pending = active.filter(j => j.state === 'pending');
+  const recent = ej.recent || [];
+  const completed = recent.filter(j => j.state === 'completed');
+  const failed = recent.filter(j => j.state === 'failed');
   const byClient = ej.by_client_completed || {};
   const bc = Object.keys(byClient).length
     ? Object.entries(byClient).map(([n, c]) => `${esc(n)}: ${c}`).join(' · ')
     : '—';
   const stateRu = { pending: 'ждёт клиента', leased: 'в работе', completed: 'готово', failed: 'ошибка', expired: 'истёк', stale: 'устарел' };
-  const row = j => `<tr class="border-b border-slate-50 dark:border-slate-800">
-    <td class="py-1.5 font-mono text-[11.5px]">${esc(j.skill_name || '—')}</td>
-    <td class="py-1.5 text-[11.5px]">${esc(stateRu[j.state] || j.state || '')}</td>
-    <td class="py-1.5 text-[11.5px]">${esc(j.client || '—')}${j.owner && j.owner !== j.client ? ` <span class="text-slate-400">(владелец: ${esc(j.owner)})</span>` : ''}</td>
-    <td class="py-1.5 text-[11.5px] text-slate-400">${j.attempts != null ? 'попытка ' + esc(j.attempts) : ''}${j.error ? ' · ' + esc(j.error) : ''}</td>
-  </tr>`;
-  el.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-4">
+  const card = j => {
+    const badge = j.state === 'leased' ? 'pm-badge pm-badge-run' : 'pm-badge';
+    return `<div class="pm-card">
+      <div class="nm font-mono">${esc(j.skill_name || '—')}</div>
+      <div class="inf"><span class="${badge}">${esc(stateRu[j.state] || j.state || '')}</span>${j.owner ? ` · владелец <b>${esc(j.owner)}</b>` : ''}${j.client ? ` · клиент <b>${esc(j.client)}</b>` : ''}</div>
+      <div class="inf">${j.attempts ? `попытка ${esc(j.attempts)}` : ''}${j.error ? ` · ${esc(j.error)}` : ''}${j.attempts || j.error ? '' : (j.updated_at != null ? '' : '')}</div>
+    </div>`;
+  };
+  const MAX_PENDING = 8;
+  const laneCards = [
+    ...leased.map(card),
+    ...pending.slice(0, MAX_PENDING).map(card),
+  ];
+  const more = pending.length > MAX_PENDING
+    ? `<div class="text-[10.5px] text-slate-400">… и ещё ${pending.length - MAX_PENDING} ждут клиента</div>`
+    : '';
+  const foot = failed.length
+    ? `Ошибок ${failed.length} · Завершили: ${bc}`
+    : `Завершили: ${bc}`;
+  return `<div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
     <div class="flex items-baseline justify-between gap-2">
-      <div><span class="font-semibold text-[13px]">Client-side edit-jobs</span>
-        <span class="text-[10.5px] text-slate-400 ml-2">SkillEditAgent выполняется на клиенте; сервер валидирует и коммитит</span></div>
-      <div class="text-[10.5px] text-slate-400">Завершили: ${bc}</div>
+      <div class="text-[10.5px] text-slate-400 font-medium">На клиентах: в работе ${leased.length} · ждут ${pending.length}${completed.length ? ' · готово ' + completed.length : ''}</div>
+      <div class="text-[10.5px] text-slate-400">${foot}</div>
     </div>
-    ${(active.length || recent.length)
-      ? `<div class="overflow-x-auto"><table class="w-full mt-2 text-[12px]">
-          <thead><tr class="text-[10.5px] text-slate-400 border-b border-slate-100 dark:border-slate-800">
-            <th class="text-left font-medium py-1.5">Навык</th>
-            <th class="text-left font-medium">Состояние</th>
-            <th class="text-left font-medium">Клиент</th>
-            <th class="text-left font-medium">Детали</th></tr></thead>
-          <tbody>${active.map(row).join('')}${recent.map(row).join('')}</tbody></table></div>`
-      : '<div class="text-[11px] text-slate-400 mt-2">Активных edit-задач нет</div>'}
+    <div class="pm-lane">${laneCards.join('') || '<div class="text-[11px] text-slate-400">—</div>'}</div>
+    ${more}
   </div>`;
 }
 
@@ -1400,7 +1409,6 @@ function pmRenderStages() {
   if (!d || !d.pools) {
     wrap.innerHTML = `<div class="pm-stage ring-1 ring-slate-200 dark:ring-slate-700" style="align-items:center;justify-content:center;min-height:160px">
       <span class="text-slate-400 text-xs">${esc((d && d.message) || 'agent-worker не запущен')}</span></div>`;
-    pmRenderClientEdit(d);
     return;
   }
   wrap.innerHTML = PM_POOLS.map(def => {
@@ -1451,9 +1459,9 @@ function pmRenderStages() {
       <div class="text-[10.5px] text-slate-400 font-medium">${qlabel}</div>
       <div class="pm-lane">${queueCards || '<div class="text-[11px] text-slate-400">—</div>'}</div>
       <div class="pm-foot"><span>Готово ${pool.completed || 0}</span><span>Ошибок ${pool.failed || 0}</span></div>
+      ${def.key === 'edit' ? pmClientEditLane(d) : ''}
     </section>`;
   }).join('');
-  pmRenderClientEdit(d);
 }
 
 function pmSelectedSeat() {
