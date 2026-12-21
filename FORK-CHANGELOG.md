@@ -323,6 +323,24 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — Client-side edit-jobs: доработки 0.7.6–0.7.8 + отчёт в `xskill stats`
+
+- `xskill stats` (`usage.render_stats`): блок «Обработка на клиенте (раньше
+  выполнял сервер)» — split (`atom_split`), cluster-роутер (`atom_router`),
+  SkillEditAgent (`skill_edit_client`): токены, стоимость, вызовы + итог.
+- edit-jobs lease: `_reclaim_expired_leases` в `claim_next` и
+  `ensure_job_or_fallback` — истёкшая аренда (клиент перезапустился/умер)
+  возвращается в `pending` и её забирает другой клиент.
+- `edit_worker`: фоновый heartbeat каждые 60с на время LLM-вызова.
+- `LLMClient.request_timeout` (default 60с, читается из конфига): qwen4
+  reasoning на edit-промпте работает дольше 60с (первая задача падала
+  `APITimeoutError`); edit_worker → 600с, router splitter → 300с.
+- Проверено e2e: клиент a-krasnov выполнил edit-job `analysis-folder-materials-curation`
+  (qwen4, 18.9K токенов, $0.0416) → baby→main, .candidates.yml очищен;
+  dashboard «Конвейер» показывает клиента (active/recent/by_client_completed).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
