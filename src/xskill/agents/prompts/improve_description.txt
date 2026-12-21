@@ -17,6 +17,11 @@ Skill content (for context on what the skill does):
 {skill_content}
 </skill_content>
 
+Language rule: write the description and all generated eval queries in the SAME
+language as the skill's source conversations (e.g., a skill distilled from
+Russian sessions gets a Russian description and Russian queries). Keep
+frontmatter keys, commands, code, and file paths verbatim.
+
 Based on the failures, write a new and improved description that is more likely to trigger correctly. When I say "based on the failures", it's a bit of a tricky line to walk because we don't want to overfit to the specific cases you're seeing. So what I DON'T want you to do is produce an ever-expanding list of specific queries that this skill should or shouldn't trigger for. Instead, try to generalize from the failures to broader categories of user intent and situations where this skill would be useful or not useful. The reason for this is twofold:
 
 1. Avoid overfitting

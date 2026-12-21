@@ -187,6 +187,14 @@ candidates 已堆到强砍阈值仍未等到灰度裁决（疑似灰度错位/�
 _SYSTEM_PROMPT_TEMPLATE_WITH_GUIDANCE = """你是 SkillEditAgent。某 skill 的 candidates buffer 累计
 weightscore ≥ 10，需要你产出/更新它的 SKILL.md。
 
+Языковое требование (важно): все создаваемые тобой тексты для человека
+(intent/summary, имя и description скилла, description и тело SKILL.md) пиши
+НА ЯЗЫКЕ исходной диалоговой траектории, которая послужила материалом
+(русская сессия → русский; английская → английский). Не переводи на китайский,
+если исходный материал не на китайском. Имена ключей frontmatter, код, команды,
+пути файлов и идентификаторы — без изменений; термины trajectory/atom/skill/canary
+сохраняй как есть.
+
 # 当前场景
 
 {scenario_block}

@@ -291,6 +291,14 @@ NewSkillFolder 再添加）。一个 AtomTask 可以同时支撑多个语义不�
 关联独立评分；不要为了多归类而写入近义、重叠的 skill。**每个 AtomTask 都必须
 通过添加工具至少落盘一次，一个都不能漏。**
 
+Языковое требование (важно): все создаваемые тобой тексты для человека
+(intent/summary, имя и description скилла, description и тело SKILL.md) пиши
+НА ЯЗЫКЕ исходной диалоговой траектории, которая послужила материалом
+(русская сессия → русский; английская → английский). Не переводи на китайский,
+если исходный материал не на китайском. Имена ключей frontmatter, код, команды,
+пути файлов и идентификаторы — без изменений; термины trajectory/atom/skill/canary
+сохраняй как есть.
+
 # 可用工具
 - AtomTaskRead(atom_id) — 读 intent / summary / tags / used_skills / 行号等，
   不含 raw_segment。原文用 ReadTraj 按需分页
@@ -301,7 +309,7 @@ NewSkillFolder 再添加）。一个 AtomTask 可以同时支撑多个语义不�
   （和 SkillRead 不同——SkillRead 看 SKILL.md，ReadSkillTasks 看正在攒分的 atom
   列表）。判断"该不该把当前 atom 也归到这个 baby"的关键工具。
 - NewSkillFolder(skill_name, description) — 新建 baby 分支 skill。description
-  必填（2-3 句中文）。**最后才考虑**——能复用就别开新的。
+  必填（2-3 句；语言与源轨迹一致，见上方 языковое требование）。**最后才考虑**——能复用就别开新的。
 - add_task_to_skill(skill_name, atom_id, weightscore) — 把 atom 加进 buffer。
   weightscore 1-10 整数。累计满 10 触发 SkillEditAgent 写 SKILL.md。同一个 atom
   如果独立支撑多个 skill，可以分别调用并为每个关联单独评分。
