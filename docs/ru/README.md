@@ -10,3 +10,4 @@
 | [northbound-api.md](northbound-api.md) | ([оригинал](../northbound-api.md)) — Северный (external) REST API сервера xskill: team C/S протокол, Skill/Trajectory/Canary API, Dashboard API. |
 | [thresholds.md](thresholds.md) | ([оригинал](../thresholds.md)) — Список всех порогов, лимитов и градаций оценок в конвейере xskill v2 (AtomTask). |
 | [runtime-data-structure.md](runtime-data-structure.md) | ([оригинал](../runtime-data-structure.md)) — Структуры данных trajectory во время выполнения: тройка файлов, класс Trajectory, таблица SQLite. |
+| [client-side-all-ai-design.md](../dev-plan/client-side-all-ai-design.md) | — Форк: перенос всех LLM-вычислений на клиентов, локальный Ollama-embedding на сервере, клиентский и серверный `config`/`client.yaml`. |

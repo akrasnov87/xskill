@@ -75,6 +75,72 @@ A few narrow LLM agents do the work. One splits a trajectory into single-intent 
 
 * * *
 
+## ⚙️ Fork: client-side all-AI (`feat/client-side-split`)
+
+In this fork the heavy LLM work runs on team clients, while the server is a
+coordinator and **holds no LLM API keys**:
+
+| Stage | Runs on | Mechanism |
+| --- | --- | --- |
+| trajectory split + routing proposals | **client** (`client.yaml: split`) | `team/client/splitter.py` |
+| cluster (TaskClusterAgent, incl. new skills) | **client** (`client.yaml: cluster`) | cluster-jobs (`/api/v1/team/cluster-jobs/*`) |
+| edit / graduate / jam (SkillEditAgent) | **client** (`client.yaml: edit`) | edit-jobs v2 (`/api/v1/team/edit-jobs/*`) |
+| desc_opt + trigger_probe | **client** (if `skill_opt.enabled: true`) | edit-job payload + `/api/v1/team/desc-opt/catalog` |
+| embeddings (search, recommendations, decoys) | **server, local** | Ollama `embeddinggemma:300m-qat-q4_0`, `127.0.0.1:11434` |
+| queues / lease / validation / git / canary / UX | server | coordinator |
+
+Client `~/.xskill/client.yaml` (example: qwen4, one concurrent session):
+
+```yaml
+split:
+  enabled: true
+  max_workers: 1
+  llm:
+    base_url: https://litellm.mobwal.com/v1
+    model: qwen4              # faster option: deepseek/deepseek-flash
+    api_key: <LiteLLM key>
+    max_tokens: 16384
+    max_context: 256000
+    request_timeout: 600
+  rate_limit: { rpm: 60, tpm: 120000, max_inflight: 1 }
+edit:
+  enabled: true
+  workers: 1
+  rate_limit: { max_inflight: 1 }
+cluster:
+  enabled: true
+  workers: 1
+```
+
+Server `~/.xskill/config.yaml` (no LLM; local Ollama embedding):
+
+```yaml
+ai_on_clients: true
+ai_fallback: false
+embedding:
+  base_url: http://127.0.0.1:11434/v1
+  model: embeddinggemma:300m-qat-q4_0
+  api_key: ollama
+  dim: 768
+  rate_limit: { max_inflight: 2 }
+edit_jobs: { enabled: true, batch_size: 5 }
+cluster_jobs: { enabled: true, batch_size: 8 }
+```
+
+Autostart on the server (`systemd --user` + linger):
+
+```bash
+systemctl --user enable --now xskill-server.service ollama.service
+loginctl show-user "$USER" -p Linger     # must be Linger=yes
+```
+
+Design/plan: [`docs/dev-plan/client-side-all-ai-design.md`](docs/dev-plan/client-side-all-ai-design.md)
+(Russian), changelog: [`FORK-CHANGELOG.md`](FORK-CHANGELOG.md).
+Note: stage 4 (`GenerateAgent` on clients) is not ported yet — server-side
+`xskill generate` is disabled while `llm=off`.
+
+* * *
+
 ## 🚀 Get started
 
 ### Path A — single user, local

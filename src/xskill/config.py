@@ -704,6 +704,22 @@ def _replace_or_insert_pool_key(
     return "".join(lines), True
 
 
+def server_llm_enabled(config: Optional[dict] = None) -> bool:
+    """Нужен ли серверу LLM-клиент (для team-режима clients-only AI).
+
+    ``ai_on_clients: true`` + ``ai_fallback: false`` → сервер не создаёт
+    LLM-клиент (все LLM-стадии на клиентах). ``ai_fallback: true`` возвращает
+    аварийный серверный LLM (если секция ``llm`` задана). Без ``ai_on_clients``
+    поведение прежнее.
+    """
+    cfg = config if isinstance(config, dict) else (_config or {})
+    if not isinstance(cfg, dict):
+        return True
+    if cfg.get("ai_on_clients") and not cfg.get("ai_fallback"):
+        return False
+    return True
+
+
 def load_config(path: Optional[Path] = None) -> dict:
     """加载 ~/.xskill/config.yaml；不存在直接抛 FileNotFoundError。
 

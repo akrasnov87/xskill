@@ -40,3 +40,11 @@ def test_load_config_llm_without_api_key_still_raises(tmp_path):
             cfgmod.load_config(p)
     finally:
         cfgmod._config = old
+
+
+def test_server_llm_enabled_modes():
+    from xskill.config import server_llm_enabled
+    assert server_llm_enabled({}) is True
+    assert server_llm_enabled({"ai_on_clients": True}) is False
+    assert server_llm_enabled({"ai_on_clients": True, "ai_fallback": False}) is False
+    assert server_llm_enabled({"ai_on_clients": True, "ai_fallback": True}) is True

@@ -1122,7 +1122,12 @@ def create_app(home_root: Path | str | None = None,
             profile_refresh_cfg = profile_refresh_config(_config)
             team_sync_cfg = team_sync_config(_config)
 
-        llm = create_llm_client(_config)
+        from xskill.config import server_llm_enabled
+        llm = (
+            create_llm_client(_config)
+            if server_llm_enabled(_config)
+            else None
+        )
         if llm is None:
             # clients-only team server: LLM-стадии выполняются на клиентах,
             # llm-секции в конфиге нет — это штатный режим. Если llm задан
@@ -1131,7 +1136,12 @@ def create_app(home_root: Path | str | None = None,
             _llm_configured = bool(
                 _llm_cfg.get("base_url") or _llm_cfg.get("model")
             )
-            if not (team_server and not _llm_configured):
+            _clients_only = bool(
+                team_server and (
+                    not _llm_configured or not server_llm_enabled(_config)
+                )
+            )
+            if not _clients_only:
                 raise RuntimeError(
                     "LLM client could not be created — check ~/.xskill/config.yaml: "
                     "llm.base_url / llm.model / llm.api_key must all be valid"

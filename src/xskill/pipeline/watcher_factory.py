@@ -81,8 +81,19 @@ def build_watcher(config: dict, *, home_root: Path | None = None,
     )
     watcher_cfg = config.get("watcher", {})
     worker_cfg = config["agent_worker"]
+    from xskill.config import server_llm_enabled
+    _llm = (
+        create_llm_client(config, usage_ledger=usage_ledger)
+        if server_llm_enabled(config)
+        else None
+    )
+    if _llm is None and config.get("ai_on_clients"):
+        logger.info(
+            "AI mode: clients-only (LLM disabled on server; ai_fallback=%s)",
+            bool(config.get("ai_fallback")),
+        )
     return DirectoryWatcher(
-        llm=create_llm_client(config, usage_ledger=usage_ledger),
+        llm=_llm,
         embed_client=create_embed_client(
             config, usage_ledger=usage_ledger
         ),

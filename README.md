@@ -75,6 +75,91 @@ Claude Code на ноутбуке, Codex на сервере, Cursor в IDE. xsk
 
 * * *
 
+## ⚙️ Форк: client-side all-AI (ветка `feat/client-side-split`)
+
+В нашем форке тяжёлые LLM-стадии вынесены на клиентов команды, а сервер
+работает координатором и **не хранит LLM-ключей**:
+
+| Стадия | Где выполняется | Механизм |
+| --- | --- | --- |
+| split траекторий + routing proposals | **клиент** (`client.yaml: split`) | `team/client/splitter.py` |
+| cluster (TaskClusterAgent, включая новые навыки) | **клиент** (`client.yaml: cluster`) | cluster-jobs (`/api/v1/team/cluster-jobs/*`) |
+| edit / graduate / jam (SkillEditAgent) | **клиент** (`client.yaml: edit`) | edit-jobs v2 (`/api/v1/team/edit-jobs/*`) |
+| desc_opt + trigger_probe | **клиент** (если `skill_opt.enabled: true`) | edit-job payload + `/api/v1/team/desc-opt/catalog` |
+| embeddings (поиск, рекомендации, decoys) | **сервер, локально** | Ollama `embeddinggemma:300m-qat-q4_0`, `127.0.0.1:11434` |
+| очереди / lease / валидация / git / canary / UX | сервер | координатор |
+
+Клиентский `~/.xskill/client.yaml` (пример — qwen4, 1 одновременная сессия):
+
+```yaml
+split:
+  enabled: true
+  max_workers: 1
+  llm:
+    base_url: https://litellm.mobwal.com/v1
+    model: qwen4              # быстрый вариант: deepseek/deepseek-flash
+    api_key: <ключ LiteLLM>
+    max_tokens: 16384
+    max_context: 256000
+    request_timeout: 600
+  rate_limit:
+    rpm: 60
+    tpm: 120000
+    max_inflight: 1           # qwen4: 1 сессия; для deepseek можно 4
+edit:
+  enabled: true
+  workers: 1
+  rate_limit:
+    max_inflight: 1
+cluster:
+  enabled: true
+  workers: 1
+```
+
+Серверный `~/.xskill/config.yaml` (LLM нет; embedding — локальный Ollama):
+
+```yaml
+ai_on_clients: true
+ai_fallback: false
+embedding:
+  base_url: http://127.0.0.1:11434/v1
+  model: embeddinggemma:300m-qat-q4_0
+  api_key: ollama
+  dim: 768
+  rate_limit: { max_inflight: 2 }
+edit_jobs:
+  enabled: true
+  batch_size: 5
+cluster_jobs:
+  enabled: true
+  batch_size: 8
+```
+
+Автозапуск на сервере (`systemd --user` + linger; после перезагрузки
+поднимаются сами):
+
+```bash
+systemctl --user enable --now xskill-server.service ollama.service
+loginctl show-user "$USER" -p Linger     # должно быть Linger=yes
+```
+
+Установка/проверка локального Ollama-embedding на сервере:
+
+```bash
+# Ollama user-level (без sudo): ~/opt/ollama + ~/bin/ollama
+~/bin/ollama pull embeddinggemma:300m-qat-q4_0
+curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json' \
+  -d '{"model":"embeddinggemma:300m-qat-q4_0","input":["проверка"]}'
+```
+
+Ограничения: этап 4 (`GenerateAgent` на клиенте) пока не перенесён — при
+`llm=off` серверный `xskill generate` выключен; `desc_opt` включается
+`skill_opt.enabled: true` (до 400 LLM-вызовов на правку навыка). Подробный
+план и дизайн: [`docs/dev-plan/client-side-all-ai-design.md`](docs/dev-plan/client-side-all-ai-design.md),
+журнал изменений: [`FORK-CHANGELOG.md`](FORK-CHANGELOG.md).
+
+* * *
+
 ## 🚀 Начало работы
 
 ### Путь A — один пользователь, локально

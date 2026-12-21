@@ -522,6 +522,25 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — clients-only режим: ai_on_clients + чистка конфигов/доков (0.7.24, этап 6 all-ai)
+
+- `config.server_llm_enabled()` + `watcher_factory`/`api/app`: при
+  `ai_on_clients: true` и `ai_fallback: false` сервер не создаёт LLM-клиент
+  (`llm=off (clients-only)`); аварийный LLM возвращается флагом `ai_fallback`.
+- Server `config.yaml`: добавлены `ai_on_clients: true`, `ai_fallback: false`;
+  `llm`/`llm_agents` удалены, `skill_opt.enabled: false`, embedding — локальный
+  Ollama `embeddinggemma:300m-qat-q4_0` (dim 768), `edit_jobs.batch_size: 5`,
+  `cluster_jobs` включён.
+- Документация: README.md / README.en.md — раздел «Форк: client-side all-AI»
+  (таблица стадий, примеры `client.yaml`/`config.yaml`, автозапуск systemd,
+  Ollama); docs/ru/README.md — ссылка на дизайн; план
+  `client-side-all-ai-design.md` обновлён (статусы этапов 1–3, 5, 6; этап 4
+  generate — отложен); wiki Confluence обновлена.
+- Проверено: сервер `active`, Ollama `active`, autostart (linger/enabled),
+  клиент 0.7.24 настроен.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
