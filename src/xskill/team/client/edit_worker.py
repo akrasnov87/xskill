@@ -99,24 +99,66 @@ def load_edit_config(xskill_home: Path) -> Optional[dict]:
     return out
 
 
+def _escape_control_chars_in_strings(text: str) -> str:
+    """Экранировать «сырые» управляющие символы внутри JSON-строк.
+
+    Reasoning-модели (qwen4) иногда кладут в значение строки настоящий
+    перевод строки/табуляцию вместо ``\\n`` / ``\\t`` — строгий
+    ``json.loads`` на этом падает. Вне строк не трогаем.
+    """
+    out: list[str] = []
+    in_str = False
+    escaped = False
+    for ch in text:
+        if in_str:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == "\\":
+                out.append(ch)
+                escaped = True
+            elif ch == '"':
+                out.append(ch)
+                in_str = False
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ch == "\t":
+                out.append("\\t")
+            elif ord(ch) < 0x20:
+                out.append("\\u%04x" % ord(ch))
+            else:
+                out.append(ch)
+        else:
+            out.append(ch)
+            if ch == '"':
+                in_str = True
+    return "".join(out)
+
+
 def _parse_json_object(raw: str) -> dict:
     if not raw:
         return {}
     t = raw.strip()
     if t.startswith("```"):
-        t = t.split("\n", 1)[1] if "\n" in t else t
-        if t.rstrip().endswith("```"):
-            t = t.rstrip()[:-3]
-        t = t.strip()
+        body = t.split("\n", 1)[1] if "\n" in t else t.lstrip("`")
+        if body.rstrip().endswith("```"):
+            body = body.rstrip()[:-3]
+        t = body.strip()
     start = t.find("{")
     end = t.rfind("}")
     if start < 0 or end <= start:
         return {}
-    try:
-        data = json.loads(t[start:end + 1])
-        return data if isinstance(data, dict) else {}
-    except json.JSONDecodeError:
-        return {}
+    candidate = t[start:end + 1]
+    for attempt in (candidate, _escape_control_chars_in_strings(candidate)):
+        try:
+            data = json.loads(attempt)
+            if isinstance(data, dict):
+                return data
+        except json.JSONDecodeError:
+            continue
+    return {}
 
 
 class EditWorker:
@@ -290,6 +332,9 @@ class EditWorker:
         data = _parse_json_object(raw)
         files = data.get("files")
         if not isinstance(files, dict) or not files:
+            logger.warning(
+                "edit-worker: невалидный JSON от LLM (len=%d): head=%r tail=%r",
+                len(raw or ""), (raw or "")[:160], (raw or "")[-160:])
             raise RuntimeError("LLM не вернул files (невалидный JSON)")
         if "SKILL.md" not in files:
             raise RuntimeError("LLM не вернул SKILL.md")

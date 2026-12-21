@@ -143,3 +143,14 @@ def test_llm_client_request_timeout_from_config():
     c = LLMClient.from_config({"base_url": "http://x/v1", "model": "m",
                                "api_key": "k", "request_timeout": 600})
     assert c.request_timeout == 600.0
+
+
+def test_parse_json_object_with_raw_newlines_in_strings():
+    from xskill.team.client.edit_worker import _parse_json_object
+    # qwen4 кладёт реальные переводы строк в строковое значение — строгий
+    # json.loads падает, парсер должен экранировать
+    raw = '{"files": {"SKILL.md": "# Навык\n\nШаг 1\tпроверь"}, "message": "ok"}'
+    data = _parse_json_object(raw)
+    assert data["files"]["SKILL.md"].startswith("# Навык")
+    assert "Шаг 1" in data["files"]["SKILL.md"]
+    assert data["message"] == "ok"
