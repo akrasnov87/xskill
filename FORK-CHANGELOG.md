@@ -588,6 +588,19 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — клиент по умолчанию на deepseek/deepseek-flash
+
+- Локальный `~/.xskill/client.yaml` переведён на `deepseek/deepseek-flash`:
+  `split.max_workers: 2`, `edit.workers: 2`, `cluster.workers: 2`,
+  `generate.workers: 1`, общий `rate_limit.max_inflight: 4`, `rpm: 60`,
+  `tpm: 120000`, `request_timeout: 180/300`.
+- Инструкции по умолчанию обновлены на deepseek: `README.md`, `README.en.md`,
+  `docs/dev-plan/client-side-all-ai-design.md`, wiki Confluence (пример
+  `client.yaml` и инструкция для d-denisov); отдельно описан возврат на qwen4
+  (одна сессия: workers=1, max_inflight=1).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

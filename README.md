@@ -90,37 +90,49 @@ Claude Code на ноутбуке, Codex на сервере, Cursor в IDE. xsk
 | embeddings (поиск, рекомендации, decoys) | **сервер, локально** | Ollama `embeddinggemma:300m-qat-q4_0`, `127.0.0.1:11434` |
 | очереди / lease / валидация / git / canary / UX | сервер | координатор |
 
-Клиентский `~/.xskill/client.yaml` (пример — qwen4, 1 одновременная сессия):
+Клиентский `~/.xskill/client.yaml` (конфигурация по умолчанию — `deepseek/deepseek-flash`;
+для `qwen4` см. примечание ниже):
 
 ```yaml
 split:
   enabled: true
-  max_workers: 1
+  max_workers: 2            # 2 параллельных split-траектории
   llm:
     base_url: https://litellm.mobwal.com/v1
-    model: qwen4              # быстрый вариант: deepseek/deepseek-flash
+    model: deepseek/deepseek-flash   # модель по умолчанию; для qwen4 — см. ниже
     api_key: <ключ LiteLLM>
     max_tokens: 16384
     max_context: 256000
-    request_timeout: 600
+    request_timeout: 180
   rate_limit:
     rpm: 60
     tpm: 120000
-    max_inflight: 1           # qwen4: 1 сессия; для deepseek можно 4
+    max_inflight: 4         # общий лимит одновременных LLM-запросов процесса
 edit:
   enabled: true
-  workers: 1
+  poll_interval: 10
+  workers: 2                # 2 edit-задачи параллельно
+  max_atoms: 12
+  atom_chars: 1000
   rate_limit:
-    max_inflight: 1
+    max_inflight: 4
 cluster:
   enabled: true
-  workers: 1
+  poll_interval: 10
+  workers: 2                # 2 cluster-задачи параллельно
+  atom_chars: 1200
 generate:
   enabled: true
-  workers: 1
   poll_interval: 10
-  request_timeout: 600
+  workers: 1                # generate редкий, но тяжёлый
+  request_timeout: 300
 ```
+
+> **Если возвращаетесь на `qwen4`:** `model: qwen4`, `split.max_workers: 1`,
+> `edit.workers: 1`, `cluster.workers: 1`, `generate.workers: 1`,
+> `max_inflight: 1` в `split.rate_limit` и `edit.rate_limit` (qwen4 держит
+> 2 сессии на аккаунт; одно окно оставляем серверу/другим клиентам).
+> `edit`/`cluster`/`generate` наследуют `split.llm` и `split.rate_limit`.
 
 Серверный `~/.xskill/config.yaml` (LLM нет; embedding — локальный Ollama):
 

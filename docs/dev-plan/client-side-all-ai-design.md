@@ -111,24 +111,25 @@ REST (по образцу `/api/v1/team/edit-jobs`):
 
 ### 3.2 Клиентские воркеры и конфиг
 
-`~/.xskill/client.yaml` — общая LLM-секция для всех воркеров и по-воркерные
-настройки:
+`~/.xskill/client.yaml` — секции `split`/`edit`/`cluster`/`generate` (общий
+`llm` и общий process-wide `rate_limit` по `base_url`). **Конфигурация по
+умолчанию — `deepseek/deepseek-flash`:**
 
 ```yaml
-ai:
+split:
   enabled: true
-  llm: { base_url: ..., model: ..., api_key: ..., max_tokens: ..., max_context: ... }
-  rate_limit: { max_inflight: N, rpm: ..., tpm: ... }   # общий лимитер процесса
-  workers:            # сколько задач каждого типа параллельно
-    split: 1
-    cluster: 1
-    edit: 1
-    desc_opt: 1
-    generate: 1
+  max_workers: 2
+  llm: { base_url: https://litellm.mobwal.com/v1, model: deepseek/deepseek-flash,
+         api_key: ..., max_tokens: 16384, max_context: 256000, request_timeout: 180 }
+  rate_limit: { rpm: 60, tpm: 120000, max_inflight: 4 }
+edit:    { enabled: true, poll_interval: 10, workers: 2, max_atoms: 12, atom_chars: 1000, rate_limit: { max_inflight: 4 } }
+cluster: { enabled: true, poll_interval: 10, workers: 2, atom_chars: 1200 }
+generate:{ enabled: true, poll_interval: 10, workers: 1, request_timeout: 300 }
 ```
 
-Существующие `split`/`edit` секции либо маппятся на этот формат, либо
-поддерживаются как алиасы (обратная совместимость).
+Для `qwen4` (2 сессии на аккаунт): `model: qwen4`, `workers: 1` у всех
+воркеров, `max_inflight: 1` в `split.rate_limit` и `edit.rate_limit`.
+`edit`/`cluster`/`generate` наследуют `split.llm` и `split.rate_limit`.
 
 ### 3.3 Серверный координатор
 
@@ -629,7 +630,7 @@ CREATE INDEX ix_ai_jobs_claim ON ai_jobs(type, state, created_at);
 | Недоверенный результат клиента | строгая JSON-схема + валидация на сервере; транзакционное применение; лимиты размеров; никогда не коммитить сырые файлы без проверки |
 | Гонки/дубли (2 клиента, новый навык) | уникальные индексы/проверка `catalog_version`; атомарный claim; идемпотентность по subject/version |
 | Рассинхрон каталога (cluster по старому каталогу) | `catalog_version` в job; устаревший результат → переотправка |
-| Медленный qwen4 / лимит сессий | общий `ai.rate_limit` на клиенте; пул `ai.workers` ограничен; таймауты и retry |
+| Лимит сессий провайдера (qwen4 — 2 сессии) | по умолчанию `deepseek/deepseek-flash` (`max_inflight: 4`); для qwen4 — `max_inflight: 1`/workers 1; общий лимитер процесса |
 | Долгий desc_opt (trigger_probe 60с/кейс) | отдельный job с lease/heartbeat; graduate ждёт с таймаутом → применяем текущий description, как сейчас |
 | Локальный Ollama не влезет в RAM (11 GiB, из них 4.9 — Pentaho) | MemoryMax=2G, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, embed workers 2, замер RSS/OOM; при нехватке — nomic-embed-text (261 MB) или fastembed/ONNX |
 | Смена embedding-модели ломает старые векторы (`embeddings` → `embeddinggemma`) | полный пересчёт индексов (атомы/навыки/кэши) по плану §5.5, бэкап БД/конфига и откат на LiteLLM |

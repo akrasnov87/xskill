@@ -90,33 +90,49 @@ coordinator and **holds no LLM API keys**:
 | embeddings (search, recommendations, decoys) | **server, local** | Ollama `embeddinggemma:300m-qat-q4_0`, `127.0.0.1:11434` |
 | queues / lease / validation / git / canary / UX | server | coordinator |
 
-Client `~/.xskill/client.yaml` (example: qwen4, one concurrent session):
+Client `~/.xskill/client.yaml` (default configuration — `deepseek/deepseek-flash`;
+see the `qwen4` note below):
 
 ```yaml
 split:
   enabled: true
-  max_workers: 1
+  max_workers: 2            # 2 parallel split trajectories
   llm:
     base_url: https://litellm.mobwal.com/v1
-    model: qwen4              # faster option: deepseek/deepseek-flash
+    model: deepseek/deepseek-flash   # default model; qwen4 — see below
     api_key: <LiteLLM key>
     max_tokens: 16384
     max_context: 256000
-    request_timeout: 600
-  rate_limit: { rpm: 60, tpm: 120000, max_inflight: 1 }
+    request_timeout: 180
+  rate_limit:
+    rpm: 60
+    tpm: 120000
+    max_inflight: 4         # process-wide simultaneous LLM requests cap
 edit:
   enabled: true
-  workers: 1
-  rate_limit: { max_inflight: 1 }
+  poll_interval: 10
+  workers: 2
+  max_atoms: 12
+  atom_chars: 1000
+  rate_limit:
+    max_inflight: 4
 cluster:
   enabled: true
-  workers: 1
+  poll_interval: 10
+  workers: 2
+  atom_chars: 1200
 generate:
   enabled: true
-  workers: 1
   poll_interval: 10
-  request_timeout: 600
+  workers: 1
+  request_timeout: 300
 ```
+
+> **Back to `qwen4`:** `model: qwen4`, `split.max_workers: 1`, `edit.workers: 1`,
+> `cluster.workers: 1`, `generate.workers: 1`, `max_inflight: 1` in both
+> `split.rate_limit` and `edit.rate_limit` (qwen4 allows 2 concurrent sessions
+> per account; leave one for the server/other clients). `edit`/`cluster`/`generate`
+> inherit `split.llm` and `split.rate_limit`.
 
 Server `~/.xskill/config.yaml` (no LLM; local Ollama embedding):
 
