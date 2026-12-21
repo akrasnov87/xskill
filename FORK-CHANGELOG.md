@@ -486,6 +486,24 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-21 — edit v2: прогрессивные батчи, graduate, jam на клиенте (0.7.22, этап 2 all-ai)
+
+- `team/server/edit_jobs.py`: `mode=edit|graduate|jam` в payload; `batch_size`
+  (default 5). Baby: `commit_baby_checkpoint` + `remove_candidates` только
+  обработанного батча; пустой buffer → graduate `baby→main`. Main:
+  `commit_to_staging_branch` + remove батча. Graduate: baby checkpoint без
+  кандидатов (LLM не нужен). Jam: payload из staging, ff-merge staging→main,
+  `commit_update_main_branch`, `discard_staging`, remove батча.
+- `_validate_active_row` учитывает режимы/checkpoint/прогрессивные батчи.
+- `team/client/edit_worker.py`: `mode=graduate` не требует LLM.
+- `pipeline/runner.py`: при `llm=None` (clients-only) не запускает серверный
+  SkillEditAgent и GenerateAgent (guard вместо падений).
+- Конфиг сервера: `edit_jobs.batch_size: 5`.
+- Тесты: progressive batches / graduate / jam / graduate-без-LLM — 66 passed
+  (edit_jobs + client_edit_worker + cluster_jobs + config).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

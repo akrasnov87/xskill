@@ -1,9 +1,10 @@
 # Перенос всех ИИ-вычислений на клиентов (clients-only AI)
 
-> Статус: **этап 1 (cluster-jobs) реализован в 0.7.19**; этап 5 (Ollama на
-> dev-ws-v-08) — сервис установлен/включён, модель загружена, переключение
-> конфига и пересчёт индексов — следующий шаг; этапы 2–4, 6 — план ·
-> Ветка: `feat/client-side-split` · Дата: 2026-12-21
+> Статус: **этап 1 (cluster-jobs) — 0.7.19; этап 2 (edit v2: progressive
+> baby batches, graduate, jam) — 0.7.22; этап 5 (Ollama-embedding на
+> dev-ws-v-08 + LLM убран из config.yaml) — включён, идёт пересборка
+> векторных индексов**. Этапы 3 (desc_opt), 4 (generate), 6 (clients-only
+> switch) — план · Ветка: `feat/client-side-split` · Дата: 2026-12-21
 > Предыдущие этапы: `docs/dev-plan/client-side-split-design.md`,
 > `docs/dev-plan/client-side-edit-jobs-design.md`
 
@@ -222,6 +223,19 @@ ai:
 
 **Приёмка:** ни один сценарий редактирования не требует серверного LLM;
 градуация и canary-кандидаты проходят e2e на клиенте; fallback выключен.
+
+**Статус (0.7.22): реализовано.**
+- `edit_jobs`: payload `mode=edit|graduate|jam`, `batch_size` (default 5).
+  Baby: `commit_baby_checkpoint` + `remove_candidates` только батча; пустой
+  buffer → graduate `baby→main`. Main: `commit_to_staging_branch` + remove
+  батча. `graduate`: baby checkpoint без кандидатов (клиент возвращает файлы,
+  LLM не нужен). `jam`: база = staging-файлы, ff-merge staging→main,
+  `commit_update_main_branch`, `discard_staging`.
+- `edit_worker`: `mode=graduate` без LLM.
+- `runner`: при `llm=None` (clients-only) серверный SkillEditAgent/GenerateAgent
+  не запускаются (guard).
+- Тесты: progressive batches, graduate, jam, graduate-без-LLM (+ регрессия) —
+  66 passed.
 
 ### Этап 3. Description optimization + trigger_probe на клиенте
 
