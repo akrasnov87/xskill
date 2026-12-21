@@ -178,3 +178,35 @@ def test_tick_retries_on_invalid_json(tmp_path):
     assert len(w._llm.prompts) == 2
     assert "ВАЖНО (повтор)" in w._llm.prompts[1]
     assert http.calls[-1][0].endswith("/edit-jobs/j1/complete")
+
+
+def test_release_retries_until_server_ready(tmp_path):
+    """Рестарт клиента при ещё не поднятом сервере: release повторяется,
+    пока не вернёт 200, и вызывается только один раз за процесс."""
+    from xskill.team.client.edit_worker import EditWorker
+
+    class _H:
+        def __init__(self):
+            self.calls = []
+            self.fail_first = 2
+
+        def post(self, path, headers=None, json=None):  # noqa: A002
+            self.calls.append(path)
+            if path.endswith("/edit-jobs/release"):
+                if self.fail_first > 0:
+                    self.fail_first -= 1
+                    raise RuntimeError("connection refused")
+                return _Resp(200, {"released": 1})
+            if path.endswith("/claim"):
+                return _Resp(200, {"job": None})
+            return _Resp(200, {})
+
+    h = _H()
+    w = EditWorker(tmp_path, {"llm": {"base_url": "x", "model": "m", "api_key": "k"}},
+                   http=h, headers_fn=lambda: {})
+    w._release_once()
+    w._release_once()
+    w._release_once()
+    w._release_once()
+    assert sum(1 for c in h.calls if c.endswith("/release")) == 3  # 2 fail + 1 ok
+    assert w._released is True

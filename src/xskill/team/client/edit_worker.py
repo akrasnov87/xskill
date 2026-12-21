@@ -182,18 +182,13 @@ class EditWorker:
         self._llm = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._released = False
 
     # ── lifecycle ────────────────────────────────────────────────
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
-        # перезапуск клиента: вернуть свои прежние аренды в пул (не ждать TTL)
-        try:
-            self.http.post("/api/v1/team/edit-jobs/release",
-                           headers=self._headers())
-        except Exception:
-            logger.debug("edit-worker: release при старте не прошёл", exc_info=True)
         self._thread = threading.Thread(
             target=self._loop, name="xskill-client-edit", daemon=True)
         self._thread.start()
@@ -208,11 +203,29 @@ class EditWorker:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
+            self._release_once()
             try:
                 self.tick()
             except Exception:
                 logger.warning("edit-worker: ошибка тика", exc_info=True)
             self._stop.wait(self.poll_interval)
+
+    def _release_once(self) -> None:
+        """Один раз за жизнь процесса вернуть свои прежние аренды в пул.
+
+        Повторяем на каждом тике, пока сервер не ответит 200 (при рестарте
+        клиента сервер может быть ещё не поднят — иначе аренды зависли бы
+        до истечения lease_ttl).
+        """
+        if self._released:
+            return
+        try:
+            resp = self.http.post("/api/v1/team/edit-jobs/release",
+                                  headers=self._headers())
+            if getattr(resp, "status_code", 200) == 200:
+                self._released = True
+        except Exception:
+            logger.debug("edit-worker: release не прошёл", exc_info=True)
 
     # ── LLM ──────────────────────────────────────────────────────
 
