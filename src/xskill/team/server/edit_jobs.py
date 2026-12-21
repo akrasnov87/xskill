@@ -92,6 +92,13 @@ def _connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     con.execute(
         "CREATE INDEX IF NOT EXISTS idx_edit_jobs_skill_state "
         "ON edit_jobs(skill_name, state)")
+    _cols = {r[1] for r in con.execute("PRAGMA table_info(edit_jobs)")}
+    if "owner_candidates_json" not in _cols:
+        con.execute(
+            "ALTER TABLE edit_jobs ADD COLUMN owner_candidates_json TEXT NOT NULL DEFAULT ''")
+    if "owner_index" not in _cols:
+        con.execute(
+            "ALTER TABLE edit_jobs ADD COLUMN owner_index INTEGER NOT NULL DEFAULT 0")
     return con
 
 
@@ -234,8 +241,58 @@ def _pick_owner(candidates: list[dict], owner_by_atom: dict[str, str],
     return max(totals.items(), key=lambda kv: (kv[1], 1 if kv[0] == last_owner else 0))[0]
 
 
+def _rank_owners(candidates: list[dict], owner_by_atom: dict[str, str],
+                 last_editor: Optional[str] = None,
+                 threshold: int = 10) -> list[str]:
+    """Упорядоченный список кандидатов-владельцев задачи.
+
+    Порядок: last_editor (кто последним менял навык) → threshold_crosser
+    (если last_editor нет) → остальные контрибьюторы по убыванию вклада
+    (weightscore; при равенстве — чей атом в файле последний).
+    Если кандидат не забрал задачу за owner_ttl — ход переходит следующему,
+    после последнего задача открывается общему пулу.
+    """
+    ranked: list[str] = []
+    if last_editor:
+        ranked.append(last_editor)
+    # threshold_crosser
+    acc = 0
+    crosser: Optional[str] = None
+    for c in candidates:
+        try:
+            ws = int(c.get("weightscore") or 0)
+        except (TypeError, ValueError):
+            ws = 0
+        acc += ws
+        if acc >= threshold:
+            crosser = owner_by_atom.get(str(c.get("atom_id") or ""))
+            break
+    if not last_editor and crosser and crosser not in ranked:
+        ranked.append(crosser)
+    totals: dict[str, int] = {}
+    last_owner: Optional[str] = None
+    for c in candidates:
+        o = owner_by_atom.get(str(c.get("atom_id") or ""))
+        if not o:
+            continue
+        try:
+            ws = int(c.get("weightscore") or 0)
+        except (TypeError, ValueError):
+            ws = 0
+        totals[o] = totals.get(o, 0) + ws
+        last_owner = o
+    ordered = sorted(
+        totals.items(),
+        key=lambda kv: (kv[1], 1 if kv[0] == last_owner else 0),
+        reverse=True)
+    for o, _ in ordered:
+        if o not in ranked:
+            ranked.append(o)
+    return ranked
+
+
 def _build_payload(skill_path: Path, watch_dirs: Optional[list],
-                   cfg: dict) -> Optional[tuple[dict, Optional[str]]]:
+                   cfg: dict) -> Optional[tuple[dict, Optional[str], dict[str, str]]]:
     from xskill.skill import candidates as C
     from xskill.skill.git import current_branch
     data = C.load_candidates(skill_path)
@@ -270,7 +327,7 @@ def _build_payload(skill_path: Path, watch_dirs: Optional[list],
         "candidates": norm_cands,
         "atoms": atoms,
     }
-    return payload, owner
+    return payload, owner, owners
 
 
 # ── жизненный цикл job'ов ─────────────────────────────────────────
@@ -310,6 +367,47 @@ def release_client_jobs(client_id: str, *, db_path: Optional[Path] = None) -> in
         con.close()
 
 
+def _advance_owner_turns(con: sqlite3.Connection, now: float,
+                          owner_ttl: float) -> int:
+    """Передать pending-задачу следующему кандидату после истечения хода.
+
+    Ход каждого кандидата = owner_ttl. Когда кандидаты кончились —
+    preferred_client_id=NULL (задача открыта общему пулу).
+    """
+    rows = con.execute(
+        "SELECT job_id, owner_index, owner_candidates_json FROM edit_jobs "
+        "WHERE state='pending' AND preferred_client_id IS NOT NULL "
+        "AND owner_expires_at IS NOT NULL AND owner_expires_at <= ?",
+        (now,)).fetchall()
+    changed = 0
+    for r in rows:
+        try:
+            cands = json.loads(r["owner_candidates_json"] or "[]")
+            if not isinstance(cands, list):
+                cands = []
+        except Exception:
+            cands = []
+        nxt = int(r["owner_index"] or 0) + 1
+        if nxt < len(cands):
+            new_owner = str(cands[nxt])
+            new_exp = now + owner_ttl
+            new_idx = nxt
+        else:
+            new_owner = None
+            new_exp = None
+            new_idx = int(r["owner_index"] or 0)
+        con.execute(
+            "UPDATE edit_jobs SET preferred_client_id=?, owner_index=?, "
+            "owner_expires_at=?, updated_at=? WHERE job_id=?",
+            (new_owner, new_idx, new_exp, now, r["job_id"]))
+        changed += 1
+        logger.info("edit_jobs: job %s ход владельца → %s",
+                    r["job_id"][:8], new_owner or "общий пул")
+    if changed:
+        con.commit()
+    return changed
+
+
 def ensure_job_or_fallback(
     skill_path: Path,
     *,
@@ -330,6 +428,7 @@ def ensure_job_or_fallback(
     con = _connect(db_path)
     try:
         _reclaim_expired_leases(con, now)
+        _advance_owner_turns(con, now, cfg["owner_ttl"])
         row = con.execute(
             "SELECT job_id, state, created_at FROM edit_jobs "
             "WHERE skill_name=? AND state IN ('pending','leased') "
@@ -370,8 +469,7 @@ def ensure_job_or_fallback(
         built = _build_payload(skill_path, watch_dirs, cfg)
         if built is None:
             return "fallback"
-        payload, owner = built
-        owner_rule = "atoms"
+        payload, _atom_owner, atom_owners = built
         # last_editor: если навык последним менял клиент (его edit-job завершён
         # и result_sha == текущему HEAD навыка), следующую правку отдаём ему —
         # независимо от того, кто автор атомов-кандидатов.
@@ -380,21 +478,31 @@ def ensure_job_or_fallback(
             "WHERE skill_name=? AND state='completed' "
             "AND lease_client_id IS NOT NULL AND lease_client_id != '' "
             "ORDER BY updated_at DESC LIMIT 1", (name,)).fetchone()
+        last_editor = None
         if (last is not None and last["lease_client_id"]
                 and (last["result_sha"] or "") == (payload.get("base_sha") or "")):
-            owner = last["lease_client_id"]
-            owner_rule = "last_editor"
+            last_editor = last["lease_client_id"]
+        ranked = _rank_owners(
+            payload.get("candidates") or [], atom_owners,
+            last_editor=last_editor)
+        owner = ranked[0] if ranked else None
+        owner_rule = "last_editor" if last_editor else "atoms"
         job_id = uuid.uuid4().hex
         con.execute(
             "INSERT INTO edit_jobs (job_id, skill_name, branch, base_sha, state, "
-            "preferred_client_id, owner_expires_at, created_at, updated_at, payload_json) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "preferred_client_id, owner_expires_at, owner_candidates_json, "
+            "owner_index, created_at, updated_at, payload_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (job_id, name, payload["branch"], payload.get("base_sha", ""),
              "pending", owner, (now + cfg["owner_ttl"]) if owner else None,
+             json.dumps(ranked, ensure_ascii=False), 0,
              now, now, json.dumps(payload, ensure_ascii=False)))
         con.commit()
-        logger.info("edit_jobs: создан job %s для %s (branch=%s, owner=%s, rule=%s)",
-                    job_id[:8], name, payload["branch"], owner or "-", owner_rule)
+        logger.info(
+            "edit_jobs: создан job %s для %s (branch=%s, owner=%s, rule=%s, "
+            "candidates=%d)",
+            job_id[:8], name, payload["branch"], owner or "-", owner_rule,
+            len(ranked))
         return "created"
     finally:
         con.close()
@@ -457,6 +565,7 @@ def claim_next(
     con = _connect(db_path)
     try:
         _reclaim_expired_leases(con, now)
+        _advance_owner_turns(con, now, cfg["owner_ttl"])
         rows = con.execute(
             "SELECT * FROM edit_jobs WHERE state='pending' "
             "ORDER BY created_at ASC").fetchall()

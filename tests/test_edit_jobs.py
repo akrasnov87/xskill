@@ -398,3 +398,77 @@ def test_last_editor_ignored_if_skill_changed_since(tmp_path):
         "SELECT preferred_client_id FROM edit_jobs WHERE state='pending'").fetchone()
     con.close()
     assert row[0] is None
+
+
+def test_ranked_owner_turns_last_editor_then_contributors(tmp_path, monkeypatch):
+    """Ход задачи: last_editor → следующий по вкладу (weightscore);
+    если не забрал за owner_ttl — ход переходит следующему."""
+    skill_dir, skill, db = _setup(tmp_path)
+    head = EJ._skill_head_sha(skill)
+    import time as _t
+    now = _t.time()
+    con = EJ._connect(db)
+    con.execute(
+        "INSERT INTO edit_jobs (job_id, skill_name, branch, base_sha, state, "
+        "preferred_client_id, lease_client_id, created_at, updated_at, "
+        "result_sha, payload_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("prev1", skill.name, "baby", head, "completed", "cidX", "cidD",
+         now - 300, now - 100, head, "{}"))
+    con.commit(); con.close()
+    monkeypatch.setattr(
+        EJ, "_collect_atoms",
+        lambda ids, wds, mc: ([], {"atom_traj_x_0001": "cidA",
+                                   "atom_traj_x_0002": "cidB"}))
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    con = EJ._connect(db)
+    row = con.execute(
+        "SELECT preferred_client_id, owner_candidates_json FROM edit_jobs "
+        "WHERE state='pending'").fetchone()
+    import json as _json
+    ranked = _json.loads(row["owner_candidates_json"])
+    assert row["preferred_client_id"] == "cidD"
+    assert ranked == ["cidD", "cidA", "cidB"]  # cidA вклад 6 > cidB 5
+    # ход cidD истёк → забрать может только cidA (следующий), не cidB/другой
+    con.execute("UPDATE edit_jobs SET owner_expires_at=? WHERE state='pending'",
+                (now - 1,))
+    con.commit(); con.close()
+    assert EJ.claim_next("cidB", skill_dir=skill_dir, db_path=db) is None
+    job = EJ.claim_next("cidA", skill_dir=skill_dir, db_path=db)
+    assert job is not None and job["skill_name"] == skill.name
+
+
+def test_ranked_owners_fall_to_pool_when_exhausted(tmp_path, monkeypatch):
+    """Когда все кандидаты (crosser → контрибьюторы) не забрали за свои TTL,
+    задача открывается общему пулу (preferred_client_id=NULL)."""
+    skill_dir, skill, db = _setup(tmp_path)
+    import time as _t
+    monkeypatch.setattr(
+        EJ, "_collect_atoms",
+        lambda ids, wds, mc: ([], {"atom_traj_x_0001": "cidA",
+                                   "atom_traj_x_0002": "cidB"}))
+    assert EJ.ensure_job_or_fallback(skill, watch_dirs=[], config={}, db_path=db) == "created"
+    con = EJ._connect(db)
+    row = con.execute(
+        "SELECT preferred_client_id, owner_candidates_json FROM edit_jobs "
+        "WHERE state='pending'").fetchone()
+    import json as _json
+    ranked = _json.loads(row["owner_candidates_json"])
+    # 6+5: порог 10 пересекается на атоме cidB (threshold_crosser) → он первый
+    assert ranked == ["cidB", "cidA"]
+    assert row["preferred_client_id"] == "cidB"
+    con.execute("UPDATE edit_jobs SET owner_expires_at=? WHERE state='pending'",
+                (_t.time() - 1,))
+    con.commit(); con.close()
+    # ход cidB истёк → cidA; левый клиент cidC пока не может взять
+    assert EJ.claim_next("cidC", skill_dir=skill_dir, db_path=db) is None
+    con = EJ._connect(db)
+    assert con.execute("SELECT preferred_client_id FROM edit_jobs WHERE state='pending'").fetchone()[0] == "cidA"
+    con.execute("UPDATE edit_jobs SET owner_expires_at=? WHERE state='pending'",
+                (_t.time() - 1,))
+    con.commit(); con.close()
+    # ход cidA истёк → кандидаты кончились → общий пул
+    job = EJ.claim_next("cidC", skill_dir=skill_dir, db_path=db)
+    assert job is not None and job["skill_name"] == skill.name
+    con = EJ._connect(db)
+    assert con.execute("SELECT preferred_client_id FROM edit_jobs WHERE state='pending'").fetchone() is None
+    con.close()
