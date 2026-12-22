@@ -1,26 +1,39 @@
-# 库清单与表结构
+# Инвентарь баз и структура таблиц
 
-路径默认在 `XSKILL_HOME`（通常是 `~/.xskill`）下。`client_state.db` 按对接的 server 分子目录存放。下面 schema 是运行时迁完后的有效列，不是只抄 CREATE 初稿。
+Пути по умолчанию под `XSKILL_HOME` (обычно `~/.xskill`). `client_state.db` хранится
+в подкаталогах по подключённому серверу. Схемы ниже — действующие колонки после
+выполненных runtime-миграций, а не копия первых CREATE.
 
-| 库 | 侧 | 干什么 |
+| База | Сторона | Что делает |
 | --- | --- | --- |
-| `registry.db` | server / 单机 | 管线与看板主库 |
-| `team_clients.db` | server | 客户端注册与看板登录相关状态 |
-| `team_profile.db` | server | 推荐画像与推荐记录 |
-| `client_state.db` | client | 本机轨迹上传进度 |
-| `installations.sqlite` | client | 本机 skill 安装账本 |
+| `registry.db` | server / standalone | главная база конвейера и дашборда |
+| `team_clients.db` | server | регистрация клиентов и состояние входа в дашборд |
+| `team_profile.db` | server | профили рекомендаций и записи рекомендаций |
+| `client_activity.db` | server | последний снимок занятости воркеров клиента (хартбит, ≥ 0.7.33) |
+| `edit_jobs.db` | server | очередь задач SkillEdit (lease, попытки, результаты) |
+| `cluster_jobs.db` | server | очередь кластерных задач (маршрутизация атомов по скиллам) |
+| `client_state.db` | client | прогресс загрузки локальных траекторий |
+| `installations.sqlite` | client | журнал установок скиллов на этой машине |
 
-业务读请求选上表中的库。不要为同一类信息再新建平行库。
+Бизнес-запросы на чтение выбирают базу из таблицы выше. Не заводите параллельную
+новую базу для того же класса информации.
 
-外部生态自己的库或用户目录是摄入源或安装目标，不是业务热路径里反复全扫的对象。摄入后业务仍读上表自有库。
+Собственные базы внешних экосистем или пользовательские каталоги — источники
+ингеста или цели установки, а не объекты повторного полного сканирования в
+горячих путях бизнеса. После ингеста бизнес всё равно читает свои базы из
+таблицы выше.
+
+Клиенты не читают и не пишут серверные баз задач напрямую: обмен идёт через REST-
+эндпоинты (`/api/v1/team/edit-jobs/*`, `/api/v1/team/cluster-jobs/*`), а снимок
+занятости воркеров клиент отправляет на `/api/v1/team/client-activity`.
 
 ## registry.db
 
-管线状态、看板查询、多数投影表都在这里。
+Состояние конвейера, запросы дашборда и большинство проекционных таблиц здесь.
 
 ### watch_dirs
 
-被监视的轨迹来源目录。
+Наблюдаемые каталоги-источники траекторий.
 
 ```sql
 CREATE TABLE watch_dirs (
@@ -29,13 +42,17 @@ CREATE TABLE watch_dirs (
     label      TEXT DEFAULT '',
     auto_index INTEGER DEFAULT 1,
     ecosystem  TEXT DEFAULT 'manual',
+    source_scope_id TEXT UNIQUE,
     created_at TEXT DEFAULT (datetime('now'))
 );
 ```
 
+`source_scope_id` — идентификатор области источника: изоляция наборов при
+нескольких инстансах / независимых home.
+
 ### trajectories
 
-每条被发现的轨迹文件及其处理状态。
+Каждый найденный файл траектории и его состояние обработки.
 
 ```sql
 CREATE TABLE trajectories (
@@ -70,7 +87,7 @@ CREATE TABLE trajectories (
 
 ### llm_usage
 
-管线里 LLM 调用的用量与费用记录。
+Учёт использования и стоимости LLM-вызовов конвейера.
 
 ```sql
 CREATE TABLE llm_usage (
@@ -82,13 +99,33 @@ CREATE TABLE llm_usage (
     completion   INTEGER DEFAULT 0,
     total        INTEGER DEFAULT 0,
     cost_usd     REAL DEFAULT 0,
-    price_source TEXT
+    price_source TEXT,
+    usage_event_id TEXT UNIQUE,
+    usage_plane TEXT DEFAULT 'xskill_processing',
+    measurement_quality TEXT,
+    allocation_mode TEXT DEFAULT 'unattributed',
+    estimation_method TEXT,
+    unavailable_reason TEXT,
+    tenant_id TEXT,
+    task_scope_id TEXT,
+    source_scope_id TEXT,
+    traj_id TEXT,
+    atom_id TEXT,
+    generation_id TEXT,
+    legacy INTEGER NOT NULL DEFAULT 0
 );
 ```
 
+Колонки плоскости учёта (`usage_event_id`, `usage_plane`, `measurement_quality`,
+`allocation_mode`, `estimation_method`, `unavailable_reason`) и привязки к
+логическим задачам (`tenant_id`, `task_scope_id`, `source_scope_id`, `traj_id`,
+`atom_id`, `generation_id`, `legacy`) добавлены атрибуцией расхода по задачам;
+старые записи помечены `legacy`.
+
 ### recommendation_log
 
-推荐或排序槽位对用户的曝光记录，供看板算率。同一客户端、skill、侧、sha 去重。
+Записи показа пользователю рекомендационных или ранжирующих слотов, для расчёта
+частот на дашборде. Дедупликация по паре клиент+скилл+сторона+sha.
 
 ```sql
 CREATE TABLE recommendation_log (
@@ -104,7 +141,7 @@ CREATE TABLE recommendation_log (
 
 ### atom_adoption
 
-atom 被正式采纳进 skill 的记录。
+Запись о формальном принятии атома в скилл.
 
 ```sql
 CREATE TABLE atom_adoption (
@@ -119,7 +156,8 @@ CREATE TABLE atom_adoption (
 
 ### atom_candidate_pending
 
-atom 仍在候选缓冲、尚未采纳时的投影。盘上候选文件是真相，业务读这张表。
+Проекция атомов, которые ещё в буфере кандидатов и не приняты. Файлы кандидатов
+на диске — правда; бизнес читает эту таблицу.
 
 ```sql
 CREATE TABLE atom_candidate_pending (
@@ -132,7 +170,8 @@ CREATE TABLE atom_candidate_pending (
 
 ### atom_candidate_pending_meta
 
-pending 投影是否已就绪，以及按 skill 记录候选文件 mtime，供合扫跳过未变文件。
+Готова ли pending-проекция и mtime файлов кандидатов по скиллам — для объединённого
+сканирования, чтобы пропускать неизменённые файлы.
 
 ```sql
 CREATE TABLE atom_candidate_pending_meta (
@@ -143,7 +182,7 @@ CREATE TABLE atom_candidate_pending_meta (
 
 ### canary_decision
 
-灰度裁决结果（晋级、拒绝、超时丢弃等）。
+Результаты вердиктов canary (promotion, rejection, discard по таймауту и т.п.).
 
 ```sql
 CREATE TABLE canary_decision (
@@ -163,7 +202,8 @@ CREATE TABLE canary_decision (
 
 ### skill_prefs
 
-用户或全局对 skill 的钉住、屏蔽偏好。`user_key='*global*'` 表示全局。
+Пин/блок-предпочтения пользователя или глобальные. `user_key='*global*'` —
+глобальные.
 
 ```sql
 CREATE TABLE skill_prefs (
@@ -171,6 +211,9 @@ CREATE TABLE skill_prefs (
     skill_name TEXT NOT NULL,
     pref       TEXT NOT NULL CHECK(pref IN ('pinned','blocked')),
     set_by     TEXT DEFAULT '',
+    -- при пине можно закрепить сторону (main|staging); пустая строка = через
+    -- pick_side / resolve_side
+    side       TEXT NOT NULL DEFAULT '',
     ts         TEXT DEFAULT (datetime('now')),
     PRIMARY KEY (user_key, skill_name)
 );
@@ -178,7 +221,7 @@ CREATE TABLE skill_prefs (
 
 ### skill_lifecycle
 
-skill 生命周期。当前主要是下线（retired）。没有行表示在役。
+Жизненный цикл скилла. Сейчас встречается chiefly отключение (retired). Нет строки — скилл в строю.
 
 ```sql
 CREATE TABLE skill_lifecycle (
@@ -191,7 +234,8 @@ CREATE TABLE skill_lifecycle (
 
 ### skills_catalog
 
-skill 列表投影，供看板分页与筛选。盘上 skill 目录是真相。
+Проекция списка скиллов для пагинации и фильтров дашборда. Каталоги скиллов на
+диске — правда.
 
 ```sql
 CREATE TABLE skills_catalog (
@@ -211,25 +255,28 @@ CREATE TABLE skills_catalog (
     hub               TEXT NOT NULL DEFAULT '',
     skill_id          TEXT NOT NULL DEFAULT '',
     use_count         INTEGER NOT NULL DEFAULT 0,
+    content_sha       TEXT NOT NULL DEFAULT '',
     updated_at        TEXT DEFAULT (datetime('now'))
 );
 ```
 
 ### skills_catalog_meta
 
-某 skill 根是否已做过目录投影灌库。
+Загружалась ли проекция каталога в базу для данного корня скиллов.
 
 ```sql
 CREATE TABLE skills_catalog_meta (
     root_key      TEXT PRIMARY KEY,
     backfilled_at TEXT NOT NULL,
-    skillhub_key  TEXT NOT NULL DEFAULT ''
+    skillhub_key  TEXT NOT NULL DEFAULT '',
+    generation    INTEGER NOT NULL DEFAULT 0
 );
 ```
 
 ### events / event_targets / event_reads
 
-通知与世界消息。事件本体在 `events`，收件人在 `event_targets`，每用户已读游标在 `event_reads`。
+Уведомления и мировые сообщения. Тело события в `events`, получатели в
+`event_targets`, курсор прочитанного на пользователя в `event_reads`.
 
 ```sql
 CREATE TABLE events (
@@ -256,7 +303,8 @@ CREATE TABLE event_reads (
 
 ### skill_trigger_eval
 
-离线触发评测结果，供看板看描述触发准确率。
+Результаты офлайн-оценки срабатываний триггеров — для дашборда: точность
+срабатывания описаний скиллов.
 
 ```sql
 CREATE TABLE skill_trigger_eval (
@@ -274,7 +322,8 @@ CREATE TABLE skill_trigger_eval (
 
 ### scatter_cache
 
-画像散点图的物化缓存，端点以读库为主。
+Материализованный кэш скаттер-графика профилей; эндпоинт в основном читает из
+базы.
 
 ```sql
 CREATE TABLE scatter_cache (
@@ -289,7 +338,9 @@ CREATE TABLE scatter_cache (
 
 ### ux_scores / ux_scores_meta
 
-体验分投影。盘上按 skill 的体验分文件是真相，定时合扫入库。meta 记同步进度与文件 mtime。
+Проекция UX-оценок. Файлы UX-оценок по скиллам на диске — правда, плановое
+объединённое сканированиезагружает их в базу. meta хранит прогресс синхронизации и
+mtime файлов.
 
 ```sql
 CREATE TABLE ux_scores (
@@ -311,11 +362,32 @@ CREATE TABLE ux_scores_meta (
 );
 ```
 
+### Прочие таблицы registry.db
+
+Перечисленное выше покрывает основные бизнес-чтения; в базе также есть служебные
+таблицы — не стройте под них новые чтения, не заглянув сюда:
+
+- логический граф задач: `logical_tasks`, `task_attempts`,
+  `task_attempt_relations`, `task_atom_memberships`, `task_relations`,
+  `task_evidence_ranges`, `task_usage_allocations`, `task_graph_generations`,
+  `task_graph_source_state`, `task_graph_dirty_scopes`,
+  `task_graph_dirty_sources`;
+- управление дистилляцией: `distillation_runs`, `distillation_atoms`,
+  `distillation_control`;
+- грязные-флаги и маркеры синхронизаций: `skill_edit_dirty`, `profile_dirty`,
+  `profile_refresh_meta`, `recommend_dirty`, `catalog_vector_dirty`,
+  `catalog_vector_sync_meta`;
+- слоты и настройки клиентов: `client_recommend_slots` (предрасчёт слотов
+  рекомендаций на пользователя), `user_client_settings` (take_n на пользователя);
+- учёт исполнения: `execution_usage_events`;
+- происхождение скиллов: `skill_origin`.
+
 ## team_clients.db
 
 ### clients
 
-已加入团队的客户端。含最近在线、用户名、看板登录凭证、是否暂停摄入等。
+Клиенты, подключившиеся к команде. Включает last-seen, имя пользователя, учётные
+данные входа в дашборд,пауза ингеста и т.п.
 
 ```sql
 CREATE TABLE clients (
@@ -336,11 +408,12 @@ CREATE TABLE clients (
 
 ## team_profile.db
 
-画像与推荐记录共用这一文件。
+Профили и записи рекомендаций делят один файл.
 
 ### client_interest
 
-每个用户的兴趣画像。张量与散点坐标以二进制存放，元数据为文本。
+Профиль интересов каждого пользователя. Тензор и координаты скаттера хранятся
+бинарями, метаданные — текстом.
 
 ```sql
 CREATE TABLE client_interest (
@@ -358,7 +431,7 @@ CREATE TABLE client_interest (
 
 ### recommendations
 
-某用户当前被推荐了哪些 skill 分支与版本。
+Какие ветки и версии скиллов сейчас рекомендованы данному пользователю.
 
 ```sql
 CREATE TABLE recommendations (
@@ -371,13 +444,87 @@ CREATE TABLE recommendations (
 );
 ```
 
+## client_activity.db
+
+Последний снимок занятости воркеров на клиента. Демон клиента репортит примерно
+раз в 10 секунд (счётчики за сутки и id задач, без контента сессий); дашборд
+«Конвейер» читает снимки отсюда; нет данных 90 секунд — клиент считается
+offline. Payload с сервера sanitize-ится как недоверенный.
+
+### client_activity
+
+```sql
+CREATE TABLE client_activity (
+    client_id   TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at  REAL NOT NULL
+);
+```
+
+## edit_jobs.db
+
+Серверная очередь задач SkillEdit: клиенты забирают задачи по lease
+(`/api/v1/team/edit-jobs/*`).
+
+### edit_jobs
+
+```sql
+CREATE TABLE edit_jobs (
+    job_id TEXT PRIMARY KEY,
+    skill_name TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    base_sha TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'pending',
+    preferred_client_id TEXT,
+    owner_expires_at REAL,
+    lease_client_id TEXT,
+    lease_until REAL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    result_sha TEXT,
+    error TEXT,
+    payload_json TEXT NOT NULL,
+    owner_candidates_json TEXT NOT NULL DEFAULT '',
+    owner_index INTEGER NOT NULL DEFAULT 0
+);
+```
+
+`preferred_client_id` + `owner_expires_at` — окно приоритетного владельца
+(ownership-first); `owner_candidates_json`/`owner_index` — цепочка владельцев по
+убыванию приоритета; `lease_*`/`attempts` — аренда и попытки исполнения.
+
+## cluster_jobs.db
+
+Серверная очередь кластерных задач (маршрутизация атомов по скиллам, создание
+новых baby-скиллов); клиенты забирают задачи по lease
+(`/api/v1/team/cluster-jobs/*`).
+
+### cluster_jobs
+
+```sql
+CREATE TABLE cluster_jobs (
+    job_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL DEFAULT 'pending',
+    lease_client_id TEXT,
+    lease_until REAL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    result_json TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    payload_json TEXT NOT NULL
+);
+```
+
 ## client_state.db
 
-客户端本机库，路径在对接某 server 的子目录下。
+Клиентская локальная база; путь — в подкаталоге подключённого сервера.
 
 ### trajectory_upload_state
 
-每条本地轨迹是否已上传、内容哈希、等待去抖等。
+Загружена ли каждая локальная траектория, хэши содержимого, ожидание дебаунса
+и т.п.
 
 ```sql
 CREATE TABLE trajectory_upload_state (
@@ -402,7 +549,7 @@ CREATE TABLE trajectory_upload_state (
 
 ### client_state_metadata
 
-键值杂项，例如是否完成过旧 JSON 状态迁移。
+Ключ-значение прочего, например, завершена ли миграция старого JSON-состояния.
 
 ```sql
 CREATE TABLE client_state_metadata (
@@ -413,11 +560,11 @@ CREATE TABLE client_state_metadata (
 
 ## installations.sqlite
 
-客户端安装账本，通常与安装逻辑同目录。
+Журнал установок клиента, обычно в том же каталоге, где логика установок.
 
 ### installations
 
-某个安装目标上当前（或墓碑）安装记录。
+Текущая (или tombstone) запись установки на данной цели установки.
 
 ```sql
 CREATE TABLE installations (
@@ -438,7 +585,7 @@ CREATE TABLE installations (
 
 ### removal_jobs
 
-异步卸装任务及其状态机。
+Асинхронные задачи удаления и их машины состояний.
 
 ```sql
 CREATE TABLE removal_jobs (
