@@ -119,7 +119,7 @@ REST (по образцу `/api/v1/team/edit-jobs`):
 split:
   enabled: true
   max_workers: 2
-  llm: { base_url: https://litellm.mobwal.com/v1, model: deepseek/deepseek-flash,
+  llm: { base_url: https://litellm.example.com/v1, model: deepseek/deepseek-flash,
          api_key: ..., max_tokens: 16384, max_context: 256000, request_timeout: 180 }
   rate_limit: { rpm: 60, tpm: 120000, max_inflight: 4 }
 edit:    { enabled: true, poll_interval: 10, workers: 2, max_atoms: 12, atom_chars: 1000, rate_limit: { max_inflight: 4 } }
@@ -325,7 +325,7 @@ SkillHub), но **перестаёт использовать для этого 
 - **Права:** passwordless `sudo` нет; пользователь не в группе `docker` (API недоступен) → ставим **user-level без root**.
 - **Сеть:** ollama.com / github.com / huggingface.co / pypi.org доступны (HTTP 200).
 - **systemd --user:** работает (`xskill-server.service`); порт `11434` свободен.
-- **Сейчас:** `embedding.base_url=https://litellm.mobwal.com/v1`, `model=embeddings`, `dim=768`, `max_inflight=4`, `agent_worker.pools.embed.workers=4`.
+- **Сейчас:** `embedding.base_url=https://litellm.example.com/v1`, `model=embeddings`, `dim=768`, `max_inflight=4`, `agent_worker.pools.embed.workers=4`.
 
 #### 5.2 Варианты и выбор
 

@@ -96,7 +96,7 @@ split:
   enabled: true
   max_workers: 2            # 2 параллельных split-траектории
   llm:
-    base_url: https://litellm.mobwal.com/v1
+    base_url: https://litellm.example.com/v1   # пример; свой эндпоинт выдаёт администратор
     model: deepseek/deepseek-flash   # модель по умолчанию; для qwen4 — см. ниже
     api_key: <ключ LiteLLM>
     max_tokens: 16384

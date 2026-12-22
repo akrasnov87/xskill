@@ -730,6 +730,13 @@
     </div>
 
     <!-- ══ Загрузка: установка и настройка клиента ══ -->
+    <!-- MAINTENANCE: при изменении работы клиентского приложения и/или
+         правил установки/обновления — обнови эту секцию (+ wiki «Клиент»
+         pageId=62697122, «Библиотека скилов» pageId=62696762, README.md,
+         FORK-CHANGELOG.md). Полное правило — AGENTS.md в корне репозитория.
+         Внешние href в этом файле запрещены (zero external references):
+         URL проставляет app.js (EXT_LINKS), wheel — _fix() + роут
+         /api/v1/dashboard/download/wheel. -->
     <div class="sec-page" id="pg-download">
 
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
@@ -801,7 +808,7 @@ journalctl --user -u xskill-connect.service -n 20 --no-pager
   enabled: true
   max_workers: 2
   llm:
-    base_url: https://litellm.mobwal.com/v1
+    base_url: https://litellm.example.com/v1   # пример; эндпоинт выдаёт администратор
     model: deepseek/deepseek-flash
     api_key: &lt;ваш ключ LiteLLM&gt;
     max_tokens: 16384

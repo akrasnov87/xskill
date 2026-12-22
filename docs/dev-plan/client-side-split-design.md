@@ -84,7 +84,7 @@ ReadTraj/дашборд/traj search не деградируют. Режим «at
    split:
      enabled: true          # по умолчанию true для новых клиентов (решение)
      llm:                   # общий ключ разработчика (решение)
-       base_url: https://litellm.mobwal.com/v1
+       base_url: https://litellm.example.com/v1
        model: qwen4
        api_key: sk-...
      rate_limit: { max_inflight: 2 }
