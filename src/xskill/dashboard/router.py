@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field, StrictStr
 
 from xskill.dashboard.auth import _identity_from_request, require_admin
@@ -89,6 +89,23 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
     def appjs() -> Response:
         return Response((_STATIC / "app.js").read_text(encoding="utf-8"),
                         media_type="application/javascript")
+
+    @router.get("/api/v1/dashboard/download/wheel")
+    def download_wheel() -> Response:
+        """Wheel текущей версии сервера — для страницы «Загрузка».
+
+        Переиспользует ленивую сборку team-эндпоинта (кэш ~/.xskill/whls,
+        сборка из установленного дистрибутива при отсутствии); если пакет
+        собрать не удалось — 404. Приватный импорт осознанный: единственный
+        генератор wheel живёт в team/server/api.py.
+        """
+        from xskill.team.server.api import _ensure_server_wheel
+
+        wheel = _ensure_server_wheel()
+        if wheel is None:
+            raise HTTPException(status_code=404, detail="wheel not available")
+        return FileResponse(wheel, media_type="application/octet-stream",
+                            filename=wheel.name)
 
     @router.get("/api/v1/dashboard/overview")
     def overview() -> dict:

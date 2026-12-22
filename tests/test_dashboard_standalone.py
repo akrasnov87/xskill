@@ -31,6 +31,9 @@ _STANDALONE_ALLOWED_OPERATIONS = {
     ("get", "/api/v1/dashboard/skill/{name}/ux"),
     ("get", "/api/v1/dashboard/skillhub/{name}/ux"),
     ("get", "/api/v1/dashboard/skill/{name}/trigger"),
+    # Страница «Загрузка»: wheel самого сервера (установочный пакет, не данные
+    # пользователей) — уместен и в standalone-формате дашборда.
+    ("get", "/api/v1/dashboard/download/wheel"),
 }
 
 _BUILTIN_ONLY_OPERATIONS = {

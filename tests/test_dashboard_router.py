@@ -121,3 +121,20 @@ def test_skill_dir_for_respects_config_yaml(tmp_path):
     custom.mkdir()
     (tmp_path / "config.yaml").write_text(f"skill_dir: {custom}\n", encoding="utf-8")
     assert _skill_dir_for(db) == custom
+
+
+def test_download_wheel_route(tmp_path, monkeypatch):
+    """Wheel-роут страницы «Загрузка»: 200 + имя файла при наличии, 404 иначе."""
+    wheel = tmp_path / "xskill-9.9.9-py3-none-any.whl"
+    wheel.write_bytes(b"PK fake")
+    client = _client(tmp_path)
+    monkeypatch.setattr(
+        "xskill.team.server.api._ensure_server_wheel", lambda *a, **k: wheel)
+    r = client.get("/api/v1/dashboard/download/wheel")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/octet-stream"
+    assert "xskill-9.9.9-py3-none-any.whl" in r.headers.get("content-disposition", "")
+    monkeypatch.setattr(
+        "xskill.team.server.api._ensure_server_wheel", lambda *a, **k: None)
+    r2 = client.get("/api/v1/dashboard/download/wheel")
+    assert r2.status_code == 404

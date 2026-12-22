@@ -242,6 +242,7 @@
       <a href="#traj" data-pg="traj" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h9M2 8h12M2 12h7"/><circle cx="13.5" cy="4" r="1.4" fill="currentColor" stroke="none"/></svg>Траектории и атомы</a>
       <a href="#users" data-pg="users" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="5.5" cy="5" r="2.4"/><circle cx="11.5" cy="6" r="1.9"/><path d="M1.5 13.5c0-2.4 1.8-4 4-4s4 1.6 4 4M10 13.5c0-1.9 1.3-3.2 3-3.2s3 1.3 3 3.2" transform="scale(0.92)"/></svg>Пользователи и профили</a>
       <a href="#canary" data-pg="canary" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 1.5h4M7 1.5v4.2L3 12a2 2 0 001.8 3h6.4A2 2 0 0013 12L9 5.7V1.5"/><path d="M4.5 10.5h7"/></svg>Canary</a>
+      <a href="#download" data-pg="download" class="nav-link flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2v8.5M4.5 7L8 10.5 11.5 7"/><path d="M2.5 12.5v1a.5.5 0 0 0 .5.5h10a.5.5 0 0 0 .5-.5v-1"/></svg>Загрузка</a>
       <a href="#my" data-pg="my" class="nav-link auth-user hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.2" r="2.7"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/></svg>Моё</a>
       <a href="#admin" data-pg="admin" class="nav-link auth-admin hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.5l5.5 2v3.6c0 3.6-2.3 6-5.5 7.4-3.2-1.4-5.5-3.8-5.5-7.4V3.5l5.5-2z"/></svg>Управление</a>
       <a href="#settings" data-pg="settings" class="nav-link auth-admin hidden flex items-center gap-2.5 px-3 py-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2M3.8 3.8l1.5 1.5M10.7 10.7l1.5 1.5M12.2 3.8l-1.5 1.5M5.3 10.7l-1.5 1.5"/></svg>Настройки</a>
@@ -726,6 +727,153 @@
           <span id="cfg-result" class="text-[12.5px]"></span>
         </div>
       </div>
+    </div>
+
+    <!-- ══ Загрузка: установка и настройка клиента ══ -->
+    <div class="sec-page" id="pg-download">
+
+      <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
+        <h2 class="font-semibold text-sm">Установка и настройка клиента xskill</h2>
+        <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">Клиент собирает сессии ваших агентов (OpenCode, Claude Code, Codex, Cursor), обезличивает их и загружает на team server; устанавливает скиллы в агентов; выполняет ИИ-обработку на вашем ПК (режим clients-only — на сервере нет LLM-ключей).</p>
+        <p class="mt-1 text-[11px] text-slate-400">Требования: Python 3.9+ (Linux / Windows), сетевая доступность dev-ws-v-08:80 (nginx, префикс /xskill).</p>
+        <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">Полные инструкции: <a href="#" data-extlink="wiki_lib" class="text-teal-600 dark:text-teal-300 hover:underline">Библиотека скилов</a> (концепция, архитектура, Windows) · <a href="#" data-extlink="wiki_client" class="text-teal-600 dark:text-teal-300 hover:underline">Клиент</a> (пошаговая настройка) · <a href="#" data-extlink="github" class="text-teal-600 dark:text-teal-300 hover:underline">GitHub форк</a></p>
+        <div class="mt-3 flex flex-wrap items-center gap-2.5">
+          <a href="#" id="dl-wheel" class="inline-flex items-center gap-2 rounded-lg bg-teal-600 hover:bg-teal-700 px-4 py-2 text-sm font-medium text-white">Скачать wheel</a>
+          <span class="text-[11px] text-slate-400">xskill-&lt;версия&gt;-py3-none-any.whl — текущая версия сервера; простейший способ установки во внутренней сети</span>
+        </div>
+        <div class="mt-3 rounded-xl bg-amber-50 dark:bg-amber-950/60 p-4 text-[12.5px] leading-relaxed text-amber-700 dark:text-amber-300">Join token для <span class="font-mono">xskill connect</span> и личный ключ LiteLLM для client.yaml выдаёт администратор — на этой странице они не публикуются.</div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
+          <h2 class="font-semibold text-sm">Linux</h2>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>1.</b> Venv и установка wheel (скачанного кнопкой выше):</div>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">python3 -m venv ~/venvs/xskill
+~/venvs/xskill/bin/pip install --force-reinstall --no-deps \
+    ~/Downloads/xskill-*-py3-none-any.whl</pre>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>2.</b> Подключение к серверу команды (<span class="font-mono">--name</span> обязателен — под именем учитываются вклад и рекомендации):</div>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">~/venvs/xskill/bin/xskill connect dev-ws-v-08.compulink.local/xskill \
+    --token &lt;join-token&gt; --name &lt;ваше-имя&gt;</pre>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>3.</b> Фоновая служба (systemd --user). Файл <span class="font-mono">~/.config/systemd/user/xskill-connect.service</span>:</div>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">[Unit]
+Description=xskill team client
+
+[Service]
+ExecStart=%h/venvs/xskill/bin/xskill connect
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target</pre>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">systemctl --user daemon-reload
+systemctl --user enable --now xskill-connect.service
+loginctl enable-linger $USER   # один раз: служба живёт после перезагрузки</pre>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>4.</b> Проверка:</div>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">xskill status
+journalctl --user -u xskill-connect.service -n 20 --no-pager
+# в логах: «client-split: включён», «team client running ...»</pre>
+          <div class="mt-2 text-[11px] leading-relaxed text-slate-400">Для установки из git-форка (разработчикам): <span class="font-mono">SETUPTOOLS_SCM_PRETEND_VERSION=&lt;версия&gt; pip install "git+https://github.com/akrasnov87/xskill.git@main"</span> и обязательно <span class="font-mono">--no-auto-update</span> в connect и в юните (иначе автообновлятор откатит пакет на сток с PyPI).</div>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
+          <h2 class="font-semibold text-sm">Windows</h2>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>1.</b> Python 3.9+ (python.org или <span class="font-mono">winget install Python.Python.3.13</span>); проверка: <span class="font-mono">py -3 --version</span>.</div>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>2.</b> Venv и установка wheel (PowerShell):</div>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">py -3 -m venv $env:USERPROFILE\venvs\xskill
+&amp; $env:USERPROFILE\venvs\xskill\Scripts\pip.exe install `
+    --force-reinstall --no-deps `
+    "$env:USERPROFILE\Downloads\xskill-&lt;версия&gt;-py3-none-any.whl"</pre>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>3.</b> Подключение (на Windows <span class="font-mono">connect</span> сам ставится задачей планировщика: автозапуск при входе, перезапуск при падении):</div>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">&amp; $env:USERPROFILE\venvs\xskill\Scripts\xskill.exe connect `
+    dev-ws-v-08.compulink.local/xskill `
+    --token &lt;join-token&gt; --name &lt;ваше-имя&gt;</pre>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>4.</b> Обязательный Windows-патч: скрипт <span class="font-mono">xskill-windows-patch.ps1</span> — вложение на странице wiki «Библиотека скилов»; выполнить после каждой установки и каждого обновления.</div>
+          <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>5.</b> Проверка: <span class="font-mono">xskill status</span>. Приватность и client.yaml — по аналогии с Linux (файл <span class="font-mono">%USERPROFILE%\.xskill\client.yaml</span>).</div>
+          <div class="mt-2 text-[11px] leading-relaxed text-slate-400">Установка из git и обновление на Windows — wiki «Библиотека скилов», §3.8 (патч переприменять после каждого обновления).</div>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
+        <h2 class="font-semibold text-sm">client.yaml — клиентский ИИ <span class="font-normal text-[11px] text-slate-400 ml-2">~/.xskill/client.yaml, chmod 600; ключ LiteLLM — у администратора</span></h2>
+        <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">В режиме clients-only сервер LLM не имеет: split/edit/cluster/generate выполняются на вашем ПК. Без client.yaml сессии загружаются, но обработка ваших атомов не пойдёт (задачи ждут других онлайн-клиентов).</p>
+        <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">split:
+  enabled: true
+  max_workers: 2
+  llm:
+    base_url: https://litellm.mobwal.com/v1
+    model: deepseek/deepseek-flash
+    api_key: &lt;ваш ключ LiteLLM&gt;
+    max_tokens: 16384
+    max_context: 256000
+    request_timeout: 180
+  rate_limit: { rpm: 60, tpm: 120000, max_inflight: 4 }
+  max_tokens_per_day: 2000000
+edit:
+  enabled: true
+  workers: 2
+cluster:
+  enabled: true
+  workers: 2
+generate:
+  enabled: true
+  workers: 1
+active_window:      # опционально: вне окна ИИ-воркеры не тратят токены
+  enabled: false</pre>
+        <p class="mt-2 text-[11px] leading-relaxed text-slate-400">edit/cluster/generate наследуют llm и rate_limit из split. Для qwen4: workers 1 везде, max_inflight 1 (лимит 2 сессии на аккаунт). После правки — перезапуск службы. Расход: <span class="font-mono">xskill stats</span>. Полная конфигурация — wiki «Клиент», §3.</p>
+      </div>
+
+      <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 mt-4">
+        <h2 class="font-semibold text-sm">Синхронизация с OpenCode <span class="font-normal text-[11px] text-slate-400 ml-2">xskill ≥ 0.7.30: ядро навыков + он-деманд доступ через MCP</span></h2>
+        <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">Скиллы ставятся в <span class="font-mono">~/.agents/skills/</span> автоматически — OpenCode обнаруживает их сам. Дополнительно настроьте две вещи в <span class="font-mono">~/.config/opencode/opencode.jsonc</span>, чтобы реклама всей библиотеки (~15k токенов в каждом промпте) сменилась компактным ядром, а остальные навыки и память команды стали доступны агенту по запросу.</p>
+        <div class="mt-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-200">1. MCP-сервер — в объект <span class="font-mono">mcp.servers</span>:</div>
+        <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">"xskill": {
+  "type": "local",
+  "command": ["/home/&lt;user&gt;/venvs/xskill/bin/python", "-m", "xskill", "mcp", "--stdio"],
+  "timeout": { "startup": 30000 },
+  "protocol": "legacy",
+  "disabled": false
+}</pre>
+        <p class="mt-1 text-[11px] leading-relaxed text-slate-400">Windows: путь к <span class="font-mono">C:\Users\&lt;user&gt;\venvs\xskill\Scripts\python.exe</span>. <span class="font-mono">protocol: "legacy"</span> обязателен — сервер говорит ревизиями протокола ≤ 2025-11-25.</p>
+        <div class="mt-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-200">2. Permissions навыков — дописать в массив <span class="font-mono">permissions</span> (сохранив существующие правила; порядок важен, побеждает последнее совпадение):</div>
+        <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">{ "action": "skill", "resource": "*", "effect": "deny" },
+{ "action": "skill", "resource": "xskill-helper", "effect": "allow" },
+{ "action": "skill", "resource": "tfs", "effect": "allow" }
+// ... ядро дополняется строками allow; ID навыка = имя каталога в ~/.agents/skills</pre>
+        <p class="mt-1 text-[11px] leading-relaxed text-slate-400">Скрытые навыки не пропадают: файлы остаются в <span class="font-mono">~/.xskill/skill/</span>, демон их синхронизирует, а агент читает любой из них через MCP <span class="font-mono">skill_read</span>.</p>
+        <div class="mt-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-200">3. Инструкция агента — в <span class="font-mono">~/.config/opencode/AGENTS.md</span> добавить раздел «xskill MCP» (готовый шаблон: wiki «Клиент», приложение А): когда искать навык, читать его через <span class="font-mono">skill_read</span> перед выполнением работы, опыт коллег — <span class="font-mono">traj_search/traj_read</span>, <span class="font-mono">atom_search/atom_read</span>; сервер только на чтение.</div>
+        <div class="mt-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-200">4. Проверка:</div>
+        <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">opencode mcp list    # → ✓ xskill connected
+# в новой сессии: агент рекламирует только ядро навыков и находит
+# остальные через tools.xskill.search_skills → tools.xskill.skill_read</pre>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
+          <h2 class="font-semibold text-sm">Приватность</h2>
+          <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">По умолчанию (denylist) загружаются все проекты, кроме запрещённых. Режим allowlist строже локального — если его потребовал сервер, переключение вернётся на denylist автоматически.</p>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">xskill privacy status          # проекты и решения по каждому
+xskill privacy deny &lt;path&gt;     # не загружать проект
+xskill privacy allow &lt;path&gt;    # разрешить (для allowlist)
+xskill privacy mode allowlist  # переключиться на белый список</pre>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
+          <h2 class="font-semibold text-sm">Обновление</h2>
+          <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">Версия растёт при каждом релизе. Клиенты, установленные из wheel, обновляются автоматически (раз в час сверяются с сервером; кэш wheel на сервере — <span class="font-mono">~/.xskill/whls</span>, ключуется по версии). <span class="font-mono">client.yaml</span> при обновлении сохраняется.</p>
+          <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">Вручную (git-установка / автообновление выключено):</p>
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">systemctl --user stop xskill-connect
+SETUPTOOLS_SCM_PRETEND_VERSION=&lt;новая&gt; \
+  ~/venvs/xskill/bin/pip install -q --force-reinstall --no-deps \
+  "git+https://github.com/akrasnov87/xskill.git@main"
+systemctl --user start xskill-connect
+xskill --version &amp;&amp; xskill status</pre>
+          <p class="mt-2 text-[11px] leading-relaxed text-slate-400">Для wheel-варианта: переустановить новый wheel той же командой pip. Windows: wiki «Библиотека скилов», §3.8.5 (патч переприменить).</p>
+        </div>
+      </div>
+
+      <p class="mt-4 text-[11px] text-slate-400">Вопросы и поддержка: a-krasnov · Дашборд: <span class="font-mono">dev-ws-v-08.compulink.local/xskill</span></p>
     </div>
 
   </main>

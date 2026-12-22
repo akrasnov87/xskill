@@ -213,3 +213,18 @@ process.stdout.write(JSON.stringify([near(null), near(bottom), near(mid)]));
         encoding="utf-8",
     )
     assert json.loads(result.stdout) == [True, True, False]
+
+
+def test_download_section_wired():
+    """Раздел «Загрузка»: пункт навигации, контейнер, wheel-кнопка, внешние ссылки через JS."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'id="pg-download"' in html          # контейнер секции
+    assert 'data-pg="download"' in html        # пункт навигации
+    assert 'id="dl-wheel"' in html             # кнопка скачивания wheel
+    assert 'data-extlink="wiki_client"' in html
+    # политика «ноль внешних ссылок» в index.html соблюдается (её проверяет
+    # test_index_is_fully_vendored) — внешние URL и путь wheel проставляет app.js
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "download:" in js                                       # запись NAMES
+    assert "_fix('/api/v1/dashboard/download/wheel')" in js        # кнопка wheel
+    assert "EXT_LINKS" in js                                       # внешние ссылки

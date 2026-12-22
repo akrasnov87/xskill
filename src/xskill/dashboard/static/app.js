@@ -1871,7 +1871,7 @@ document.addEventListener('keydown', e => {
 window.addEventListener('resize', pmPlaceChipPop);
 
 // ── SPA-lite 路由（hash）─────────────────────────────────────────
-const NAMES = { overview: 'Обзор', skills: 'Библиотека навыков', pipeline: 'Конвейер', distillation: 'Режим дистилляции', traj: 'Траектории и атомы', users: 'Пользователи и профили', canary: 'Canary', my: 'Моё', admin: 'Управление', settings: 'Настройки' };
+const NAMES = { overview: 'Обзор', skills: 'Библиотека навыков', pipeline: 'Конвейер', distillation: 'Режим дистилляции', traj: 'Траектории и атомы', users: 'Пользователи и профили', canary: 'Canary', download: 'Загрузка клиента', my: 'Моё', admin: 'Управление', settings: 'Настройки' };
 function showPage(pg) {
   if (!document.getElementById('pg-' + pg)) pg = 'overview';
   document.querySelectorAll('.sec-page').forEach(s => s.classList.remove('on'));
@@ -3736,3 +3736,31 @@ document.addEventListener('click', e => {
   location.hash = '#users';
   openUserProfile(nd.dataset.user).catch(console.error);
 });
+
+// ── Страница «Загрузка»: внешние ссылки и кнопка wheel ─────────────────
+// В index.html намеренно нет href="http…" — политика «zero external
+// references» (tests/test_dashboard_frontend_smoke.py, air-gapped-среда).
+// Внешние URL проставляются здесь; это click-only ссылки, фоновых запросов
+// они не делают. Wheel-кнопка использует _fix() — тот же префикс развёртывания,
+// что и у fetch (например /xskill за nginx).
+const EXT_LINKS = {
+  wiki_lib: 'http://wiki.compulink.local:8090/pages/viewpage.action?pageId=62696762',
+  wiki_client: 'http://wiki.compulink.local:8090/pages/viewpage.action?pageId=62697122',
+  github: 'https://github.com/akrasnov87/xskill',
+};
+function initDownloadPage() {
+  document.querySelectorAll('[data-extlink]').forEach((a) => {
+    const url = EXT_LINKS[a.dataset.extlink];
+    if (!url) return;
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+  });
+  const wheel = document.getElementById('dl-wheel');
+  if (wheel) wheel.href = _fix('/api/v1/dashboard/download/wheel');
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initDownloadPage);
+} else {
+  initDownloadPage();
+}
