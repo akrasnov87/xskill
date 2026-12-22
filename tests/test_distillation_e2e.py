@@ -93,6 +93,10 @@ def test_target_lifecycle_preserves_other_skill_and_backlog(tmp_path, mode):
         db_path=runs.db_path, store=atoms, home_root=home, xskill_home=tmp_path,
         agno_agent_factory=_EditorFactory(), distillation_store=runs,
         distillation_policy=policy,
+        # Плейсхолдер «LLM настроен»: clients-only guard в runner'е иначе
+        # пропускает планирование; реальная работа агента — детерминированный
+        # _EditorFactory выше, до настоящей LLM дело не доходит.
+        llm=object(),
     )
     try:
         with library_write_guard(root, policy, db_path=runs.db_path), use_write_policy(policy):

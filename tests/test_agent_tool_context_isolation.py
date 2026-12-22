@@ -345,6 +345,10 @@ def _build_skill_edit_watcher(
     register_dir(watch_dir, auto_index=False, db_path=db_path)
     return DirectoryWatcher(
         config={"skill_opt": {"enabled": False}},
+        # Плейсхолдер «LLM настроен»: clients-only guard в runner'е иначе
+        # пропускает планирование edit-задач; SkillEditAgent здесь подменён
+        # (_ConcurrentSkillEdit), до реальной LLM дело не доходит.
+        llm=object(),
         skill_dir=skill_dir,
         pool_config=pool_config(workers=1),
         db_path=db_path,

@@ -685,6 +685,29 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-22 — Тесты приведены в соответствие с clients-only режимом (9 падений → 0)
+
+- Причина: после clients-only переделки (0.7.19–0.7.27) runner намеренно
+  пропускает серверный SkillEditAgent/GenerateAgent при ненастроенном LLM
+  (guard на `watcher.llm`), а dashboard rerun-probe отвечает 503 (коммит
+  53407cd) — но тесты не обновлены: они строили `DirectoryWatcher` без
+  параметра `llm` и ожидали серверную обработку.
+- **Только тесты** (продакшн-код не менялся):
+  - `tests/test_dashboard_trigger.py`: rerun-тесты теперь подают
+    `llm.base_url` в конфиг (guard стоит до валидации query); два новых
+    теста фиксируют clients-only поведение — 503 без llm-секции и 503 при
+    `ai_on_clients: true` + `ai_fallback: false` (53407cd вышел без теста);
+  - `tests/test_skill_edit_dirty_queue.py`,
+    `tests/test_agent_tool_context_isolation.py`,
+    `tests/test_distillation_e2e.py`, `tests/test_generate_command.py`:
+    плейсхолдер `watcher.llm` («LLM настроен») — исполнение в этих тестах
+    мокается/перехватывается (`capture_submit`, `_EditorFactory`,
+    `fake_run`), до реальной LLM дело не доходит.
+- Проверка: полный suite — **3301 passed, 0 failed** (было 3290 passed / 9 failed).
+- Статус: наш патч (согласование тестов с clients-only архитектурой).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

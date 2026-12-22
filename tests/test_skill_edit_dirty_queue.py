@@ -33,6 +33,10 @@ def _make_watcher(tmp_path: Path, skill_root: Path) -> DirectoryWatcher:
             "llm": {"base_url": "x", "model": "y", "api_key": "z"},
             "watcher": {"full_reconcile_interval": 3600},
         },
+        # Плейсхолдер «LLM настроен»: clients-only guard в runner'е пропускает
+        # планирование только при непустом watcher.llm; исполнение здесь всё
+        # равно перехватывается (capture_submit) и до агентов не доходит.
+        llm=mock.Mock(),
         skill_dir=skill_root,
         poll_interval=1.0,
         pool_config=pool_config(workers=1),

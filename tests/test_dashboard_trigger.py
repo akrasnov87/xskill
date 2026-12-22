@@ -89,16 +89,43 @@ def test_rerun_gated_off(client, monkeypatch):
 
 
 def test_rerun_requires_query(client, monkeypatch):
+    # LLM-конфиг обязателен: clients-only guard (503) стоит ДО валидации query.
     monkeypatch.setattr("xskill.config.get_config",
-                        lambda: {"skill_opt": {"rerun_enabled": True}})
+                        lambda: {"skill_opt": {"rerun_enabled": True},
+                                 "llm": {"base_url": "http://fake.test/v1",
+                                         "model": "m", "api_key": "k"}})
     r = client.post("/api/v1/dashboard/skill/log-analyzer/trigger/rerun",
                     json={})
     assert r.status_code == 400
 
 
-def test_rerun_happy_path(client, monkeypatch):
+def test_rerun_clients_only_503(client, monkeypatch):
+    # Фиксация поведения коммита 53407cd: сервер без llm.base_url (clients-only)
+    # серверный rerun-probe не выполняет — desc_opt живёт на клиентах.
     monkeypatch.setattr("xskill.config.get_config",
                         lambda: {"skill_opt": {"rerun_enabled": True}})
+    r = client.post("/api/v1/dashboard/skill/log-analyzer/trigger/rerun",
+                    json={"query": "parse the error log"})
+    assert r.status_code == 503
+
+
+def test_rerun_ai_on_clients_503(client, monkeypatch):
+    # ai_on_clients=true + ai_fallback=false → серверный probe выключен даже
+    # при заданной llm-секции (server_llm_enabled=False).
+    monkeypatch.setattr("xskill.config.get_config",
+                        lambda: {"skill_opt": {"rerun_enabled": True},
+                                 "ai_on_clients": True,
+                                 "llm": {"base_url": "http://fake.test/v1"}})
+    r = client.post("/api/v1/dashboard/skill/log-analyzer/trigger/rerun",
+                    json={"query": "parse the error log"})
+    assert r.status_code == 503
+
+
+def test_rerun_happy_path(client, monkeypatch):
+    monkeypatch.setattr("xskill.config.get_config",
+                        lambda: {"skill_opt": {"rerun_enabled": True},
+                                 "llm": {"base_url": "http://fake.test/v1",
+                                         "model": "m", "api_key": "k"}})
     monkeypatch.setattr(
         "xskill.skill.trigger_probe.rerun_probe_case",
         lambda root, name, query, *, config: {
@@ -110,6 +137,7 @@ def test_rerun_happy_path(client, monkeypatch):
                     json={"query": "parse the error log"})
     assert r.status_code == 200
     assert r.json()["did_trigger"] is True
+
 
 
 def test_trigger_invalid_skill_name_blocked(client):

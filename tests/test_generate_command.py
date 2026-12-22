@@ -598,7 +598,9 @@ def test_generate_jobs_submit_to_edit_pool(tmp_path, monkeypatch):
         fake_run,
     )
     watcher = DirectoryWatcher(
-        llm=None, embed_client=None, config={},
+        # Плейсхолдер: clients-only guard в _submit_generate_jobs проверяет
+        # лишь истинность llm; исполнение задачи мокается (fake_run).
+        llm=object(), embed_client=None, config={},
         skill_dir=skill_dir, poll_interval=1,
         logs_dir=logs, xskill_home=tmp_path, home_root=tmp_path,
         pool_config={
