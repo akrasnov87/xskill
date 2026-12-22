@@ -1,6 +1,6 @@
-> 🌐 Перевод с китайского (оригинал: [../northbound-api.md](../northbound-api.md)).机器翻译可能不完美; при расхождениях верьте оригиналу.
+> 🌐 Перевод с китайского (оригинал: [../northbound-api.md](../northbound-api.md)). Машинный перевод может быть неточным; при расхождениях верьте оригиналу.
 
-# Документация северного (北向/northbound) интерфейса xskill / Northbound API
+# Документация северного (northbound) интерфейса xskill
 
 > Этот документ описывает RESTful HTTP-интерфейсы, которые xskill server
 > (`xskill serve` / `xskill serve --server`) открывает наружу, для «северных» (external)
