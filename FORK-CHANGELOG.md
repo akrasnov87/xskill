@@ -791,9 +791,10 @@ Dogfood (21.12): сервер и локальный клиент переуст�
   references» в index.html и пересборки Tailwind (BUILD.md).
 - `index.html`: maintenance-комментарий над секцией «Загрузка» — куда идти
   при правке файла.
-- Настоящий эндпоинт `https://litellm.mobwal.com/v1` заменён на пример
-  `https://litellm.example.com/v1` (с пометкой «эндпоинт выдаёт
-  администратор») в: `README.md`, разделе «Загрузка» дашборда,
+- Настоящий эндпоинт LiteLLM заменён на пример
+  `https://litellm.example.com/v1` (реальный адрес убран из публичных
+  файлов; с пометкой «эндпоинт выдаёт администратор») в: `README.md`,
+  разделе «Загрузка» дашборда,
   `docs/dev-plan/client-side-all-ai-design.md` (2 места),
   `docs/dev-plan/client-side-split-design.md` — чтобы реальный адрес не
   попадал в публичный GitHub-репозиторий. egg-info не отслеживается git —
