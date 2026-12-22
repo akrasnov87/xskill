@@ -914,6 +914,15 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 - Проверка: `PYTHONPATH=src pytest tests/ -q --ignore=tests/live
   --ignore=tests/docker_e2e --ignore=tests/stress --ignore=tests/bdd` —
   3322 passed, 13 skipped.
+- Выкладка в прод (2026-12-22): сервер dev-ws-v-08 → 0.7.33
+  (`llm=off (clients-only) embed=ok`, старый wheel 0.7.32 из `~/.xskill/whls`
+  удалён), локальный клиент → 0.7.33 (`xskill-connect` перезапущен, в логе
+  `activity-reporter: запущен (interval=10s)`). Сквозная проверка: на сервере
+  появился `client_activity.db` с живой записью клиента (age 3–8 c), а
+  `pipeline_live(None)` отдаёт дашборду `client: "a-krasnov", offline: false,
+  split: {enabled: true, workers: 2}` — карточка и агрегат-пузырёк на
+  «Конвейере» работают. Остальные клиенты ПК команды обновятся автоматически
+  (server_version 0.7.33 > текущих → скачают wheel → рестарт, ≤1 ч).
 - Статус: наш патч.
 
 ---
