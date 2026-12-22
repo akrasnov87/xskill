@@ -48,7 +48,7 @@ class _FakeHttp:
 
 
 def _job():
-    return {"job_id": "g1", "user_id": "a-krasnov",
+    return {"job_id": "g1", "user_id": "alice",
             "instruction": "сделай навык", "preferred_names": [],
             "skills": {"existing-skill": {"SKILL.md": "---\nname: existing-skill\ndescription: d\n---\n# x\n"}}}
 

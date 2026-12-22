@@ -52,7 +52,7 @@ def _setup(tmp_path):
     logs_dir = tmp_path / "logs"
     logs_dir.mkdir()
     job = GJ.create_job(
-        client_id="cid-own", user_id="a-krasnov",
+        client_id="cid-own", user_id="alice",
         instruction="сделай навык про деплой", preferred_names=[],
         logs_dir=logs_dir)
     GJ.enqueue_generate_job(job, logs_dir=logs_dir)

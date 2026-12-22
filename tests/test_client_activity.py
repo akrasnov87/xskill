@@ -291,7 +291,7 @@ HDRS = {"X-Xskill-Token": "secret-token"}
 class TestClientActivityEndpoint:
     def test_ok_and_row_stored(self, tmp_path, monkeypatch):
         c, reg = _make_api(tmp_path, monkeypatch)
-        cid = reg.register(user_name="a-krasnov", hostname="h")
+        cid = reg.register(user_name="alice", hostname="h")
         r = c.post("/api/v1/team/client-activity",
                    headers={**HDRS, "X-Xskill-Client": cid},
                    json={"ts": 1.0,
@@ -343,7 +343,7 @@ def _status_payload(tmp_path, *, running=True):
 def test_client_activity_snapshot_online_offline(tmp_path, monkeypatch):
     from xskill.dashboard import pipeline_live as PL
     reg = ClientRegistry(tmp_path / "clients.db")
-    cid1 = reg.register(user_name="a-krasnov", hostname="h1")
+    cid1 = reg.register(user_name="alice", hostname="h1")
     cid2 = reg.register(user_name="bob", hostname="h2")
     now = time.time()
     monkeypatch.setattr(CA, "list_activity", lambda limit=200, **kw: [
@@ -357,7 +357,7 @@ def test_client_activity_snapshot_online_offline(tmp_path, monkeypatch):
     snap = PL.client_activity_snapshot()
     assert snap["offline_after"] == PL.CLIENT_ACTIVITY_OFFLINE_AFTER
     by_id = {c["client_id"]: c for c in snap["clients"]}
-    assert by_id[cid1]["client"] == "a-krasnov"
+    assert by_id[cid1]["client"] == "alice"
     assert by_id[cid1]["offline"] is False
     assert by_id[cid1]["age"] <= 10
     assert by_id[cid2]["client"] == "bob"

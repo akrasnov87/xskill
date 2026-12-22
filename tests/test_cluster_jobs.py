@@ -39,7 +39,7 @@ def _make_baby_skill(skill_dir: Path, name: str = "fix-foo") -> Path:
 
 
 def _make_atoms(tmp_path: Path, traj_root: Path | None = None,
-                client: str = "a-krasnov"):
+                client: str = "alice"):
     root = traj_root or (tmp_path / "team_traj")
     sessions = root / "clients" / client / "sessions"
     sessions.mkdir(parents=True, exist_ok=True)
@@ -309,11 +309,11 @@ def test_cluster_jobs_snapshot_for_dashboard(monkeypatch):
     ])
     monkeypatch.setattr(
         "xskill.team.server.client_registry.ClientRegistry.list",
-        lambda self: [{"client_id": "c-worker", "user_name": "a-krasnov"}])
+        lambda self: [{"client_id": "c-worker", "user_name": "alice"}])
     snap = PL.cluster_jobs_snapshot()
-    assert snap["active"][0]["client"] == "a-krasnov"
+    assert snap["active"][0]["client"] == "alice"
     assert snap["active"][0]["atoms_count"] == 3
-    assert snap["by_client_completed"] == {"a-krasnov": 1}
+    assert snap["by_client_completed"] == {"alice": 1}
 
 
 def test_api_desc_opt_catalog(api_client, monkeypatch):

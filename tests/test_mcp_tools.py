@@ -282,7 +282,7 @@ def test_traj_cards_limits_and_ids(fake_team):
 
 def test_traj_read_renders_payload(fake_team):
     fake_team.trajectories_read_result = {"ok": True, "data": {"result": {
-        "kind": "traj", "traj_id": "traj_x", "user": "a-krasnov",
+        "kind": "traj", "traj_id": "traj_x", "user": "alice",
         "offset_start": 10, "offset_end": 20, "total_start": 1, "total_end": 500,
         "total_lines": 499, "truncated": True, "text": "строка\n"},
         "meta": {}}}
