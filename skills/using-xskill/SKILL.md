@@ -1,64 +1,85 @@
 ---
 name: using-xskill
-description: Use when installing, configuring, or operating xskill (the `xskill` CLI / `pip install xskill`) — starting the daemon, registering trajectory dirs, joining a team server, understanding how trajectories become Skills, or rebuilding/re-distilling the skill library after a model change.
+description: "Применять при установке, настройке или эксплуатации xskill (форк: установка из main-ветки или wheel'а из раздела «Загрузка» дашборда; CLI `xskill`) — запуск демона, регистрация каталогов траекторий, подключение к team server, понимание того, как траектории превращаются в скиллы, rebuild/пере-дистилляция библиотеки после смены модели, подключение OpenCode через MCP и избирательная реклама навыков."
 ---
 
-# Using xskill
+# Использование xskill
 
-## Overview
+## Обзор
 
-xskill distills reusable **Skills** (`SKILL.md` folders) out of the real execution
-trajectories of coding agents (Claude Code, Codex, OpenCode, Cursor, …). A background
-daemon watches each agent's session logs, slices them into single-intent **atoms**,
-clusters atoms into skills, and writes/versions each skill in its own git folder. New
-skill versions only replace old ones when real traffic shows they serve users better
-(canary A/B by UX score) — not by an LLM grading itself.
+xskill дистиллирует переиспользуемые **скиллы** (каталоги `SKILL.md`) из реальных
+траекторий выполнения coding-агентов (Claude Code, Codex, OpenCode, Cursor, …).
+Фоновый демон наблюдает за логами сессий каждого агента, режет их на **атомы**
+(кусочки с единственным намерением), кластеризует атомы в скиллы и пишет/версионирует
+каждый скилл в собственном git-каталоге. Новые версии скиллов заменяют старые только
+тогда, когда реальный трафик показывает, что они обслуживают пользователей лучше
+(canary A/B по UX-оценкам) — а не по оценке LLM самой себя.
 
-**Core mental model:** raw trajectory → atoms → candidate routing → SKILL.md → canary
-A/B → installed into every agent's skill dir. You operate the daemon; the daemon does
-the distilling.
+**Базовая модель:** сырая траектория → атомы → маршрутизация кандидатов → SKILL.md →
+canary A/B → установка в каталог скиллов каждого агента. Ты управляешь демоном;
+дистилляцию делает демон.
 
-## When to Use
+**Отличие форка (clients-only):** тяжёлые LLM-стадии (split, cluster, edit, generate,
+desc_opt) выполняются **на ПК клиентов** личными LiteLLM-ключами из
+`~/.xskill/client.yaml`; team server — координатор **без LLM-ключей** (очереди, lease,
+валидация результата, git, canary, рекомендации; эмбеддинги — локальный Ollama на
+сервере). OpenCode дополнительно получает MCP-сервер `xskill mcp --stdio` — навыки
+библиотеки и память команды как инструменты агента.
 
-- Installing xskill or filling in `~/.xskill/config.yaml` (LLM + embedding endpoints)
-- Starting/keeping the daemon running (`xskill serve`), or backfilling old trajectories
-- Joining or hosting a team server (`xskill serve --server` / `xskill connect`)
-- Understanding the agent pipeline, atoms, canary/UX scoring, or deployment modes
-- **Re-distilling the whole skill library** (e.g. after switching to a stronger model)
+## Когда применять
 
-## Quick Reference
+- Установка xskill или заполнение `~/.xskill/config.yaml` (эндпоинты LLM + эмбеддингов)
+  в standalone-режиме;
+- Запуск/поддержание демона (`xskill serve`), добор старых траекторий;
+- Подключение к team server или разворачивание своего (`xskill serve --server` /
+  `xskill connect`);
+- Понимание конвейера агентов, атомов, canary/UX-оценок или режимов развёртывания;
+- **Пере-дистилляция всей библиотеки скиллов** (например после перехода на более
+  сильную модель);
+- Подключение OpenCode: MCP-сервер и избирательная реклама навыков (`permissions`).
 
-| Command | What it does |
-|---------|--------------|
-| `pip install xskill` | Install (Python 3.9+) |
-| `xskill serve` | Standalone daemon: FastAPI + watcher; first run writes `~/.xskill/config.yaml` then exits |
-| `xskill serve --server` | Team server: owns all LLM calls + git; prints a join token |
-| `xskill connect <host:port> --token <t>` | Join a team server as a thin client |
-| `xskill registry add <path>` | Backfill / watch an extra trajectory directory |
-| `xskill traj search <query>` / `xskill search <query>` | Search trajectories or skills |
-| `xskill read <path> --eco <eco>` | Batch-ingest db trajectories (ngagent/opencode) |
-| `xskill rebuild [--force]` | Re-distill from existing raw trajectories (see reference) |
-| `xskill stats` | Token usage & estimated cost |
+## Краткая справка
 
-The daemon is the engine: most commands only change state in the DB; nothing is
-distilled unless `xskill serve` (or the team server) is running.
+| Команда | Что делает |
+|---------|------------|
+| установка из форка | `pip install "git+https://github.com/akrasnov87/xskill.git@main"` (с `SETUPTOOLS_SCM_PRETEND_VERSION`) или wheel из раздела «Загрузка» дашборда |
+| `xskill serve` | Standalone-демон: FastAPI + watcher; первый запуск пишет `~/.xskill/config.yaml` и завершается |
+| `xskill serve --server` | Team server — координатор **без LLM-ключей**; печатает join token |
+| `xskill connect <host:port> --token <t> --name <id>` | Подключение клиента: сбор сессий и ИИ-стадии — на этом ПК (`client.yaml`) |
+| `xskill registry add <path>` | Добрать/наблюдать дополнительный каталог траекторий |
+| `xskill traj search <query>` / `xskill search <query>` | Поиск по траекториям или скиллам |
+| `xskill read <path> --eco <eco>` | Пакетный приём db-траекторий (ngagent/opencode) |
+| `xskill rebuild [--force]` | Пере-дистилляция из уже собранных траекторий (см. reference) |
+| `xskill stats` | Расход токенов и оценка стоимости |
+| `xskill privacy status\|allow\|deny\|mode` | Приватность загрузки сессий |
+| `xskill mcp --stdio` | MCP-сервер для OpenCode: навыки и память команды как инструменты (read-only) |
 
-## Progressive Disclosure — read on demand
+Демон — это двигатель: большинство команд лишь меняют состояние в БД; ничего не
+дистиллируется, пока не запущен `xskill serve` (или team server/клиентские воркеры).
 
-- **Install & configure** (config.yaml fields, per-agent collect/install paths, team
-  client setup): `references/installation.md`
-- **How it works** (TaskAgent → TaskClusterAgent → SkillEditAgent, atoms, canary/UX
-  scoring, standalone vs team mode): `references/mechanisms.md`
-- **Rebuild the skill library** (a ready-to-run prompt that walks a model through
-  re-distilling correctly): `references/rebuilding-skill-library.md`
+## Прогрессивное раскрытие — читать по требованию
 
-## Common Mistakes
+- **Установка и настройка** (поля config.yaml, пути сбора/установки по агентам,
+  команда client.yaml, подключение OpenCode): `references/installation.md`
+- **Как это работает** (TaskAgent → TaskClusterAgent → SkillEditAgent, атомы,
+  canary/UX-оценки, standalone против team-режима форка): `references/mechanisms.md`
+- **Rebuild библиотеки скиллов** (готовый промпт, который ведёт модель через
+  корректную пере-дистилляцию): `references/rebuilding-skill-library.md`
 
-- **Running `rebuild` with no daemon up.** `rebuild` only resets DB state; the watcher
-  in `serve` does the actual re-split/re-cluster every 30s. No daemon = nothing happens.
-- **Deleting raw `~/.xskill/*_sessions/*.md`.** Those are the *input* to distillation —
-  delete them and you can no longer rebuild.
-- **Expecting DeepSeek to do embeddings.** DeepSeek has no embedding endpoint; point the
-  `embedding:` block at DashScope / OpenAI / Ollama.
-- **Putting tokens in public places.** Team join tokens must never land in a public repo
-  or chat log.
+## Частые ошибки
+
+- **Запуск `rebuild` без работающего демона.** `rebuild` лишь сбрасывает состояние БД;
+  фактический re-split/re-cluster делает watcher в `serve` каждые 30 с. Нет демона —
+  ничего не происходит.
+- **Удаление сырых `~/.xskill/*_sessions/*.md`.** Это *вход* дистилляции — удалишь,
+  и rebuild станет невозможен.
+- **Ожидание эмбеддингов от DeepSeek.** У DeepSeek нет embedding-эндпоинта; направляй
+  блок `embedding:` на DashScope / OpenAI / Ollama.
+- **Токены в публичных местах.** Join token команды никогда не должен попадать в
+  публичный репозиторий или логи чата.
+- **Установка с PyPI в ожидании патчей форка.** `pip install xskill` — сток без
+  поддержки OpenCode v2, русского CLI, client-side all-AI и MCP. Ставь из main-ветки
+  форка или wheel'ом из раздела «Загрузка».
+- **Ожидание серверных LLM-стадий в team-режиме.** В clients-only LLM-стадии идут на
+  ПК клиента (`client.yaml`); без него атомы клиента не обрабатываются, а сервер
+  LLM-ключей не имеет.

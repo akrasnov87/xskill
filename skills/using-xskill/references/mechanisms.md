@@ -1,72 +1,88 @@
-# xskill — How It Works
+# xskill — как это работает
 
-## The distillation pipeline
+## Конвейер дистилляции
 
-The watcher in `xskill serve` scans every registered coding-agent dir **every 30s**. New
-trajectories (or appended deltas) flow through three agents in order:
+Watcher в `xskill serve` сканирует каждый зарегистрированный каталог coding-агента
+**каждые 30 с**. Новые траектории (или добавленные дельты) проходят через трёх агентов
+по порядку:
 
 ```
-raw trajectory (.md)
-   └─ TaskAgent          → splits into AtomTasks (single-intent slices)
-        └─ TaskClusterAgent (one per atom)
-                          → routes the atom into an existing skill's .candidates.yml,
-                            or creates a new baby skill folder
-              └─ SkillEditAgent (fires when a skill's candidates weightscore ≥ 10)
-                          → writes/updates SKILL.md + aux files, git-commits the version
+сырая траектория (.md)
+   └─ TaskAgent          → режет на AtomTask (кусочки с единственным намерением)
+        └─ TaskClusterAgent (один вызов на атом)
+                          → добавляет атом в .candidates.yml выбранного скилла
+                            или создаёт новый baby-каталог скилла
+              └─ SkillEditAgent (срабатывает при weightscore кандидатов ≥ 10)
+                          → пишет/обновляет SKILL.md + доп. файлы, git-коммит версии
 ```
+
+**Отличие форка (team/clients-only):** эти стадии выполняются **на ПК клиентов** —
+`team/client/splitter.py` (split), `cluster_worker.py`, `edit_worker.py`,
+`generate_worker.py` забирают задачи с сервера по lease и вызывают LLM личными
+ключами из `client.yaml`. Сервер запускает только координаторную часть: очереди,
+lease, валидацию недоверенного результата, git-коммиты, canary и рекомендации.
 
 ### TaskAgent
-Reads a trajectory and agentically splits it into **AtomTask**s at semantic boundaries
-(topic change, task completion, intent shift). Atoms — not whole trajectories — are the
-minimal unit of skill construction.
 
-Output: `~/.xskill/<eco>_sessions/<traj_id>/tasks/atom_<traj_id>_NNNN.json`. Key fields:
-`intent`, `summary`, `tags`, `used_skills`, `ux_score`, `offset_start/end`,
-`pre_atom_id`/`post_atom_id` (linked-list neighbors).
+Читает траекторию и агентно режет её на **AtomTask** по семантическим границам
+(смена темы, завершение задачи, смена намерения). Атомы — а не целые траектории —
+минимальная единица построения скиллов.
 
-### TaskClusterAgent (one invocation per atom)
-Sees the full skill catalog (name + truncated description, like Claude Code's listing) as
-routing context, then either appends the atom to a chosen skill's `.candidates.yml` (with
-a `weightscore` 0–10) or calls `new_skill_folder` to start a new **baby** skill. It may
-also rename a baby skill or move an atom to a better-fitting skill.
+Результат: `~/.xskill/<eco>_sessions/<traj_id>/tasks/atom_<traj_id>_NNNN.json`.
+Ключевые поля: `intent`, `summary`, `tags`, `used_skills`, `ux_score`,
+`offset_start/end`, `pre_atom_id`/`post_atom_id` (соседи связного списка).
+
+### TaskClusterAgent (один вызов на атом)
+
+Видит полный каталог скиллов (имя + усечённое описание, как листинг Claude Code) как
+контекст маршрутизации, затем либо добавляет атом в `.candidates.yml` выбранного
+скилла (с `weightscore` 0–10), либо вызывает `new_skill_folder`, чтобы начать новый
+**baby**-скилл. Может также переименовать baby-скилл или перенести атом в более
+подходящий скилл.
 
 ### SkillEditAgent
-Fires when a skill's accumulated `.candidates.yml` weightscore reaches the threshold
-(default 10). It reads the atoms (and optionally the raw trajectory), writes `SKILL.md`
-plus any scripts/references, then commits one of:
 
-- **baby branch** → `commit_baby_to_main()` — the first public version
-- **main branch** → `commit_to_staging()` — a grey candidate for canary comparison
+Срабатывает, когда накопленный `.candidates.yml` скилла достигает порога weightscore
+(по умолчанию 10). Читает атомы (опционально сырую траекторию), пишет `SKILL.md` и
+любые скрипты/references, затем коммитит одно из:
 
-Guards: no `staging` branch already exists, weightscore ≥ threshold, and (if on `main`)
-at least one real `side=main` UX score exists (proves main is actually in use).
+- **ветка baby** → `commit_baby_to_main()` — первая публичная версия;
+- **ветка main** → `commit_to_staging()` — серый кандидат для сравнения в canary.
 
-## Canary (grey-test) & UX scoring
+Защиты: нет уже существующей ветки `staging`, weightscore ≥ порога и (если на `main`)
+есть хотя бы одна реальная UX-оценка `side=main` (доказывает, что main действительно
+используется).
 
-New skill versions don't win by fiat — they win on real traffic. A version lives on a
-git branch; a fraction of traffic is routed to `staging` and compared to `main` by
-**UX score** (an LLM-as-judge scores each served atom 1–10).
+## Canary (серый тест) и UX-оценки
 
-- **Standalone:** time-window bucketing. `pick_side(window_id, skill_name, probability)`
-  with `window_id = now // rotate_interval` (default 300s), probability 0.2. Staging is
-  materialized into a `.canary/` subdir. After `min_samples` (default 5) per side:
-  `staging_avg ≥ main_avg` → promote, else discard. Staging max hold 14 days.
-- **Team:** per-client deterministic routing. `pick_side(client_id, skill_name, prob)` —
-  the same client always gets the same side for a skill. The server decides each client's
-  side at manifest time, so there is no time-window rotation and no `_reconcile_skill_sides`.
+Новые версии скиллов побеждают не решением, а реальным трафиком. Версия живёт в git-
+ветке; доля трафика направляется в `staging` и сравнивается с `main` по **UX-оценке**
+(LLM-as-judge выставляет каждому обслуженному атому 1–10).
 
-UX attribution reads a `xskill:skill=X side=Y sha=Z` header from the trajectory so each
-score is credited to the exact version that served it.
+- **Standalone:** бакетирование временными окнами. `pick_side(window_id, skill_name,
+  probability)` при `window_id = now // rotate_interval` (по умолчанию 300 с),
+  вероятность 0.2. Staging материализуется в подкаталог `.canary/`. После
+  `min_samples` (по умолчанию 5) на сторону: `staging_avg ≥ main_avg` → promote,
+  иначе discard. Максимальное удержание staging — 14 дней.
+- **Team:** детерминированная маршрутизация по клиенту. `pick_side(client_id,
+  skill_name, prob)` — один и тот же клиент всегда получает ту же сторону скилла.
+  Сервер решает сторону каждого клиента при сборке manifest, поэтому временных окон
+  и `_reconcile_skill_sides` здесь нет.
 
-## Deployment modes
+UX-атрибуция читает заголовок `xskill:skill=X side=Y sha=Z` из траектории, чтобы
+каждая оценка засчитывалась точной версии, которая её обслужила.
 
-| | Standalone | Team |
+## Режимы развёртывания
+
+| | Standalone | Team (форк) |
 |---|---|---|
-| Start | `xskill serve` | server `xskill serve --server`, client `xskill connect` |
-| LLM calls | local machine | **server only** (clients make none) |
-| Git authority | local | server owns `main`; clients limited to `user-staging/<id>` |
-| Canary routing | time-window | per-client deterministic |
-| Skill install | symlink/copy into local agent dirs | server ships git bundles → client applies → installs |
+| Запуск | `xskill serve` | сервер `xskill serve --server`, клиент `xskill connect` |
+| LLM-вызовы | локальная машина | **на клиентах** (личные ключи, `client.yaml`); сервер — без LLM |
+| Git-авторитет | локально | сервер владеет `main`; клиенты ограничены `user-staging/<id>` |
+| Маршрутизация canary | временные окна | детерминированная по клиенту |
+| Установка скиллов | symlink/copy в каталоги агентов | сервер отдаёт git bundles → клиент применяет → устанавливает |
 
-Team config lives under `team:` and `canary:` in `config.yaml` (server host/port/token,
-upload/sync intervals, canary probability/min_samples/max_days_hold).
+Конфигурация team — секции `team:` и `canary:` в `config.yaml` сервера (host/port/
+token, интервалы загрузки/синка, вероятность canary/min_samples/max_days_hold).
+Конфигурация клиента — `~/.xskill/client.yaml` (LLM-ключ, воркеры, лимиты,
+`active_window`).
