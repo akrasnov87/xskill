@@ -736,13 +736,17 @@
          FORK-CHANGELOG.md). Полное правило — AGENTS.md в корне репозитория.
          Внешние href в этом файле запрещены (zero external references):
          URL проставляет app.js (EXT_LINKS), wheel — _fix() + роут
-         /api/v1/dashboard/download/wheel. -->
+         /api/v1/dashboard/download/wheel. Внутренние адреса в репозитории
+         не захардкожены (политика безопасности): адрес сервера — токен
+         __XSKILL_SERVER_HOST__, роутер подставляет его из Host-заголовка
+         запроса (nginx сохраняет $host); база wiki — __XSKILL_WIKI_BASE__
+         в app.js из dashboard.docs_wiki_base config.yaml сервера. -->
     <div class="sec-page" id="pg-download">
 
       <div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5">
         <h2 class="font-semibold text-sm">Установка и настройка клиента xskill</h2>
         <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">Клиент собирает сессии ваших агентов (OpenCode, Claude Code, Codex, Cursor), обезличивает их и загружает на team server; устанавливает скиллы в агентов; выполняет ИИ-обработку на вашем ПК (режим clients-only — на сервере нет LLM-ключей).</p>
-        <p class="mt-1 text-[11px] text-slate-400">Требования: Python 3.9+ (Linux / Windows), сетевая доступность dev-ws-v-08:80 (nginx, префикс /xskill).</p>
+        <p class="mt-1 text-[11px] text-slate-400">Требования: Python 3.9+ (Linux / Windows), сетевая доступность __XSKILL_SERVER_HOST__ (nginx, порт 80, префикс /xskill).</p>
         <p class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300">Полные инструкции: <a href="#" data-extlink="wiki_lib" class="text-teal-600 dark:text-teal-300 hover:underline">Библиотека скилов</a> (концепция, архитектура, Windows) · <a href="#" data-extlink="wiki_client" class="text-teal-600 dark:text-teal-300 hover:underline">Клиент</a> (пошаговая настройка) · <a href="#" data-extlink="github" class="text-teal-600 dark:text-teal-300 hover:underline">GitHub форк</a></p>
         <div class="mt-3 flex flex-wrap items-center gap-2.5">
           <a href="#" id="dl-wheel" class="inline-flex items-center gap-2 rounded-lg bg-teal-600 hover:bg-teal-700 px-4 py-2 text-sm font-medium text-white">Скачать wheel</a>
@@ -760,7 +764,7 @@
 ~/venvs/xskill/bin/pip install --force-reinstall --no-deps \
     ~/Downloads/xskill-*-py3-none-any.whl</pre>
           <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>2.</b> Подключение к серверу команды (<span class="font-mono">--name</span> обязателен — под именем учитываются вклад и рекомендации):</div>
-          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">~/venvs/xskill/bin/xskill connect dev-ws-v-08.compulink.local/xskill \
+          <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">~/venvs/xskill/bin/xskill connect __XSKILL_SERVER_HOST__/xskill \
     --token &lt;join-token&gt; --name &lt;ваше-имя&gt;</pre>
           <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>3.</b> Фоновая служба (systemd --user). Файл <span class="font-mono">~/.config/systemd/user/xskill-connect.service</span>:</div>
           <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">[Unit]
@@ -793,7 +797,7 @@ journalctl --user -u xskill-connect.service -n 20 --no-pager
     "$env:USERPROFILE\Downloads\xskill-&lt;версия&gt;-py3-none-any.whl"</pre>
           <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>3.</b> Подключение (на Windows <span class="font-mono">connect</span> сам ставится задачей планировщика: автозапуск при входе, перезапуск при падении):</div>
           <pre class="mt-2 font-mono text-[12.5px] leading-relaxed bg-slate-50 dark:bg-slate-800 rounded-lg p-4 overflow-x-auto whitespace-pre-wrap">&amp; $env:USERPROFILE\venvs\xskill\Scripts\xskill.exe connect `
-    dev-ws-v-08.compulink.local/xskill `
+    __XSKILL_SERVER_HOST__/xskill `
     --token &lt;join-token&gt; --name &lt;ваше-имя&gt;</pre>
           <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>4.</b> Обязательный Windows-патч: скрипт <span class="font-mono">xskill-windows-patch.ps1</span> — вложение на странице wiki «Библиотека скилов»; выполнить после каждой установки и каждого обновления.</div>
           <div class="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"><b>5.</b> Проверка: <span class="font-mono">xskill status</span>. Приватность и client.yaml — по аналогии с Linux (файл <span class="font-mono">%USERPROFILE%\.xskill\client.yaml</span>).</div>
@@ -880,7 +884,7 @@ xskill --version &amp;&amp; xskill status</pre>
         </div>
       </div>
 
-      <p class="mt-4 text-[11px] text-slate-400">Вопросы и поддержка: a-krasnov · Дашборд: <span class="font-mono">dev-ws-v-08.compulink.local/xskill</span></p>
+      <p class="mt-4 text-[11px] text-slate-400">Вопросы и поддержка: через GitHub issues репозитория форка.</p>
     </div>
 
   </main>

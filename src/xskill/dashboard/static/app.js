@@ -3869,14 +3869,22 @@ document.addEventListener('click', e => {
 // они не делают. Wheel-кнопка использует _fix() — тот же префикс развёртывания,
 // что и у fetch (например /xskill за nginx).
 const EXT_LINKS = {
-  wiki_lib: 'http://wiki.compulink.local:8090/pages/viewpage.action?pageId=62696762',
-  wiki_client: 'http://wiki.compulink.local:8090/pages/viewpage.action?pageId=62697122',
+  // __XSKILL_WIKI_BASE__ подставляется роутером при раздаче /app.js: JSON-строка
+  // из dashboard.docs_wiki_base config.yaml сервера ('' — если не задан, ссылки
+  // деградируют в подсказку). Внутренние адреса wiki в репозитории не
+  // захардкожены (политика безопасности).
+  wiki_lib: __XSKILL_WIKI_BASE__ ? __XSKILL_WIKI_BASE__ + '/pages/viewpage.action?pageId=62696762' : null,
+  wiki_client: __XSKILL_WIKI_BASE__ ? __XSKILL_WIKI_BASE__ + '/pages/viewpage.action?pageId=62697122' : null,
   github: 'https://github.com/akrasnov87/xskill',
 };
 function initDownloadPage() {
   document.querySelectorAll('[data-extlink]').forEach((a) => {
     const url = EXT_LINKS[a.dataset.extlink];
-    if (!url) return;
+    if (!url) {
+      a.removeAttribute('href');
+      a.title = 'Адрес не настроен на сервере (dashboard.docs_wiki_base в config.yaml)';
+      return;
+    }
     a.href = url;
     a.target = '_blank';
     a.rel = 'noopener';

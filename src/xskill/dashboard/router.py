@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 from pathlib import Path
@@ -55,6 +56,42 @@ def _skill_dir_for(db_path: Optional[Path]) -> Path:
     return get_skill_dir()
 
 
+# ─── Runtime-инъекция адресных значений для страницы «Загрузка» ───────────────
+# В репозитории внутренних адресов нет (политика безопасности): адрес сервера
+# берётся из Host-заголовка запроса (nginx сохраняет $host), база wiki — из
+# необязательного dashboard.docs_wiki_base config.yaml. Значения строго
+# валидируются; при невалидном — явный плейсхолдер/пустая строка (никаких
+# «fallback-значений» из головы).
+_SERVER_HOST_TOKEN = "__XSKILL_SERVER_HOST__"
+_WIKI_BASE_TOKEN = "__XSKILL_WIKI_BASE__"
+_HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(?::\d{1,5})?$")
+_WIKI_BASE_RE = re.compile(r"^https?://[A-Za-z0-9.\-]+(?::\d+)?(?:/[^\s\"'<>]*)?$")
+
+
+def _request_host(request: Request) -> str:
+    """Host-заголовок запроса, санитизированный для вставки в HTML
+    (защита от host-header injection); '' если значение недопустимо."""
+    try:
+        h = (request.headers.get("host") or "").strip()
+    except Exception:  # pylint: disable=broad-exception-caught
+        return ""
+    if h and len(h) <= 253 and _HOST_RE.match(h):
+        return h
+    return ""
+
+
+def _docs_wiki_base() -> str:
+    """dashboard.docs_wiki_base из config.yaml (необязательный ключ);
+    санитизированный URL или '' если не задан/невалиден."""
+    try:
+        from xskill.config import get_config
+        section = (get_config() or {}).get("dashboard") or {}
+        v = str(section.get("docs_wiki_base") or "").strip().rstrip("/")
+    except Exception:  # pylint: disable=broad-exception-caught
+        return ""
+    return v if v and _WIKI_BASE_RE.match(v) else ""
+
+
 def build_dashboard_router(db_path: Optional[Path] = None, *,
                            default_harness: Optional[str] = None,
                            default_model: Optional[str] = None,
@@ -82,13 +119,17 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
                                unknown_model=default_model)
 
     @router.get("/", response_class=HTMLResponse)
-    def index() -> str:
-        return (_STATIC / "index.html").read_text(encoding="utf-8")
+    def index(request: Request) -> str:
+        text = (_STATIC / "index.html").read_text(encoding="utf-8")
+        host = _request_host(request)
+        return text.replace(_SERVER_HOST_TOKEN,
+                            html.escape(host) if host else "&lt;хост-дашборда&gt;")
 
     @router.get("/app.js")
     def appjs() -> Response:
-        return Response((_STATIC / "app.js").read_text(encoding="utf-8"),
-                        media_type="application/javascript")
+        text = (_STATIC / "app.js").read_text(encoding="utf-8")
+        text = text.replace(_WIKI_BASE_TOKEN, json.dumps(_docs_wiki_base()))
+        return Response(text, media_type="application/javascript")
 
     @router.get("/api/v1/dashboard/download/wheel")
     def download_wheel() -> Response:

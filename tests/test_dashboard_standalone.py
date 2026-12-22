@@ -330,3 +330,33 @@ def test_serve_builtin_mounts_sensitive_and_auth(tmp_path, monkeypatch):
     ).status_code == 422
     assert client.post("/api/v1/dashboard/login", json={}).status_code == 422
     assert client.post("/api/v1/dashboard/my/prefs", json={}).status_code == 401
+
+
+def test_download_page_runtime_injection(tmp_path, monkeypatch):
+    """«Загрузка» и /app.js не содержат внутренних адресов в репозитории:
+    токены подставляются при раздаче — адрес сервера из Host-заголовка
+    запроса, база wiki из dashboard.docs_wiki_base config.yaml."""
+    app = _build(tmp_path, serve_builtin=False)
+    client = TestClient(app)
+    html = client.get("/", headers={"Host": "dash.example.org"}).text
+    assert "__XSKILL_SERVER_HOST__" not in html
+    assert "connect dash.example.org/xskill" in html
+    # невалидный Host → плейсхолдер, значение не попадает в страницу
+    html_bad = client.get("/", headers={"Host": "bad/host"}).text
+    assert "&lt;хост-дашборда&gt;" in html_bad
+    assert "bad/host" not in html_bad
+    # база wiki не задана → пустая строка (ссылки деградируют в подсказку)
+    monkeypatch.setattr("xskill.config.get_config", lambda: {"dashboard": {}})
+    js = client.get("/app.js").text
+    assert "__XSKILL_WIKI_BASE__" not in js
+    assert 'wiki_lib: "" ?' in js
+    # база задана и валидна → URL для ссылок собирается
+    monkeypatch.setattr("xskill.config.get_config",
+                        lambda: {"dashboard": {"docs_wiki_base": "https://wiki.example.org/"}})
+    js = client.get("/app.js").text
+    assert '"https://wiki.example.org"' in js
+    # невалидная база (не http/https) → пустая строка (санитизация)
+    monkeypatch.setattr("xskill.config.get_config",
+                        lambda: {"dashboard": {"docs_wiki_base": 'javascript:alert("x")'}})
+    js = client.get("/app.js").text
+    assert 'wiki_lib: "" ?' in js
