@@ -1,70 +1,70 @@
-# Gemini CLI 接入面
+# Gemini CLI: поверхность интеграции
 
-> Google 的 `gemini-cli`（`@google/gemini-cli`）。本文档基于上游仓库源码 + 本机 `~/.gemini/` 实际状态。
+> `gemini-cli` от Google (`@google/gemini-cli`). Документ составлен по исходному коду вышестоящего репозитория + фактическому состоянию `~/.gemini/` на этой машине.
 >
-> 调研基线：gemini-cli `0.44.0-nightly.20260512`（`/home/user/learn/gemini-cli`）；本机数据 `~/.gemini/projects.json`、`~/.gemini/tmp/work/chats/session-2026-04-23T06-25-183b8d5f.jsonl` 等。
+> База исследования: gemini-cli `0.44.0-nightly.20260512` (`/home/user/learn/gemini-cli`); локальные данные — `~/.gemini/projects.json`, `~/.gemini/tmp/work/chats/session-2026-04-23T06-25-183b8d5f.jsonl` и т.д.
 
-## 1. 背景：与 CC 同构的 Skill 模型
+## 1. Контекст: модель skill, изоморфная CC
 
-Gemini CLI 的 Skill 与 Claude Code 高度同构 —— 都遵循 [agentskills.io](https://agentskills.io) 开放标准：
+Skill в Gemini CLI в высокой степени изоморфны Claude Code — оба следуют открытому стандарту [agentskills.io](https://agentskills.io):
 
-- 目录即 skill；
-- 头部 YAML frontmatter 必须有 `name` / `description`；
-- 启动时只把元数据注入 system prompt（progressive disclosure）；
-- 模型决定何时通过 `activate_skill` 工具把 body + 文件树拉进上下文；
-- 激活时会有 UI 同意提示，并把 skill 目录加入 agent 可读路径。
+- каталог = skill;
+- в шапке YAML frontmatter обязательны `name` / `description`;
+- при запуске в системный промпт внедряются только метаданные (progressive disclosure);
+- модель сама решает, когда инструментом `activate_skill` притащить body + дерево файлов в контекст;
+- при активации появляется UI-запрос согласия, а каталог skill добавляется в пути, доступные агенту для чтения.
 
-**xskill 写的 SKILL.md 字节级兼容**：实测 `packages/sdk/test-data/skills/pirate-skill/SKILL.md` 与 xskill 当前格式无差异。**不需要写新的 SKILL.md 生成器**。
+**SKILL.md, который пишет xskill, совместим на уровне байтов**: проверено — `packages/sdk/test-data/skills/pirate-skill/SKILL.md` не отличается от текущего формата xskill. **Писать новый генератор SKILL.md не нужно**.
 
-## 2. Skill 加载机制
+## 2. Механизм загрузки skill
 
-### 2.1 加载目录（4 个 tier）
+### 2.1 Каталог загрузки (4 tier'а)
 
-| Tier | 路径 | 说明 |
+| Tier | Путь | Описание |
 |---|---|---|
-| 1. Built-in | gemini-cli 安装目录内 | 自带 `skill-creator` 等 |
-| 2. Extension | gemini extension 内 | `gemini extensions install` 装入 |
-| 3. **User** | `~/.gemini/skills/<name>/` 或 `~/.agents/skills/<name>/` | 跨项目共享 |
-| 4. **Workspace** | `<cwd>/.gemini/skills/<name>/` 或 `<cwd>/.agents/skills/<name>/` | 跟 repo 走 |
+| 1. Built-in | внутри каталога установки gemini-cli | содержит `skill-creator` и другие |
+| 2. Extension | внутри gemini extension | устанавливаются через `gemini extensions install` |
+| 3. **User** | `~/.gemini/skills/<name>/` или `~/.agents/skills/<name>/` | общие между проектами |
+| 4. **Workspace** | `<cwd>/.gemini/skills/<name>/` или `<cwd>/.agents/skills/<name>/` | следуют за repo |
 
-证据：`packages/core/src/skills/skillManager.ts:60-99`、`packages/core/src/config/storage.ts:101-107`。
+Доказательство: `packages/core/src/skills/skillManager.ts:60-99`, `packages/core/src/config/storage.ts:101-107`.
 
-### 2.2 加载顺序
+### 2.2 Порядок загрузки
 
-低优先级 → 高优先级：**Built-in → Extension → User → Workspace**。同名 skill 高 tier 覆盖低 tier。
+От низкого приоритета к высокому: **Built-in → Extension → User → Workspace**. Одноимённый skill более старшего tier переопределяет младший.
 
-**同 tier 内** `.agents/skills` 比 `.gemini/skills` 优先级高（`skills.md:53-56`）。`.agents/skills` 是**跨厂商通用路径**，明确为 "interoperable across different AI tools"。
+**Внутри одного tier** `.agents/skills` имеет более высокий приоритет, чем `.gemini/skills` (`skills.md:53-56`). `.agents/skills` — это **универсальный межвендорный путь**, явно заявленный как «interoperable across different AI tools».
 
-### 2.3 Skill 阅读工具：`activate_skill`
+### 2.3 Инструмент чтения skill: `activate_skill`
 
-- 单参数 `name: enum`（只能取已发现的 skill 名）。
-- **Agent-only**："You cannot invoke this tool manually"（`docs/tools/activate-skill.md:23`）。
-- 行为：弹窗征求用户同意 → 注入 SKILL.md body 到对话历史 → 把 skill 目录加入文件读白名单 → 模型继续按 skill 指引执行。
+- Единственный параметр `name: enum` (может принимать только имя уже обнаруженного skill).
+- **Только для агента**: «You cannot invoke this tool manually» (`docs/tools/activate-skill.md:23`).
+- Поведение: всплывающее окно с запросом согласия пользователя → внедрение body SKILL.md в историю диалога → добавление каталога skill в белый список чтения файлов → модель продолжает выполнение по указаниям skill.
 
-对 xskill 的影响：和 CC 的 Skill 工具一样是黑盒。xskill 只管把目录放对位置，激活的事 gemini 自理。
+Влияние на xskill: как и инструмент Skill у CC, это чёрный ящик. xskill лишь размещает каталог в правильное место, активацией gemini занимается сам.
 
-### 2.4 管理命令
+### 2.4 Команды управления
 
 ```bash
 gemini skills list --all
 gemini skills install <git-url-or-path> [--consent] [--scope user|workspace]
 gemini skills uninstall <name> [--scope workspace]
-gemini skills link <path>          # 软连本地目录到 user skills
+gemini skills link <path>          # symbolic link локального каталога в user skills
 ```
 
-xskill 自己装 skill 时不必走 CLI，直接落文件即可（与 CC 同款 symlink 套路）。
+Когда xskill сам устанавливает skill, проходить через CLI не нужно — достаточно просто положить файлы (та же symlink-схема, что и у CC).
 
-## 3. Trajectory 摄取机制
+## 3. Механизм приёма trajectory
 
-### 3.1 轨迹路径（这是 xskill 接入的最关键发现）
+### 3.1 Пути траекторий (самое важное открытие для интеграции xskill)
 
 ```
 ~/.gemini/tmp/<slug>/chats/session-<timestamp>-<sid8>.jsonl
-~/.gemini/tmp/<slug>/.project_root          ← 内容是原始 cwd
-~/.gemini/projects.json                     ← 全局 slug ↔ cwd 注册表
+~/.gemini/tmp/<slug>/.project_root          ← внутри исходный cwd
+~/.gemini/projects.json                     ← глобальный реестр slug ↔ cwd
 ```
 
-**slug 取值**：`path.basename(projectPath)`（`packages/core/src/config/projectRegistry.ts:308`），冲突时附后缀。本机实测：
+**Значение slug**: `path.basename(projectPath)` (`packages/core/src/config/projectRegistry.ts:308`), при конфликте добавляется суффикс. Проверено на этой машине:
 
 ```
 $ cat ~/.gemini/projects.json
@@ -79,22 +79,22 @@ $ cat ~/.gemini/tmp/work/.project_root
 /home/user/work
 ```
 
-> **历史背景修正**：早期版本（hash-based）的 storage.ts 用 `sha256(projectRoot)` 做目录名（`paths.ts:318` `getProjectHash` 仍存在但被 `Storage.initialize()` 旁路），新版改为 slug + 注册表 + 每目录 `.project_root` marker（`storage.ts:154-244`），cwd 是**可逆推的**。本文档定稿口径以新版为准。
+> **Уточнение исторической справки**: в ранних версиях (hash-based) storage.ts каталог именовался через `sha256(projectRoot)` (`paths.ts:318`, `getProjectHash` всё ещё существует, но ободрён через `Storage.initialize()`); в новой версии используется slug + реестр + маркер `.project_root` в каждом каталоге (`storage.ts:154-244`), так что cwd **восстанавливается в обратном порядке**. Итоговая форма документа опирается на новую версию.
 
-### 3.2 反查 cwd 的两条路径（任选其一）
+### 3.2 Два пути обратного поиска cwd (на выбор)
 
-| 方式 | 路径 | 优劣 |
+| Способ | Путь | Плюсы и минусы |
 |---|---|---|
-| 中央注册表 | `~/.gemini/projects.json` | 一处全有；但需要小心读写锁 |
-| 每目录 marker | `~/.gemini/tmp/<slug>/.project_root` | 自描述，本机数据残缺时仍能恢复；推荐 |
+| Центральный реестр | `~/.gemini/projects.json` | всё в одном месте; но нужна аккуратность с блокировками чтения/записи |
+| Маркер в каждом каталоге | `~/.gemini/tmp/<slug>/.project_root` | самодокументируемость; работает даже при неполноте локальных данных; рекомендуется |
 
-xskill 接入推荐**读 marker**：摄取每个 trajectory 文件时，从其父目录的 `.project_root` 直接拿 cwd，不依赖全局文件。
+Для интеграции xskill рекомендуется **читать маркер**: при приёме каждого файла trajectory брать cwd напрямую из `.project_root` его родительского каталога, не завися от глобального файла.
 
-### 3.3 JSONL 格式
+### 3.3 Формат JSONL
 
-每行一条 JSON 对象。本机样本 `~/.gemini/tmp/work/chats/session-2026-04-23T06-25-183b8d5f.jsonl` 头几行：
+Каждая строка — JSON-объект. Начало локального образца `~/.gemini/tmp/work/chats/session-2026-04-23T06-25-183b8d5f.jsonl`:
 
-**Header**（首行，包一次 session 元数据）：
+**Header** (первая строка, один раз метаданные session):
 
 ```json
 {"sessionId":"183b8d5f-1383-4398-8172-a529d8c0ae2b",
@@ -104,16 +104,16 @@ xskill 接入推荐**读 marker**：摄取每个 trajectory 文件时，从其�
  "kind":"main"}
 ```
 
-注：`projectHash` 字段在新版仍写出，但目录名已经用 slug；保留 hash 是为了向后兼容。
+Примечание: поле `projectHash` в новой версии по-прежнему записывается, но имя каталога уже строится из slug; hash сохранён ради обратной совместимости.
 
-**User event**（`type: "user"`，`content` 是 `[{text}]` 数组）：
+**User event** (`type: "user"`, `content` — массив `[{text}]`):
 
 ```json
 {"id":"559be20e-...","timestamp":"...","type":"user",
- "content":[{"text":"如何安装playwright MCP？"}]}
+ "content":[{"text":"Как установить playwright MCP?"}]}
 ```
 
-**Gemini event**（`type: "gemini"`，`content` 是字符串，可能附 `thoughts[]` / `toolCalls[]` / `tokens`）：
+**Gemini event** (`type: "gemini"`, `content` — строка; могут присутствовать `thoughts[]` / `toolCalls[]` / `tokens`):
 
 ```json
 {"id":"8f1eb7bf-...","timestamp":"...","type":"gemini",
@@ -124,119 +124,127 @@ xskill 接入推荐**读 marker**：摄取每个 trajectory 文件时，从其�
  "toolCalls":[{"id":"grep_search_...","name":"grep_search","args":{...},"result":[...],"status":"success",...}]}
 ```
 
-**增量更新**（`$set` 行）：
+**Инкрементальное обновление** (строки `$set`):
 
 ```json
 {"$set":{"lastUpdated":"..."}}
 ```
 
-**同 id 二次写入**：模型先以"无 toolCall"形态落一条 `gemini` event，随后用**相同 `id`** 重写一条加上 `toolCalls`。摄取器要么后写覆盖前写，要么取 *最后一次* 出现的同 id 记录为准。
+**Повторная запись с тем же id**: модель сначала кладёт `gemini` event в форме «без toolCall», затем **с тем же `id`** перезаписывает его с добавлением `toolCalls`. Приёмщик должен либо позволять позднейшей записи переопределять раннюю, либо брать запись с данным id, встречающуюся *последней*.
 
-### 3.4 写入特性
+### 3.4 Характеристики записи
 
-同步 append（`chatRecordingService.ts:411`），每事件即刻落盘 → inotify 友好，可 tail。
+Синхронный append (`chatRecordingService.ts:411`), каждое событие сразу ложится на диск → дружелюбно к inotify, можно читать через tail.
 
-但 watcher 需要 **recursive**：根是 `~/.gemini/tmp/`，深度 = `tmp/<slug>/chats/<file>`。
+Но watcher'у нужен режим **recursive**: корень — `~/.gemini/tmp/`, глубина = `tmp/<slug>/chats/<file>`.
 
-### 3.5 与 CC trajectory 的关键差异
+### 3.5 Ключевые отличия от trajectory CC
 
-| 维度 | Claude Code | Gemini CLI |
+| Измерение | Claude Code | Gemini CLI |
 |---|---|---|
-| cwd 携带 | 每个 event 自带 `cwd` 字段 | event 内**没有** cwd；需从 `.project_root` 或 `projects.json` 反查 |
-| 目录扁平度 | `projects/<encoded-cwd>/<sid>.jsonl`（两层） | `tmp/<slug>/chats/<file>`（三层） |
-| 同 id 重写 | 罕见 | 常见（先无 toolCalls，再补 toolCalls） |
-| 增量 marker | 无 | `{"$set":...}` 行 |
-| event type | 富集（`user/assistant/attachment/permission-mode/...`） | 二元（`user/gemini`） + 少量元事件 |
+| Наличие cwd | каждое событие содержит поле `cwd` | внутри события cwd **нет**; нужно обходным образом искать через `.project_root` или `projects.json` |
+| Плоскость каталогов | `projects/<encoded-cwd>/<sid>.jsonl` (два уровня) | `tmp/<slug>/chats/<file>` (три уровня) |
+| Перезапись с тем же id | редко | часто (сначала без toolCalls, затем с toolCalls) |
+| Инкрементальный маркер | нет | строки вида `{"$set":...}` |
+| Типы событий | богатая номенклатура (`user/assistant/attachment/permission-mode/...`) | бинарная (`user/gemini`) + несколько метасобытий |
 
-## 4. xskill 接入设计
+## 4. Дизайн интеграции xskill
 
-### 4.1 整体改动（对称 CC）
+### 4.1 Общий объём изменений (симметрично CC)
 
 ```
 src/xskill/ecosystems.py
-  + KNOWN_ECOSYSTEMS 加 gemini_cli 条目
-  + install_to_gemini_cli(skill_path, target_root, side)        # 对称 install_to_claude_code
+  + в KNOWN_ECOSYSTEMS добавить запись gemini_cli
+  + install_to_gemini_cli(skill_path, target_root, side)        # симметрично install_to_claude_code
   + install_all_to_gemini_cli(...)
   + ingest_gemini_cli_sessions(home_root, target_traj_dir, seen_sessions)
-  + detect_known_ecosystems() 加 gemini 探测
+  + в detect_known_ecosystems() добавить детект gemini
 
 src/xskill/adapters.py
   + _adapt_gemini_chat_jsonl(...)        # JSONL → traj_*.md
 ```
 
-### 4.2 KNOWN_ECOSYSTEMS spec 增量
+### 4.2 Инкремент спеки KNOWN_ECOSYSTEMS
 
 ```python
 {
     "id": "gemini_cli",
-    "source_subpath": ".gemini/tmp",        # 递归扫 <slug>/chats/*.jsonl
+    "source_subpath": ".gemini/tmp",        # рекурсивно сканировать <slug>/chats/*.jsonl
     "bridge": "gemini_chat_jsonl",
 }
 ```
 
-### 4.3 install_to_gemini_cli 与 CC 版的唯一差异
+### 4.3 install_to_gemini_cli: единственное отличие от версии для CC
 
-目标路径换：
+Меняется только целевой путь:
 
-| side | 路径 |
+| side | Путь |
 |---|---|
-| main | `<target_root>/.gemini/skills/<name>/`（或可选 `<target_root>/.agents/skills/<name>/`） |
+| main | `<target_root>/.gemini/skills/<name>/` (или опционально `<target_root>/.agents/skills/<name>/`) |
 | staging | symlink target → `<skill_path>/../.canary/<name>/` |
 
-其余 symlink no-op 检测、备份旧目录、Win Developer Mode 警告等逻辑直接复用。
+Остальная логика — детект no-op для symlink, резервное копирование старого каталога, предупреждение о Developer Mode в Win — переиспользуется напрямую.
 
-**关于 `.agents/skills` 标准路径**：考虑提供一个 `xskill ecosystems install --interop-agents` 开关，把 skill 装到 `~/.agents/skills/<name>` 单点，Gemini / OpenCode / Codex / openclaw 同时识别。但要先确认 Claude Code 当前版本是否扫 `~/.agents/skills`；保守做法是每个生态一条独立 symlink，与现有 CC 行为对齐。
+**Об стандартном пути `.agents/skills`**: стоит рассмотреть флаг `xskill ecosystems install --interop-agents`, устанавливающий skill в единственную точку `~/.agents/skills/<name>`, чтобы Gemini / OpenCode / Codex / openclaw распознавали его одновременно. Но сперва нужно убедиться, сканирует ли текущая версия Claude Code `~/.agents/skills`; консервативный подход — отдельный symlink на каждую экосистему, в соответствии с текущим поведением CC.
 
-### 4.4 _adapt_gemini_chat_jsonl 关键点
+### 4.4 Ключевые моменты _adapt_gemini_chat_jsonl
 
 ```python
 def _adapt_gemini_chat_jsonl(jsonl_path: Path) -> AdaptedTraj:
-    # 1. 头行：sessionId, startTime
-    # 2. cwd：父目录的 ../.project_root 文件（单行文本）
-    # 3. timeline：遍历后续行
-    #    - {"$set":...}        → 跳过（增量元数据）
-    #    - {"type":"user","content":[{"text":...}]}      → user message
-    #    - {"type":"gemini","content":<str>,"toolCalls":...} → assistant message
-    #      其中 toolCalls 包含 result，等价于 CC 的 tool_use + tool_result 合并
-    # 4. 同 id 去重：dict.setdefault(id, ...) 不行（后写要赢），改 dict[id] = record（最后赢）
-    # 5. 缺关键字段直接 raise（CLAUDE.md 第 1 条：不写 fallback）
+    # 1. Заголовочная строка: sessionId, startTime
+    # 2. cwd: файл ../.project_root родительского каталога (одна строка текста)
+    # 3. timeline: обход последующих строк
+    #    - {"$set":...}        → пропустить (инкрементальные метаданные)
+    #    - {"type":"user","content":[{"text":...}]}      → сообщение пользователя
+    #    - {"type":"gemini","content":<str>,"toolCalls":...} → сообщение ассистента
+    #      где toolCalls содержит result — эквивалент объединённых tool_use + tool_result из CC
+    # 4. Дедупликация по одинаковому id: dict.setdefault(id, ...) не подходит (поздняя запись должна побеждать),
+    #    использовать dict[id] = record (побеждает последний)
+    # 5. При отсутствии ключевых полей сразу raise (правило 1 из CLAUDE.md: не писать fallback)
 ```
 
-### 4.5 Watcher 路径
+### 4.5 Пути watcher
 
-- 注册根：`~/.gemini/tmp/`
-- glob：`*/chats/*.jsonl`（深度恒定 2）
-- `.project_root` 不算 trajectory；遇到非 JSONL / 目录跳过即可。
+- Корень регистрации: `~/.gemini/tmp/`
+- glob: `*/chats/*.jsonl` (глубина постоянно равна 2)
+- `.project_root` не считается trajectory; при встрече с не-JSONL / каталогом просто пропускать.
 
-## 5. 平台差异
+## 5. Различия платформ
 
-| OS | `home_dir` | 备注 |
+| ОС | `home_dir` | Примечание |
 |---|---|---|
-| Linux | `$HOME` | 本机验证 |
-| macOS | `$HOME` | 应当同 Linux |
-| Windows | `%USERPROFILE%` | `projectRegistry.ts:97` 把路径小写化做 key — slug 取 basename 不受影响；symlink 装 skill 同样需 Developer Mode |
+| Linux | `$HOME` | проверено на этой машине |
+| macOS | `$HOME` | должно быть как в Linux |
+| Windows | `%USERPROFILE%` | `projectRegistry.ts:97` приводит путь к нижнему регистру для ключа — slug берётся из basename и не затрагивается; установка skill через symlink по-прежнему требует Developer Mode |
 
-环境变量 `GEMINI_CLI_HOME` 可覆盖 `home_dir`（`paths.ts:18-27`）。xskill 的探测器应当尊重它：
+Переменная окружения `GEMINI_CLI_HOME` может переопределить `home_dir` (`paths.ts:18-27`). Детектор xskill должен уважать её:
 
 ```python
 home_root = Path(os.environ.get("GEMINI_CLI_HOME") or Path.home())
 ```
 
-## 6. 已知坑
+## 6. Известные подводные камни
 
-1. **同 id 重写**：上面 4.4 已述，必须按"后写覆盖前写"消费。
-2. **schema 漂移风险**：0.44-nightly 仍在快速迭代，`ChatRecord` 字段可能变。适配器写 strict（缺字段抛错），别 fallback。
-3. **`.agents/skills` 跨生态共享**：表面诱人，实际要逐个确认每个生态对 symlink + 优先级的处理。建议先各生态独立路径，**联通方案以后单独立项**。
-4. **slug 冲突**：两个目录都叫 `work` 时 gemini-cli 会怎么处理？`projectRegistry.ts:308` 加后缀但具体规则未细读。xskill 端无所谓，因为只用 `.project_root` 反查。
-5. **subagent**：Gemini 也支持 subagent，文件名是 `<sessionId>.jsonl`（`chatRecordingService.ts:404`），与主 session 同级 `chats/` 目录混放。摄取器对 main / subagent 分别建 `kind` 字段即可（首行 header 的 `kind: "main"` vs `"subagent"` 字段给出）。
+1. **Перезапись с тем же id**: описано выше в 4.4 — потреблять строго по принципу «поздняя запись переопределяет раннюю».
+2. **Риск дрейфа схемы**: 0.44-nightly всё ещё активно итерируется, поля `ChatRecord` могут меняться. Adapter писать строгим (отсутствующее поле — ошибка), без fallback.
+3. **Общий путь `.agents/skills` между экосистемами**: на поверхности привлекательно, но на деле нужно по отдельности подтверждать, как каждая экосистема обрабатывает symlink и приоритеты. Рекомендуется сначала независимые пути для каждой экосистемы, а **сквозное решение — отдельным проектом позже**.
+4. **Конфликт slug'ов**: как gemini-cli поступит, если два каталога оба называются `work`? `projectRegistry.ts:308` добавляет суффикс, но точные правила подробно не изучены. Со стороны xskill это неважно, поскольку используется только обратный поиск через `.project_root`.
+5. **subagent**: Gemini тоже поддерживает subagent; файл называется `<sessionId>.jsonl` (`chatRecordingService.ts:404`) и лежит вперемешку с основными сессиями в том же каталоге `chats/`. Приёмщик может просто создать отдельные поля `kind` для main / subagent (их задаёт поле `kind: "main"` vs `"subagent"` в заголовочной строке).
 
-## 7. 验收方案（接入完成后跑）
+## 7. План приёмки (запускать после завершения интеграции)
 
-按 `CLAUDE.md` 第 2 条 "E2E 集成测试" 要求：
+Согласно правилу 2 из `CLAUDE.md`, «E2E интеграционный тест»:
 
-1. 启动 `xskill serve`，确认 daemon 日志打印 "detected gemini_cli at ~/.gemini/tmp"。
-2. 本地起一个 `gemini` 交互会话，问几个能蒸馏 skill 的问题，让其落 session 文件。
-3. 等 xskill watcher 扫到 → 蒸馏 → 写 skill 到 `~/.xskill/skill/<name>/`。
-4. 验证 `~/.gemini/skills/<name>/` symlink 创建成功且指向正确源。
-5. 新开一个 `gemini` 会话，问能命中该 skill 的问题 → 应当看到 `activate_skill` 弹窗（如果交互模式开启 consent）；非交互 `--consent` 模式下应直接激活。
-6. canary 路径：构造 staging 候选，验证 symlink target 切到 `.canary/<name>/` 后 gemini 看到的是新版 SKILL.md。
+1. Запустить `xskill serve`, убедиться, что в логе демона печатается «detected gemini_cli at ~/.gemini/tmp».
+2. Локально начать интерактивную сессию `gemini`, задать несколько вопросов, из которых можно дистиллировать skill, чтобы появился файл session.
+3. Дождаться, пока watcher xskill его обнаружит → дистилляция → запись skill в `~/.xskill/skill/<name>/`.
+4. Проверить, что symlink `~/.gemini/skills/<name>/` успешно создан и указывает на правильный источник.
+5. Открыть новую сессию `gemini` и задать вопрос, попадающий в этот skill → должно появиться окно согласия `activate_skill` (если в интерактивном режиме включён consent); в неинтерактивном режиме с `--consent` skill должен активироваться напрямую.
+6. Canary-путь: сформировать staging-кандидата и проверить, что после переключения symlink target на `.canary/<name>/` gemini видит новую версию SKILL.md.
+
+
+
+
+
+
+

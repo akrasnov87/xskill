@@ -1,83 +1,59 @@
-# ADR-0001: 自实现 Token Bucket 限流，不引入 LiteLLM
+# ADR-0001: Самостоятельная реализация Token Bucket для ограничения скорости, без внедрения LiteLLM
 
-**状态:** Accepted
-**日期:** 2026-05-25
-**关联 issue:** SkillNerds/xskill#32
+**Статус:** Accepted
+**Дата:** 2026-05-25
+**Связанный issue:** SkillNerds/xskill#32
 
-## 背景
+## Контекст
 
-issue #32 揭示 xskill 默认 30 并发对云端 plan（OpenAI Tier-1 / Azure 60 RPM
-/ OneAPI 等）用户会瞬时打满配额触发 429。需要在 LLM 调用层加限流。
+Issue #32 показал, что дефолтные 30 одновременных запросов xskill мгновенно вычерпывают квоту у пользователей облачных планов (OpenAI Tier-1 / Azure 60 RPM / OneAPI и т. п.) и провоцируют 429. Нужно добавить ограничение скорости на уровне вызовов LLM.
 
-可选路径：
+Возможные пути:
 
-1. 引入 litellm，用其内置 Router 的限流功能
-2. 自实现 token bucket
+1. Внедрить litellm и использовать встроенное ограничение скорости его Router.
+2. Реализовать token bucket самостоятельно.
 
-## 决策
+## Решение
 
-**自实现** TokenBucket（RPM + TPM 双桶 + 字符粗估自校准）。
+**Самостоятельная реализация** TokenBucket (два бакета RPM + TPM + грубая оценка по символам с самокалибровкой).
 
-## 否决 litellm 的理由
+## Причины отклонения litellm
 
-### 1. 强依赖 tiktoken，触发中国用户 Azure Blob 下载灾难
+### 1. Жёсткая зависимость от tiktoken и катастрофа с загрузкой Azure Blob у пользователей из Китая
 
-litellm 1.86 的 requires_dist 含 `tiktoken<1.0,>=0.8.0` 和
-`tokenizers<1.0,>=0.21.0`。tiktoken 首次 import 时会从
-`https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken`
-下载 BPE 文件，该 URL 在中国大陆经常超时或不通。`TIKTOKEN_CACHE_DIR`
-只能复用已缓存文件，首次跑机器必须有网。
+В requires_dist litellm 1.86 входят `tiktoken<1.0,>=0.8.0` и `tokenizers<1.0,>=0.21.0`. При первом импорте tiktoken скачивает BPE-файл с `https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken`, а этот URL в материковом Китае часто отваливается по таймауту или недоступен. `TIKTOKEN_CACHE_DIR` позволяет переиспользовать только уже закэшированные файлы; для первого запуска машине обязателен доступ в сеть.
 
-xskill 定位"任意 OpenAI 兼容 endpoint"，大量目标用户在中国大陆。
-`pip install xskill && xskill serve` 第一次跑卡 5 分钟然后报
-ReadTimeout 是产品级灾难。
+xskill позиционируется как «любой OpenAI-совместимый endpoint», и значительная доля целевых пользователей — в материковом Китае. Зависание на 5 минут при первом запуске `pip install xskill && xskill serve` с последующей ошибкой ReadTimeout — продуктовая катастрофа.
 
-### 2. 砍掉 Python 3.9 支持
+### 2. Отказ от поддержки Python 3.9
 
-litellm 1.86 `requires_python: <3.14,>=3.10`。xskill `pyproject.toml`
-显式支持 3.9-3.12。3.9 是 RHEL 9 / Debian 11 自带 Python，砍掉
-即砍企业内部部署用户。
+У litellm 1.86 `requires_python: <3.14,>=3.10`. В `pyproject.toml` xskill явно заявлена поддержка 3.9-3.12. 3.9 — это Python из поставки RHEL 9 / Debian 11; отказ от него означает отказ от пользователей корпоративных внутрифирменных развёртываний.
 
-### 3. agno 框架硬约束
+### 3. Жёсткое ограничение фреймворка agno
 
-xskill 的 cluster/edit agent 通过 agno 框架运行，agno 直连
-api.deepseek.com 时**必须**用 `agno.models.deepseek.DeepSeek` 子类
-（原因：DeepSeek thinking 模型 multi-turn 强制要求 reasoning_content
-原样回传）。litellm proxy 模式下 base_url 改为 localhost:4000 后，
-xskill 自己的 base_url 路由判断失效，会走 `OpenAIChat` 通用类，
-reasoning_content 透传断裂 —— multi-turn tool calling 必崩。
+Агенты cluster/edit в xskill работают через фреймворк agno; при прямом подключении к api.deepseek.com agno **обязан** использовать подкласс `agno.models.deepseek.DeepSeek` (причина: thinking-модели DeepSeek в multi-turn жёстко требуют возвращать reasoning_content без изменений). В режиме proxy litellm base_url меняется на localhost:4000, собственная маршрутизация по base_url в xskill выходит из строя, используется универсальный класс `OpenAIChat`, и сквозная передача reasoning_content обрывается — multi-turn tool calling неизбежно падает.
 
-agno 虽提供 `agno.models.litellm.LiteLLM`（2025-03 引入），但接 LiteLLM
-后同样要靠 litellm SDK，仍然踩前两条 dealbreaker。
+Хотя agno и предоставляет `agno.models.litellm.LiteLLM` (представлен в 2025-03), подключение через LiteLLM всё равно опирается на SDK litellm и по-прежнему упирается в те же два критических препятствия (dealbreaker), описанных выше.
 
-### 4. 依赖体量
+### 4. Объём зависимостей
 
-litellm 主包 + tiktoken（Rust）+ tokenizers（Rust）+ aiohttp +
-jinja2 + jsonschema ≈ 50MB，`pip install xskill` 从十几秒涨到一分钟以上。
-OSS 友好度下降。
+Основной пакет litellm + tiktoken (Rust) + tokenizers (Rust) + aiohttp + jinja2 + jsonschema ≈ 50 МБ; `pip install xskill` удлиняется с десятков секунд до более чем минуты. Дружелюбность к open source (OSS) снижается.
 
-## DIY 方案的取舍
+## Компромиссы DIY-решения
 
-- **不引 tiktoken**：字符粗估（英文 4 字符/token，中文 1.5 字符/token，
-  × 1.2 余量），response.usage 存在时 reconcile 自校准，缺失则保留估算。
-  误差 ±30% 但限流场景"宁多算不少算"。
-- **不引 asyncio**：用 threading + monotonic clock，与 xskill 现有
-  ThreadPoolExecutor 模型一致。
-- **按 base_url 共享桶**：utils/llm 通路和 agno 通路同 base_url 共享同一
-  TokenBucket，避免双重扣额。
-- **monkey-patch agno model.invoke 而非 subclass**：保留 agno DeepSeek
-  子类的 reasoning_content 处理逻辑，只在 invoke 前后插
-  acquire/reconcile，与 agno 版本升级解耦。
+- **Без tiktoken**: грубая оценка по символам (английский — 4 символа/token, китайский — 1.5 символа/token, × 1.2 запаса); при наличии response.usage выполняется самокалибровка через reconcile, при отсутствии — сохраняется оценка. Погрешность ±30%, но в задачах ограничения скорости действует принцип «лучше завысить, чем занизить».
+- **Без asyncio**: используются threading + monotonic clock, что согласуется с существующей в xskill моделью ThreadPoolExecutor.
+- **Общие бакеты по base_url**: путь utils/llm и путь agno с одинаковым base_url разделяют один TokenBucket, чтобы избежать двойного списания.
+- **Monkey-patch у agno model.invoke вместо подклассирования**: логика обработки reasoning_content в подклассе DeepSeek от agno сохраняется; acquire/reconcile вставляются только до и после invoke, что развязывает решение с обновлениями версий agno.
 
-## PR review 红线
+## Красные линии PR review
 
-- 任何 `import tiktoken` / `import litellm` / `import tokenizers` 直接拒
-- 任何把 response.usage 当必有字段处理的代码直接拒（必须 fallback 估算）
-- 任何新加的 agno model 子类破坏 base_url 路由判断的直接拒
+- Любой `import tiktoken` / `import litellm` / `import tokenizers` — сразу отклонять.
+- Любой код, трактующий response.usage как всегда присутствующее поле, — сразу отклонять (обязателен fallback на оценку).
+- Любой новый подкласс agno model, ломающий маршрутизацию по base_url, — сразу отклонять.
 
-## 后续
+## Дальнейшие шаги
 
-- Batch 2: anthropic 原生 + OneAPI 形态测试
-- Batch 2: streaming 模式 usage 处理（末尾 chunk）
-- 长期：如果 xskill 增加 budget tracking / observability dashboard 等
-  功能且代码量超过 500 行，再评估"自建 vs litellm SDK 模式"取舍
+- Batch 2: тестирование нативного anthropic + варианта OneAPI.
+- Batch 2: обработка usage в режиме streaming (последний chunk).
+- Долгосрочно: если в xskill появятся функции вроде budget tracking / observability dashboard и объём кода превысит 500 строк, снова оценить компромисс «собственная реализация vs режим litellm SDK».

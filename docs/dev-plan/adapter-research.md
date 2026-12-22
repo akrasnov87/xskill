@@ -1,162 +1,162 @@
-# Codex / OpenCode 适配器调研
+# Исследование адаптеров Codex / OpenCode
 
-> 任务目标:为主 agent 设计 xskill 的 ingester / installer 抽象提供事实依据。
-> 数据来源:本机 clone `/home/user/learn/codex/` (Rust 工作区 `codex-rs/`)、`/home/user/learn/opencode/` (Bun + Effect-TS) 静态源码;本机 `~/.local/share/opencode/opencode.db` 运行时实测;以及上游官方文档/GitHub。
-> 相关已有文档:[`docs/ecosystem/codex.md`](../ecosystem/codex.md)、[`docs/ecosystem/opencode.md`](../ecosystem/opencode.md)、[`docs/ecosystem/CATALOG.md`](../ecosystem/CATALOG.md)。本文是面向 adapter 接口设计的精简提取 + CI 验证可行性新章。
+> Цель задачи: обеспечить фактическую базу для проектирования абстракций ingester / installer xskill основным агентом.
+> Источники данных: статические исходники локальных клонов `/home/user/learn/codex/` (Rust-воркспейс `codex-rs/`) и `/home/user/learn/opencode/` (Bun + Effect-TS); рантайм-проверки на локальной машине через `~/.local/share/opencode/opencode.db`; а также официальная документация/GitHub апстрима.
+> Смежные существующие документы: [`docs/ecosystem/codex.md`](../ecosystem/codex.md), [`docs/ecosystem/opencode.md`](../ecosystem/opencode.md), [`docs/ecosystem/CATALOG.md`](../ecosystem/CATALOG.md). Настоящий документ — сжатая выборка для дизайна интерфейса adapter'ов + новая глава о реализуемости проверки в CI.
 
 ---
 
 ## TL;DR
 
-**两个生态都能接入,且 SKILL.md 格式完全兼容**——`name + description` YAML frontmatter 是 CC / Codex / OpenCode 三家公共最小集。Installer 侧只是改目标路径,不改 SKILL.md 产物。**真正的工作量在 ingester 侧**:
+**Обе экосистемы могут быть подключены, и формат SKILL.md полностью совместим** — YAML frontmatter `name + description` является общим минимальным набором для всех трёх: CC / Codex / OpenCode. На стороне Installer меняется только целевой путь, артефакт SKILL.md — нет. **Настоящий объём работы — на стороне ingester**:
 
-| 维度 | Codex | OpenCode | xskill 已有 (CC) |
+| Аспект | Codex | OpenCode | Уже есть в xskill (CC) |
 |---|---|---|---|
-| 轨迹形态 | JSONL append-only | **SQLite + WAL** | JSONL append-only |
-| 落盘时机 | 流式逐条 (256 槽 mpsc) | SQLite 事务原子 | 流式逐条 |
-| cwd 来源 | JSONL 首行 `SessionMeta.cwd` | `session.directory` 列 | 每事件携 `cwd` |
-| Watcher 策略 | mtime + offset cursor (复用 CC) | **cursor poll** `SELECT WHERE time_updated > ?` | mtime + offset cursor |
-| Skill 安装位置 | `~/.agents/skills/<name>/` (跨生态共享首选) | 同左 (推荐) 或 `<repo>/.opencode/skills/<name>/` | `~/.claude/skills/<name>/` |
-| Symlink | std::fs 默认跟随 (待实测) | **明确支持** (`Glob.scan(symlink: true)`) | 已用 |
-| 重启加载 | 下个 session 即生效 (启动时扫目录) | 同左 | 同左 |
+| Форма траекторий | JSONL append-only | **SQLite + WAL** | JSONL append-only |
+| Момент записи на диск | Потоково построчно (mpsc на 256 слотов) | Атомарно, транзакциями SQLite | Потоково построчно |
+| Источник cwd | Первая строка JSONL, `SessionMeta.cwd` | Колонка `session.directory` | Каждое событие несёт `cwd` |
+| Стратегия Watcher'а | mtime + offset cursor (переиспользуется из CC) | **cursor poll** `SELECT WHERE time_updated > ?` | mtime + offset cursor |
+| Место установки навыка | `~/.agents/skills/<name>/` (предпочтительно для общего доступа между экосистемами) | То же (рекомендуется) или `<repo>/.opencode/skills/<name>/` | `~/.claude/skills/<name>/` |
+| Симлинки | std::fs следует по умолчанию (нужна проверка) | **Явно поддерживается** (`Glob.scan(symlink: true)`) | Уже используется |
+| Загрузка после перезапуска | Вступает в силу со следующей сессии (при старте сканирует каталоги) | То же | То же |
 
-**最像 CC 的路线**:Codex。JSONL append-only + `SessionMeta` 首行带 `cwd`,几乎可直接复用 `ingest_claude_code_sessions` 的扫描骨架,只换 glob 和适配器。
+**Самый похожий на CC путь**: Codex. JSONL append-only + `SessionMeta` с `cwd` в первой строке — практически можно напрямую переиспользовать скелет обхода из `ingest_claude_code_sessions`, заменив только glob и адаптер.
 
-**最大坑**:OpenCode 用 SQLite,xskill 现有 watcher 假设是 JSONL 文件,**必须新增 `source_kind: sqlite` 维度**到 `_KNOWN_ECOSYSTEMS` spec,并实现 cursor-based poller。这是 ingester 接口抽象时第一优先要解决的设计问题。
+**Главная ловушка**: OpenCode использует SQLite, а текущий watcher xskill предполагает файлы JSONL, — **обязательно нужно добавить измерение `source_kind: sqlite`** в spec `_KNOWN_ECOSYSTEMS` и реализовать cursor-based poller. Это дизайн-вопрос, который нужно решить в первую очередь при абстрагировании интерфейса ingester.
 
 ---
 
 ## Codex CLI
 
-### 轨迹采集
+### Сбор траекторий
 
-**位置(跨平台)**:`$CODEX_HOME/sessions/{YYYY}/{MM}/{DD}/rollout-{YYYY-MM-DDThh-mm-ss}-{thread-uuid}.jsonl`
+**Расположение (кроссплатформенно)**: `$CODEX_HOME/sessions/{YYYY}/{MM}/{DD}/rollout-{YYYY-MM-DDThh-mm-ss}-{thread-uuid}.jsonl`
 
-- 默认 `$CODEX_HOME = ~/.codex/`,可被 env 整体覆盖。
-- macOS / Linux:`~/.codex/sessions/...`
-- Windows:`%USERPROFILE%\.codex\sessions\...`;文件名已用 `-` 替换冒号兼容 NTFS,源码 `codex-rs/rollout/src/recorder.rs:1329-1346` `precompute_log_file_info()` 明示。
-- Archived:`$CODEX_HOME/archived_sessions/`(默认 ingester ignore)。
-- **不是 XDG**——`codex` 走传统 `~/.<app>/` 一锅端,跟 `dirs::home_dir()` 走标准回退。
+- По умолчанию `$CODEX_HOME = ~/.codex/`, может быть полностью переопределён через env.
+- macOS / Linux: `~/.codex/sessions/...`
+- Windows: `%USERPROFILE%\.codex\sessions\...`; в именах файлов двоеточия уже заменены на `-` для совместимости с NTFS — это явно видно в исходниках: `codex-rs/rollout/src/recorder.rs:1329-1346`, `precompute_log_file_info()`.
+- Архив: `$CODEX_HOME/archived_sessions/` (по умолчанию ingester игнорирует).
+- **Не XDG** — `codex` идёт по традиционной схеме «всё в одном месте» `~/.<app>/`, как и `dirs::home_dir()` со стандартным фолбэком.
 
-**格式**:JSONL,每行 = `RolloutLine { timestamp, item: RolloutItem }`。`RolloutItem` 是 tagged union,主要变体:
+**Формат**: JSONL, каждая строка = `RolloutLine { timestamp, item: RolloutItem }`. `RolloutItem` — tagged union; основные варианты:
 
-| `item` 类型 | 含义 |
+| Тип `item` | Значение |
 |---|---|
-| `SessionMeta` | **仅首行**,session 元数据(`id`, `cwd`, `timestamp`, `originator`, `cli_version`, `forked_from_id`, ...) |
-| `ResponseItem` | 模型返回(message / tool call / function output) |
-| `EventMsg` | 事件流(含 `EventMsg::TokenCount`) |
-| `TurnContext` | 每 turn 上下文(cwd / approval / sandbox / model) |
-| `Compacted` | 上下文压缩事件 |
+| `SessionMeta` | **Только первая строка**, метаданные сессии (`id`, `cwd`, `timestamp`, `originator`, `cli_version`, `forked_from_id`, ...) |
+| `ResponseItem` | Ответы модели (message / tool call / function output) |
+| `EventMsg` | Поток событий (включая `EventMsg::TokenCount`) |
+| `TurnContext` | Контекст каждого turn (cwd / approval / sandbox / model) |
+| `Compacted` | Событие сжатия контекста |
 
-**样例字段**:`SessionMeta`(`codex-rs/protocol/src/protocol.rs:2701-2732`)
+**Пример полей**: `SessionMeta` (`codex-rs/protocol/src/protocol.rs:2701-2732`)
 
 ```rust
 pub struct SessionMeta {
     pub id: ThreadId,
     pub forked_from_id: Option<ThreadId>,
     pub timestamp: String,
-    pub cwd: PathBuf,                          // ← cwd 在首行,无需反查
+    pub cwd: PathBuf,                          // ← cwd в первой строке, обратный поиск не нужен
     pub originator: String,                    // "codex-cli"|"vscode"|"atlas"|"chatgpt"
     pub cli_version: String,
     pub source: SessionSource,
     pub model_provider: Option<String>,
     pub base_instructions: Option<BaseInstructions>,
-    // ... 还有十几个可选字段
+    // ... есть ещё около десятка опциональных полей
 }
 ```
 
-**cwd / workspace**:✅ 直接在首行 `SessionMeta.cwd`,与 CC 同款方便。
+**cwd / workspace**: ✅ прямо в первой строке, `SessionMeta.cwd` — так же удобно, как в CC.
 
-**turn 边界**:✅ `ResponseItem` 是逐条消息粒度,assistant / tool / user 都是独立行,边界天然。`TurnContext` 行可以作为 turn 切分锚点。
+**Границы turn**: ✅ `ResponseItem` — гранулярность отдельных сообщений; assistant / tool / user — всё отдельные строки, границы естественные. Строки `TurnContext` могут служить якорями для нарезки turn.
 
-**落盘时机**:**流式逐条 append**(`codex-rs/rollout/src/recorder.rs:1376` `RolloutWriterState`,256 槽 mpsc → 后台 task 写盘),含显式 `Flush` / `Shutdown`。**inotify / mtime tail 友好**,可直接复用 `_scan_seen_sessions` + offset cursor 思路。
+**Момент записи на диск**: **потоковый построчный append** (`codex-rs/rollout/src/recorder.rs:1376`, `RolloutWriterState`, mpsc на 256 слотов → фоновая задача пишет на диск), с явными `Flush` / `Shutdown`. **Дружелюбно к inotify / mtime tail** — можно напрямую переиспользовать подход `_scan_seen_sessions` + offset cursor.
 
-**旁路 SQLite**:`codex-rs/rollout/src/state_db.rs:27` 有 `StateDbHandle`,位置 `config.sqlite_home()`(推断 `$CODEX_HOME/state.db` 类),只存 thread index + telemetry,**xskill 不需要触碰**。
+**Побочная SQLite**: в `codex-rs/rollout/src/state_db.rs:27` есть `StateDbHandle`, расположение — `config.sqlite_home()` (предположительно что-то вроде `$CODEX_HOME/state.db`), хранит только thread index + телеметрию, **xskill трогать это не нужно**.
 
-### Skill 安装
+### Установка навыков
 
-**Skills 概念**:✅ 有,YAML frontmatter + body 形式,与 CC 兼容。
+**Концепция Skills**: ✅ есть, в форме YAML frontmatter + body, совместима с CC.
 
-**加载目录**(`codex-rs/core-skills/src/loader.rs:267-336`),4 层 scope:
+**Каталоги загрузки** (`codex-rs/core-skills/src/loader.rs:267-336`), 4 уровня scope:
 
-| Scope | 路径 | 优先级 (低数值优先) |
+| Scope | Путь | Приоритет (меньшее число — выше) |
 |---|---|---|
-| Repo | `<repo>/.codex/skills/`、`<repo>/.agents/skills/` | 0 |
-| User | `$CODEX_HOME/skills/` (deprecated!)、**`$HOME/.agents/skills/`** | 1 |
-| System | `$CODEX_HOME/skills/.system/`(codex 自带 skill,启动时 `include_dir!` 写入) | 2 |
-| Admin | `/etc/codex/skills/`(企业 MDM 留位,Unix) | 3 |
+| Repo | `<repo>/.codex/skills/`, `<repo>/.agents/skills/` | 0 |
+| User | `$CODEX_HOME/skills/` (deprecated!), **`$HOME/.agents/skills/`** | 1 |
+| System | `$CODEX_HOME/skills/.system/` (собственные навыки codex, вписываются через `include_dir!` при старте) | 2 |
+| Admin | `/etc/codex/skills/` (место для корпоративного MDM, Unix) | 3 |
 
-**关键**:`$CODEX_HOME/skills/` 已被官方源码标 `/* Deprecated */`(`loader.rs:294`)。**xskill 应只写 `~/.agents/skills/<name>/`**,这是跨 Codex / OpenCode / openclaw 共享的事实标准目录。
+**Важно**: `$CODEX_HOME/skills/` уже помечен в официальном исходнике как `/* Deprecated */` (`loader.rs:294`). **xskill должен писать только в `~/.agents/skills/<name>/`** — это фактический стандартный каталог общего доступа между Codex / OpenCode / openclaw.
 
-**Frontmatter schema**(`codex-rs/core-skills/src/loader.rs:38-46`):
+**Схема frontmatter** (`codex-rs/core-skills/src/loader.rs:38-46`):
 
 ```yaml
 ---
-name: skill-creator          # 必需, ≤ 64 chars
-description: ...             # 必需, ≤ 1024 chars
+name: skill-creator          # обязательно, ≤ 64 символов
+description: ...             # обязательно, ≤ 1024 символа
 metadata:
-  short-description: ...     # 可选, Codex 独有, ≤ 1024 chars
+  short-description: ...     # опционально, эксклюзив Codex, ≤ 1024 символа
 ---
 ```
 
-`name + description` 与 CC / OpenCode 公共,**xskill 不必为 Codex 额外输出**任何字段。`agents/openai.yaml` 是 Codex 独有的同级 metadata 文件(`display_name` / `brand_color` / 等),xskill 也不需要产出。
+`name + description` общи для CC / OpenCode, **xskill не должен дополнительно выводить для Codex** никаких других полей. `agents/openai.yaml` — эксклюзивный только для Codex metadata-файл того же уровня (`display_name` / `brand_color` / и т.д.), его xskill тоже не нужно создавать.
 
-**Symlink**:源码未发现显式 `follow_links` 开关;Rust `std::fs::read_dir` 默认跟随。**部署前实测一次**(本机未装 codex CLI,无法立刻确认)。
+**Симлинки**: в исходниках явного переключателя `follow_links` не найдено; Rust `std::fs::read_dir` по умолчанию следует по ссылкам. **Один раз проверить эмпирически перед деплоем** (на этой машине codex CLI не установлен, сразу подтвердить нельзя).
 
-**重启**:不需要;codex 每个新 session 启动时扫加载目录。
+**Перезапуск**: не нужен; codex сканирует каталоги загрузки при старте каждой новой сессии.
 
-### 安装方式 (CI)
+### Способы установки (CI)
 
-- npm 全局:`npm i -g @openai/codex`(官方 README 主推)
-- Homebrew (macOS):`brew install --cask codex`
-- 启动需要 ChatGPT 账号或 OpenAI API key——**CI 上无法真跑 codex 进程**,但 xskill ingester 是**纯文件扫描**(`ingest_claude_code_sessions` 完全没 spawn `claude` 进程),所以可在 CI 用 **fixture JSONL** 验证整条链路。
+- Глобально через npm: `npm i -g @openai/codex` (основной способ, рекомендуемый официальным README)
+- Homebrew (macOS): `brew install --cask codex`
+- Для запуска нужна учётная запись ChatGPT или OpenAI API key — **в CI реально запустить процесс codex невозможно**, но xskill ingester — **чистое сканирование файлов** (`ingest_claude_code_sessions` вообще не спавнит процесс `claude`), поэтому всю цепочку можно проверить в CI на **fixture JSONL**.
 
 ---
 
 ## OpenCode
 
-### 轨迹采集
+### Сбор траекторий
 
-**位置(XDG,不是 `~/.<app>/`!)**:
+**Расположение (XDG, а не `~/.<app>/`!)**:
 
 ```
-data    = $XDG_DATA_HOME/opencode      # Linux 默认 ~/.local/share/opencode/
-config  = $XDG_CONFIG_HOME/opencode    # Linux 默认 ~/.config/opencode/
-state   = $XDG_STATE_HOME/opencode     # Linux 默认 ~/.local/state/opencode/
-cache   = $XDG_CACHE_HOME/opencode     # Linux 默认 ~/.cache/opencode/
+data    = $XDG_DATA_HOME/opencode      # Linux: по умолчанию ~/.local/share/opencode/
+config  = $XDG_CONFIG_HOME/opencode    # Linux: по умолчанию ~/.config/opencode/
+state   = $XDG_STATE_HOME/opencode     # Linux: по умолчанию ~/.local/state/opencode/
+cache   = $XDG_CACHE_HOME/opencode     # Linux: по умолчанию ~/.cache/opencode/
 ```
 
-源码:`packages/core/src/global.ts:9-27`。本机实测 `~/.local/share/opencode/opencode.db` ✅ 存在。
+Исходники: `packages/core/src/global.ts:9-27`. На локальной машине проверено: `~/.local/share/opencode/opencode.db` ✅ существует.
 
-**关键数据库文件**(在 `data` 下):
+**Ключевые файлы БД** (внутри `data`):
 ```
-opencode.db          # 主 DB, drizzle ORM
+opencode.db          # основная БД, drizzle ORM
 opencode.db-shm      # SQLite shared mem
 opencode.db-wal      # WAL log
-log/                 # 日志
-storage/migration/   # 迁移
-storage/session_diff/ # 二进制快照
+log/                 # логи
+storage/migration/   # миграции
+storage/session_diff/ # бинарные снимки
 ```
 
-跨平台:
-- Linux:✅ 本机实测 `~/.local/share/opencode/`
-- macOS:OpenCode 不走 `~/Library/Application Support`,而是 xdg-basedir 在 mac 上 POSIX 回退到 `~/.local/share/opencode/`。**未实测**。
-- Windows:xdg-basedir 在 Win 上若 `$XDG_DATA_HOME` 未设可能 undefined;**OpenCode 初始化可能失败**,需要用户手动设 env。**未实测,部署前必验**。
+Кроссплатформенно:
+- Linux: ✅ проверено на этой машине: `~/.local/share/opencode/`
+- macOS: OpenCode не использует `~/Library/Application Support`, а xdg-basedir на маке по POSIX-правилу откатывается к `~/.local/share/opencode/`. **Не проверялось эмпирически**.
+- Windows: xdg-basedir на Windows при unset `$XDG_DATA_HOME` может дать undefined; **инициализация OpenCode может упасть**, пользователю нужно вручную выставить env. **Не проверялось, обязательно проверить перед деплоем**.
 
-Channel 区分(`packages/opencode/src/storage/db.ts:30-43`):`{latest, beta, prod}` → `opencode.db`;`{dev, nightly}` → `opencode-<channel>.db`。`OPENCODE_DB` env 可整体覆盖。
+Разделение по каналам (`packages/opencode/src/storage/db.ts:30-43`): `{latest, beta, prod}` → `opencode.db`; `{dev, nightly}` → `opencode-<channel>.db`. Env `OPENCODE_DB` может полностью переопределить.
 
-**格式**:**SQLite + WAL**(不是 JSONL)。关键表:
+**Формат**: **SQLite + WAL** (не JSONL). Ключевые таблицы:
 
 ```sql
 -- session.sql.ts:16-53
 session(
   id SessionID,
   project_id → project.id,
-  slug,                    -- "quiet-harbor" 随机
-  directory ABSOLUTE_PATH, -- ← cwd 在这
+  slug,                    -- случайный, вроде "quiet-harbor"
+  directory ABSOLUTE_PATH, -- ← cwd здесь
   title,
   version,
-  agent,                   -- "build" / "plan" / 自定义
+  agent,                   -- "build" / "plan" / свой
   model,
   time_created, time_updated, time_compacting, time_archived
 )
@@ -167,9 +167,9 @@ message(
 )
 ```
 
-`message.data` 是 JSON-in-text(drizzle `text({ mode: "json" })`)。
+`message.data` — JSON внутри text (drizzle `text({ mode: "json" })`).
 
-**样例字段**(本机实测,user message 和 assistant message 各一条):
+**Примеры полей** (проверено на этой машине: по одному user message и assistant message):
 
 ```json
 {"role":"user","time":{"created":1777530036589},"agent":"build",
@@ -183,125 +183,125 @@ message(
  "cost":0.00165858,"tokens":{"total":11710,...}}
 ```
 
-**cwd / workspace**:✅ `session.directory` 直接是绝对 cwd 列。
+**cwd / workspace**: ✅ `session.directory` — колонка с абсолютным cwd.
 
-**turn 边界**:✅ `message` 表按 `time_created` 排序,role 字段区分 `user / assistant`,边界天然。
+**Границы turn**: ✅ таблица `message` сортируется по `time_created`, поле role различает `user / assistant` — границы естественные.
 
-**落盘时机**:**SQLite 事务,原子提交**。不像 JSONL 可以 inotify tail。
+**Момент записи на диск**: **транзакции SQLite, атомарный коммит**. В отличие от JSONL, inotify tail не получится.
 
-### Skill 安装
+### Установка навыков
 
-**Skills 概念**:✅ 有,扫 5 类源(`packages/opencode/src/skill/index.ts:146-204` `discoverSkills`),按优先级低→高:
+**Концепция Skills**: ✅ есть, сканирует 5 типов источников (`packages/opencode/src/skill/index.ts:146-204`, `discoverSkills`), по приоритету от низкого к высокому:
 
 ```
-全局 ~/.claude/skills/  <  全局 ~/.agents/skills/
-  <  项目向上 .claude/.agents skills/
+глобальные ~/.claude/skills/  <  глобальные ~/.agents/skills/
+  <  .claude/.agents skills/ по дереву проекта вверх
   <  <repo>/.opencode/skills/
   <  cfg.skills.paths[]
   <  cfg.skills.urls[]
 ```
 
-**Frontmatter schema**:同 CC,YAML `name + description`(没找到 OpenCode 独有必填字段)。
+**Схема frontmatter**: как в CC, YAML `name + description` (уникальных обязательных полей OpenCode не найдено).
 
-**关键路径**:
-- 推荐 **`~/.agents/skills/<name>/`**(全局,跨 CC / Codex / openclaw 共享);
-- 备选 `<repo>/.opencode/skills/<name>/`(仅 OpenCode)。
+**Ключевые пути**:
+- Рекомендуется **`~/.agents/skills/<name>/`** (глобально, общий доступ между CC / Codex / openclaw);
+- Запасной вариант `<repo>/.opencode/skills/<name>/` (только OpenCode).
 
-**Symlink**:✅ **明确支持**——`Glob.scan(..., symlink: true)` (`index.ts:128`)。xskill 现有 symlink 安装策略可直接复用,**比 Codex 更稳**。
+**Симлинки**: ✅ **явно поддерживаются** — `Glob.scan(..., symlink: true)` (`index.ts:128`). Существующую стратегию установки симлинков xskill можно напрямую переиспользовать, — **надёжнее, чем у Codex**.
 
-**激活路径**(影响 xskill 但仅在"为什么 skill 没被 invoke"调试时相关):无 `Skill` tool。OpenCode 把所有 skill `(name, description, location)` 注入 system prompt 的 `<available_skills>` XML 块,模型自己用 Read 工具读 `location` 的 SKILL.md。
+**Путь активации** (влияет на xskill, но актуально только при отладке «почему навык не был вызван»): инструмента `Skill` нет. OpenCode внедряет все навыки `(name, description, location)` в XML-блок `<available_skills>` системного промпта, а модель сама читает SKILL.md по `location` инструментом Read.
 
-**Flag**:`OPENCODE_DISABLE_EXTERNAL_SKILLS` 会关掉所有 `.claude/.agents` 扫描;装到 `.opencode/skills/` 或 `~/.agents/skills/` 不受影响。
+**Флаг**: `OPENCODE_DISABLE_EXTERNAL_SKILLS` отключает всё сканирование `.claude/.agents`; установка в `.opencode/skills/` или `~/.agents/skills/` не затрагивается.
 
-**重启**:不需要;每个新 session 扫描。
+**Перезапуск**: не нужен; сканирование при каждой новой сессии.
 
-### 安装方式 (CI)
+### Способы установки (CI)
 
-- npm:`npm i -g opencode-ai@latest`
-- Bun:`bun install -g opencode-ai`
-- 也有 brew / chocolatey / curl one-liner;[`opencode.ai/docs/`](https://opencode.ai/docs/) 列全集。
-- 启动需要 LLM provider API key(`anthropic` / `openai` / `deepseek` 任选一);**CI 同样无法跑真进程**。但 ingester 是纯 SQLite 读取(不 spawn `opencode`),CI 用 **fixture .db** 完全可行。
+- npm: `npm i -g opencode-ai@latest`
+- Bun: `bun install -g opencode-ai`
+- Есть также brew / chocolatey / curl one-liner; полный список — [`opencode.ai/docs/`](https://opencode.ai/docs/).
+- Для запуска нужен API key LLM-провайдера (`anthropic` / `openai` / `deepseek` — на выбор один); **в CI тоже нельзя запустить реальный процесс**. Но ingester — чистое чтение SQLite (не спавнит `opencode`), поэтому fixture `.db` в CI — полностью рабочий вариант.
 
 ---
 
-## 跨平台路径汇总表
+## Сводная таблица кроссплатформенных путей
 
-| Agent | macOS | Linux | Windows | 来源 |
+| Agent | macOS | Linux | Windows | Источник |
 |---|---|---|---|---|
-| **Codex CLI**(轨迹) | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | 同 mac | `%USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-*.jsonl`(`:` 已替换为 `-`) | `codex-rs/rollout/src/recorder.rs:1329-1346` |
-| Codex CLI(skill 安装首选) | `~/.agents/skills/<name>/` | 同 mac | `%USERPROFILE%\.agents\skills\<name>\` | `codex-rs/core-skills/src/loader.rs:267-336` |
-| Codex CLI(deprecated 不要用) | `$CODEX_HOME/skills/` | 同 mac | `%CODEX_HOME%\skills\` | `loader.rs:294` `/* Deprecated */` |
-| **OpenCode**(轨迹 DB) | `~/.local/share/opencode/opencode.db`(**非 `~/Library/...`**) | 同 mac;**本机实测 ✅** | `$XDG_DATA_HOME\opencode\opencode.db`,xdg-basedir 在 Win 行为非标 | `packages/core/src/global.ts:9-27` |
-| OpenCode(skill 安装首选) | `~/.agents/skills/<name>/` | 同 mac | `%USERPROFILE%\.agents\skills\<name>\` | `packages/opencode/src/skill/index.ts:146-204` |
-| OpenCode(项目级备选) | `<repo>/.opencode/skills/<name>/` | 同 | 同 | 同上 |
+| **Codex CLI** (траектории) | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | Как на mac | `%USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-*.jsonl` (`:` уже заменены на `-`) | `codex-rs/rollout/src/recorder.rs:1329-1346` |
+| Codex CLI (предпочтительное место установки навыков) | `~/.agents/skills/<name>/` | Как на mac | `%USERPROFILE%\.agents\skills\<name>\` | `codex-rs/core-skills/src/loader.rs:267-336` |
+| Codex CLI (deprecated, не использовать) | `$CODEX_HOME/skills/` | Как на mac | `%CODEX_HOME%\skills\` | `loader.rs:294` `/* Deprecated */` |
+| **OpenCode** (БД траекторий) | `~/.local/share/opencode/opencode.db` (**не `~/Library/...`**) | Как на mac; **проверено на этой машине ✅** | `$XDG_DATA_HOME\opencode\opencode.db`; поведение xdg-basedir на Win нестандартно | `packages/core/src/global.ts:9-27` |
+| OpenCode (предпочтительное место установки навыков) | `~/.agents/skills/<name>/` | Как на mac | `%USERPROFILE%\.agents\skills\<name>\` | `packages/opencode/src/skill/index.ts:146-204` |
+| OpenCode (проектный запасной вариант) | `<repo>/.opencode/skills/<name>/` | То же | То же | То же, что выше |
 
-`home_dir` 取值规则:Linux/macOS 用 `$HOME`,Windows 用 `%USERPROFILE%`(两者底层都是 Rust `dirs::home_dir()` / Node `os.homedir()` 的标准行为)。
+Правило получения `home_dir`: на Linux/macOS — `$HOME`, на Windows — `%USERPROFILE%` (под капотом у обоих стандартное поведение Rust `dirs::home_dir()` / Node `os.homedir()`).
 
-### Env 覆盖
+### Переопределение через env
 
-| 变量 | 影响 |
+| Переменная | Влияние |
 |---|---|
-| `CODEX_HOME` | 整体覆盖 `~/.codex/` 根(含 sessions / skills / state.db / .system) |
-| `XDG_DATA_HOME` | OpenCode 数据根整体迁移 |
-| `OPENCODE_DB` | 仅覆盖 OpenCode DB 文件名/路径(相对 `data`;绝对路径或 `:memory:`) |
-| `OPENCODE_TEST_HOME` | 覆盖 OpenCode `home`(测试用) |
-| `OPENCODE_DISABLE_EXTERNAL_SKILLS` | 关 `.claude/.agents` 扫描 |
-| `OPENCODE_DISABLE_CHANNEL_DB` | 不按 channel 区分 db 文件 |
+| `CODEX_HOME` | Полностью переопределяет корень `~/.codex/` (включая sessions / skills / state.db / .system) |
+| `XDG_DATA_HOME` | Полностью переносит корень данных OpenCode |
+| `OPENCODE_DB` | Переопределяет только имя/путь файла БД OpenCode (относительно `data`; абсолютный путь или `:memory:`) |
+| `OPENCODE_TEST_HOME` | Переопределяет `home` у OpenCode (для тестов) |
+| `OPENCODE_DISABLE_EXTERNAL_SKILLS` | Отключает сканирование `.claude/.agents` |
+| `OPENCODE_DISABLE_CHANNEL_DB` | Не различает файлы db по каналам |
 
 ---
 
-## CI 验证可行性
+## Реализуемость проверки в CI
 
-### 关键洞察:xskill ingester 是纯文件读取,不需要 agent 本体运行
+### Ключевой инсайт: ingester xskill читает только файлы, запуск самого агента не нужен
 
-`src/xskill/ecosystems.py::ingest_claude_code_sessions` 完全靠扫描磁盘 JSONL(不 spawn `claude` 进程),`install_to_claude_code` 完全靠 symlink(不调 agent API)。**因此 CI 可以只用 fixture 文件验证适配器**,不需要在 runner 上真启动 Codex / OpenCode 进程(那会卡在 API key prompt)。
+`src/xskill/ecosystems.py::ingest_claude_code_sessions` полностью полагается на сканирование JSONL на диске (не спавнит процесс `claude`), а `install_to_claude_code` — на симлинки (не дергает API агента). **Поэтому в CI адаптеры можно проверять одними fixture-файлами**, без реального запуска процессов Codex / OpenCode на runner (там всё застрянет на запросе API key).
 
-### Codex CLI 在 GitHub Actions runner
+### Codex CLI на runner'ах GitHub Actions
 
-| Runner | 安装命令 | 备注 |
+| Runner | Команда установки | Примечание |
 |---|---|---|
-| ubuntu-latest | `npm i -g @openai/codex` | npm 全局,无需 sudo (actions runner 默认配好) |
-| macos-latest | `brew install --cask codex` 或 `npm i -g @openai/codex` | brew cask 官方支持 |
-| windows-latest | `npm i -g @openai/codex` | scoop 支持情况未验证,npm 是最稳路径 |
+| ubuntu-latest | `npm i -g @openai/codex` | Глобально через npm, sudo не нужен (runner'ы actions настроены по умолчанию) |
+| macos-latest | `brew install --cask codex` или `npm i -g @openai/codex` | brew cask официально поддерживается |
+| windows-latest | `npm i -g @openai/codex` | Поддержка scoop не проверена; npm — самый надёжный путь |
 
-**真跑 codex 需要 OpenAI API key 或 ChatGPT 登录** —— 不可能在 CI 完成。所以 CI matrix 应当:
-- **smoke 层**:`npm i -g @openai/codex && codex --version` 验证安装成功
-- **adapter 层**:用 xskill 自己的 `tests/fixtures/codex_rollout_*.jsonl` 跑 `_adapt_codex_rollout_jsonl + install_to_codex(target_root=$tmp)`,完全离线
-- **E2E 真跑**:跳过,标 `manual`
+**Реальный запуск codex требует OpenAI API key или вход через ChatGPT** — в CI это невозможно выполнить. Поэтому CI-матрица должна:
+- **Слой smoke**: `npm i -g @openai/codex && codex --version` — проверка успешности установки
+- **Слой адаптера**: своими `tests/fixtures/codex_rollout_*.jsonl` от xskill прогонять `_adapt_codex_rollout_jsonl + install_to_codex(target_root=$tmp)` — полностью офлайн
+- **Реальный E2E**: пропустить, пометить `manual`
 
-### OpenCode 在 GitHub Actions runner
+### OpenCode на runner'ах GitHub Actions
 
-| Runner | 安装命令 | 备注 |
+| Runner | Команда установки | Примечание |
 |---|---|---|
-| ubuntu-latest | `npm i -g opencode-ai@latest` 或 `curl -fsSL https://opencode.ai/install \| bash` | 二选一 |
-| macos-latest | `brew install sst/tap/opencode` 或 `npm i -g opencode-ai@latest` | brew tap |
-| windows-latest | `scoop install opencode` 或 `npm i -g opencode-ai@latest` | xdg-basedir 在 Win 上需手动设 `XDG_DATA_HOME`,否则启动失败 |
+| ubuntu-latest | `npm i -g opencode-ai@latest` или `curl -fsSL https://opencode.ai/install \| bash` | На выбор один из двух |
+| macos-latest | `brew install sst/tap/opencode` или `npm i -g opencode-ai@latest` | brew tap |
+| windows-latest | `scoop install opencode` или `npm i -g opencode-ai@latest` | На Windows xdg-basedir требует ручной установки `XDG_DATA_HOME`, иначе запуск падает |
 
-**真跑 opencode** 同样需要 LLM provider key。但 ingester 是 **SQLite 只读**,xskill 可在 CI 用 fixture `.db`(本机已有 `~/.local/share/opencode/opencode.db` 含 3 session,可脱敏后入仓做 fixture)走 `_adapt_opencode_sqlite + install_to_opencode`,完全离线。
+**Реальный запуск opencode** также требует key LLM-провайдера. Но ingester — **только чтение SQLite**, и xskill может в CI использовать fixture `.db` (на этой машине уже есть `~/.local/share/opencode/opencode.db` с 3 сессиями; его можно анонимизировать и положить в репозиторий как fixture) и прогнать `_adapt_opencode_sqlite + install_to_opencode` — полностью офлайн.
 
-### Fixture 策略 (推荐写进 testing-strategy)
+### Стратегия fixture (рекомендуется записать в testing-strategy)
 
 ```
 tests/fixtures/codex/
-  rollout-2026-01-15T10-00-00-deadbeef.jsonl   # 单条小 session, 含 SessionMeta + 2 turn
-  rollout-archived-...jsonl                     # 验证 archived 被 ignore
+  rollout-2026-01-15T10-00-00-deadbeef.jsonl   # Одна маленькая сессия: SessionMeta + 2 turn
+  rollout-archived-...jsonl                     # Проверка, что archived игнорируется
 
 tests/fixtures/opencode/
-  opencode.db                                   # 脱敏后的小 DB, 1-2 session
-  README.md                                     # 说明这个 db 怎么造的
+  opencode.db                                   # Анонимизированная маленькая БД, 1-2 сессии
+  README.md                                     # Описание: как эта БД сделана
 ```
 
-CI matrix 跑:`pytest tests/test_codex_adapter.py tests/test_opencode_adapter.py` 即可全平台验证。**不必装 codex / opencode 本体**。
+В CI-матрице достаточно прогнать: `pytest tests/test_codex_adapter.py tests/test_opencode_adapter.py` — и проверка на всех платформах готова. **Устанавливать сам codex / opencode не нужно**.
 
 ---
 
-## 未确认 / 需要后续验证
+## Не подтверждено / требует последующей проверки
 
-1. **Codex 的 symlink 兼容性**:源码未显式 `follow_links`;Rust `std::fs` 默认跟随,但 `core-skills/src/loader.rs` 的具体 scan 实现没看到显式 follow 配置。需要在装好 codex CLI 的环境(本机当前没有)实测一次 `~/.agents/skills/<name>` 作为 symlink 时 codex 能否正常发现。
-2. **Codex `SessionSource` 多源**:同一 user 可能从 `cli` / `vscode` / `atlas` / `chatgpt` 多个入口写入同一 `~/.codex/sessions/`。xskill 蒸馏 skill 是否要按 source 分桶?需要主 agent 设计 ingester 时决定(metadata 字段建议带 `originator` 透传给 adapter)。
-3. **Codex `forked_from_id`**:`SessionMeta.forked_from_id` 表示 session 是 fork 出来的。当 fork 链多深?fork 的 trajectory 是否复制 parent 内容还是只 ref?未在源码细读;**对 xskill 短期影响小**(每条 trajectory 仍独立合法),但长期可能导致蒸馏数据重复计数。
-4. **OpenCode `event` 表**:本机实测该表 0 行,可能是某种 event sourcing 模式仅在特定 channel / config 启用。如果是 source-of-truth 的话 ingester 要改写。但当前 `message` 表已经够用,未深挖。
-5. **OpenCode Windows 行为**:xdg-basedir 在 Windows 上若 `$XDG_DATA_HOME` 未设的回退行为是 npm `xdg-basedir` 包决定的,**未亲验**。最坏情况:OpenCode 在 Win 上根本不能正常工作,xskill 也就不必支持 Win 上的 OpenCode 接入(或要求用户预设 env)。
-6. **`~/.agents/skills/` 共享目录的实战兼容**:Codex / OpenCode / openclaw 三家源码都扫这个路径,但**没在同一台机器上同时验证过冲突情况**。例如同一 skill name 在 `~/.agents/skills/foo` 和 `~/.codex/skills/foo` 都存在时各 agent 的去重行为。建议主 agent 设计 `install_*` 时统一只写 `~/.agents/skills/`,避免多写。
-7. **Codex npm `@openai/codex` 实际是否对应 codex-rs**:`codex-rs/` 是 Rust 工作区,但 `codex-cli/` 目录也存在(本机 clone 的 `/home/user/learn/codex/codex-cli`)。npm 上的 `@openai/codex` 究竟是哪一份?如果是 codex-cli (JS) 而非 codex-rs,那 adapter 设计要重做。需要装一次 `npm i -g @openai/codex` 看 `codex --version` + `which codex` + `find ~/.codex -newer ...` 来确认。
-8. **OpenCode 在跑时持 WAL 锁**:xskill 读 `opencode.db` 必须用 `?mode=ro&immutable=1` 或类似 connection string,避免触发写锁。需要在 adapter 实现时实测 `sqlite3.connect("file:...?mode=ro", uri=True)` 在 OpenCode 同时跑时是否真不会触发 `database is locked`。
+1. **Совместимость симлинков у Codex**: в исходниках нет явного `follow_links`; Rust `std::fs` по умолчанию следует по ссылкам, но в конкретной реализации сканирования в `core-skills/src/loader.rs` явной конфигурации follow не видно. Нужно один раз проверить в среде с установленным codex CLI (сейчас на этой машине его нет), обнаруживает ли codex нормально `~/.agents/skills/<name>` как симлинк.
+2. **Мультиисточники `SessionSource` у Codex**: один и тот же пользователь может писать в один и тот же `~/.codex/sessions/` из нескольких входов — `cli` / `vscode` / `atlas` / `chatgpt`. Нужно ли при дистилляции навыков xskill разбивать по источникам? Это должен решить основной агент при проектировании ingester (в metadata-полях рекомендуется нести `originator` для проброса в адаптер).
+3. **`forked_from_id` у Codex**: `SessionMeta.forked_from_id` означает, что сессия получена форком. Насколько глубока цепочка форков? Форкнутая траектория копирует содержимое родителя или только ссылается? В исходниках подробно не читал; **в краткосрочной перспективе для xskill влияние мало** (каждая траектория по-прежнему самодостаточна и валидна), но в долгосрочной может привести к двойному учёту данных при дистилляции.
+4. **Таблица `event` у OpenCode**: на этой машине проверено — в ней 0 строк; возможно, какой-то режим event sourcing включается только при определённых каналах / конфиге. Если она окажется источником истины, ingester придётся переписать. Но текущей таблицы `message` пока достаточно; глубоко не копали.
+5. **Поведение OpenCode на Windows**: фолбэк xdg-basedir на Windows при unset `$XDG_DATA_HOME` определяется пакетом npm `xdg-basedir`, **лично не проверял**. В худшем случае OpenCode на Win вообще не сможет нормально работать, и тогда xskill тоже не обязан поддерживать подключение OpenCode на Win (либо потребовать от пользователя заранее выставлять env).
+6. **Боевая совместимость общего каталога `~/.agents/skills/`**: исходники всех трёх — Codex / OpenCode / openclaw — сканируют этот путь, но **конфликтные ситуации на одной машине одновременно не проверялись**. Например, поведение дедупликации каждого агента, когда одно и то же имя навыка присутствует и в `~/.agents/skills/foo`, и в `~/.codex/skills/foo`. Рекомендация основному агенту: проектируя `install_*`, писать единообразно только в `~/.agents/skills/`, избегая множественной записи.
+7. **Соответствует ли npm-пакет Codex `@openai/codex` реально codex-rs**: `codex-rs/` — Rust-воркспейс, но существует и каталог `codex-cli/` (в локальном клоне — `/home/user/learn/codex/codex-cli`). Что именно является `@openai/codex` на npm? Если это codex-cli (JS), а не codex-rs, дизайн адаптера придётся переделать. Нужно один раз установить `npm i -g @openai/codex` и проверить через `codex --version` + `which codex` + `find ~/.codex -newer ...`.
+8. **WAL-блокировки, которые держит работающий OpenCode**: xskill при чтении `opencode.db` обязан использовать `?mode=ro&immutable=1` или аналогичный connection string, чтобы не провоцировать write-lock. При реализации адаптера нужно эмпирически проверить, действительно ли `sqlite3.connect("file:...?mode=ro", uri=True)` не вызывает `database is locked`, когда OpenCode одновременно работает.

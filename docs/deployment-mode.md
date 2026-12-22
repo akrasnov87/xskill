@@ -1,110 +1,110 @@
-## Deployment modes
+## Режимы развёртывания
 
-xskill has two deployment modes: **standalone** (single-user) and **team** (multi-user client-server).
+У xskill два режима развёртывания: **standalone** (однопользовательский) и **team** (многопользовательский клиент-серверный).
 
-## Standalone mode
+## Режим standalone
 
-Designed for single-user / indie use. Everything runs on one machine.
+Предназначен для однопользовательского / инди-использования. Всё работает на одной машине.
 
 ```
 xskill serve
 ```
 
-### Skill-edit behavior
+### Поведение редактирования навыков
 
-Identical to team server mode — `SkillEditAgent` is triggered by the watcher when:
-1. No `staging` branch exists (not already in grey-test)
-2. Candidates weightscore >= 10
-3. On `main` branch: at least 1 real `side=main` UX score exists
+Идентично режиму team server — `SkillEditAgent` запускается watcher'ом, когда:
+1. Ветка `staging` не существует (ещё не в grey-тесте)
+2. Weightscore кандидатов >= 10
+3. На ветке `main`: существует хотя бы 1 реальная UX-оценка `side=main`
 
-The agent writes SKILL.md and either commits `baby→main` (first publish) or `main→staging` (create grey candidate).
+Агент записывает SKILL.md и делает коммит либо `baby→main` (первая публикация), либо `main→staging` (создание серого кандидата).
 
-### Grey-testing (canary) behavior
+### Поведение grey-тестирования (canary)
 
-Time-window based rotation. The watcher periodically calls `_reconcile_skill_sides()` to decide which skill version gets real traffic:
+Ротация на основе временных окон. Watcher периодически вызывает `_reconcile_skill_sides()`, чтобы решить, какая версия навыка получит реальный трафик:
 
-- **Bucketing:** `pick_side(window_id, skill_name, probability)` where `window_id = int(now // rotate_interval)`
-- **`rotate_interval`:** default 300s (configurable in `config.yaml`)
-- **Probability:** default 0.2 (20% traffic to staging)
-- **Materialization:** staging branch content is checked out into `.canary/` subdirectory under the skill root
-- **Decision:** after `min_samples` (default 5) UX scores per side, compare averages:
-  - `staging_avg >= main_avg` → promote staging to main
-  - `staging_avg < main_avg` → discard staging
-- **Timeout:** staging max 14 days (`max_days_hold`); discarded if insufficient samples
-- **UX scoring:** LLM-as-judge scores each AtomTask 1-10, reads `xskill:skill=X side=Y sha=Z` header from traj
+- **Бакетирование:** `pick_side(window_id, skill_name, probability)`, где `window_id = int(now // rotate_interval)`
+- **`rotate_interval`:** по умолчанию 300 с (настраивается в `config.yaml`)
+- **Вероятность:** по умолчанию 0.2 (20% трафика на staging)
+- **Материализация:** содержимое ветки staging чекаутится в подкаталог `.canary/` под корнем навыка
+- **Решение:** после `min_samples` (по умолчанию 5) UX-оценок на сторону сравниваются средние:
+  - `staging_avg >= main_avg` → продвинуть staging в main
+  - `staging_avg < main_avg` → отбросить staging
+- **Таймаут:** staging максимум 14 дней (`max_days_hold`); отбрасывается при недостатке выборок
+- **UX-оценивание:** LLM-as-judge выставляет каждому AtomTask оценку 1-10, читая заголовок `xskill:skill=X side=Y sha=Z` из траектории
 
-### Skill installation
+### Установка навыков
 
-Skills are symlinked to local agent ecosystems (`~/.claude/skills/`, `~/.agents/skills/`, etc.) upon creation and after each canary flip.
+Навыки симлинкуются в локальные экосистемы агентов (`~/.claude/skills/`, `~/.agents/skills/` и т.д.) при создании и после каждого canary-переключения.
 
-### Limitations
+### Ограничения
 
-- Only one user. All trajectories are processed on the same machine with the same LLM API key.
-- Canary traffic splitting is time-window based, not per-user — if one user keeps the same window for hours, they get the same side.
+- Только один пользователь. Все траектории обрабатываются на одной машине с одним и тем же API-ключом LLM.
+- Разделение canary-трафика основано на временных окнах, а не на пользователях — если один пользователь держится в одном окне часами, он получает одну и ту же сторону.
 
 ---
 
-## Team mode
+## Режим team
 
-**Client-server architecture.** The server owns all LLM calls and git operations; clients are thin collectors that send trajectories and receive synced skills.
+**Клиент-серверная архитектура.** Сервер владеет всеми вызовами LLM и git-операциями; клиенты — тонкие сборщики, которые отправляют траектории и получают синхронизированные навыки.
 
-### Server
+### Сервер
 
 ```
 xskill serve --server
 ```
 
-### Client
+### Клиент
 
 ```
 xskill connect <host:port> --token <token>
 ```
 
-### Trust model
+### Модель доверия
 
-Clients are **not trusted** in team mode:
-- Clients have no access to the server's LLM API keys
-- Clients make zero LLM calls of their own
-- Clients never write to `main` git branches
-- Client user edits are isolated to `user-staging/<client_id>` branches (pushed to server as reference material only)
-- The server always has the authoritative skill state
+Клиенты в режиме team **не являются доверенными**:
+- Клиенты не имеют доступа к API-ключам LLM сервера
+- Клиенты не делают собственных вызовов LLM
+- Клиенты никогда не пишут в git-ветки `main`
+- Правки пользователей клиентов изолированы в ветках `user-staging/<client_id>` (пушатся на сервер только как справочный материал)
+- Сервер всегда хранит авторитетное состояние навыков
 
-### Client responsibilities
+### Обязанности клиента
 
-1. **Collect** trajectories from local coding agents (Claude Code, Codex, OpenCode, OpenClaw)
-2. **Redact** sensitive content (API keys, tokens, paths) before upload
-3. **Upload** to server via `/api/v1/team/upload`
-4. **Receive** skill manifest from server (top ≤100 skills: 80 ranked + 20 recommended)
-5. **Reconcile** local skill working copy to server-assigned version (SHA checkout)
-6. **Install** skills to local agent ecosystems
+1. **Собирать** траектории с локальных coding-агентов (Claude Code, Codex, OpenCode, OpenClaw)
+2. **Скрывать** чувствительное содержимое (API-ключи, токены, пути) перед загрузкой
+3. **Загружать** на сервер через `/api/v1/team/upload`
+4. **Получать** манифест навыков с сервера (топ ≤100 навыков: 80 ранжированных + 20 рекомендованных)
+5. **Приводить** локальную рабочую копию навыков к версии, назначенной сервером (checkout по SHA)
+6. **Устанавливать** навыки в локальные экосистемы агентов
 
-The client daemon (`team/client/daemon.py`) runs this loop continuously.
+Демон клиента (`team/client/daemon.py`) непрерывно выполняет этот цикл.
 
-### Server responsibilities
+### Обязанности сервера
 
-1. **Register** clients and issue tokens
-2. **Receive** and store client-uploaded trajectories
-3. **Run the full agent pipeline** (TaskAgent → TaskClusterAgent → SkillEditAgent) for all incoming trajectories
-4. **Compute per-client manifests** — for each sync request, build a ranked skill list with server-assigned side
+1. **Регистрировать** клиентов и выдавать токены
+2. **Принимать** и хранить траектории, загруженные клиентами
+3. **Запускать полный конвейер агентов** (TaskAgent → TaskClusterAgent → SkillEditAgent) для всех входящих траекторий
+4. **Вычислять манифесты для каждого клиента** — на каждый запрос синхронизации строить ранжированный список навыков с назначенной сервером стороной
 
-### Grey-testing (canary) behavior in team mode
+### Поведение grey-тестирования (canary) в режиме team
 
-Per-client deterministic routing via `pick_side(client_id, skill_name, probability)`:
+Детерминированная маршрутизация по клиентам через `pick_side(client_id, skill_name, probability)`:
 
-- **Bucketing:** `client_id` is the bucket key (deterministic; same client always gets the same side for the same skill)
-- **Manifest computation:** for each skill with a `staging` branch, the server computes `pick_side(client_id, ...)` and tells the client which SHA to check out
-- **UX scoring:** server scores atoms from uploaded trajectories; side attribution is done per-client (`_score_atoms_for_traj_server` in watcher.py)
-- **No time-window rotation needed** — the server already decides per-client at manifest time
-- **No `_reconcile_skill_sides`** — explicitly skipped in server mode
+- **Бакетирование:** `client_id` — ключ бакета (детерминированно; один и тот же клиент всегда получает одну и ту же сторону для одного и того же навыка)
+- **Вычисление манифеста:** для каждого навыка с веткой `staging` сервер вычисляет `pick_side(client_id, ...)` и сообщает клиенту, какой SHA чекаутить
+- **UX-оценивание:** сервер оценивает atom'ы из загруженных траекторий; привязка к стороне выполняется по клиентам (`_score_atoms_for_traj_server` в watcher.py)
+- **Ротация по временным окнам не нужна** — сервер уже решает по клиентам на момент построения манифеста
+- **Нет `_reconcile_skill_sides`** — явно пропускается в режиме сервера
 
-### Skill installation on client
+### Установка навыков на клиенте
 
-- Skills are shipped as git bundles from server to client
-- Client applies the bundle to local working copy via `apply_repo_bundle()`
-- Client calls `reconcile_skill_side()` to checkout the server-assigned SHA
-- Client installs to local ecosystems (symlink or copy depending on ecosystem)
+- Навыки доставляются с сервера на клиент как git-бандлы
+- Клиент применяет бандл к локальной рабочей копии через `apply_repo_bundle()`
+- Клиент вызывает `reconcile_skill_side()`, чтобы чекаутить SHA, назначенный сервером
+- Клиент устанавливает навыки в локальные экосистемы (симлинк или копия — в зависимости от экосистемы)
 
-### Configuration
+### Конфигурация
 
 ```yaml
 team:
@@ -121,6 +121,6 @@ canary:
   max_days_hold: 14
 ```
 
-### Ecosystem-specific notes
+### Примечания по отдельным экосистемам
 
-Ecosystems that reject symlinks (e.g. OpenClaw) use `shutil.copytree()` instead. Canary flips are done by copy-overwriting the destination directory. A reverse-sync bridge detects user modifications (mtime > installed_at + 3min) and reverse-copies changes back to the source, enabling the edit-absorb pipeline to pick them up naturally.
+Экосистемы, не принимающие симлинки (например, OpenClaw), используют вместо них `shutil.copytree()`. Canary-переключения выполняются копированием поверх целевого каталога. Мост обратной синхронизации обнаруживает изменения пользователя (mtime > installed_at + 3 мин) и обратно копирует правки в источник, позволяя конвейеру edit-absorb естественно их подхватить.

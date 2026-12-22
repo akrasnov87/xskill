@@ -1,268 +1,268 @@
-# Dashboard 指标口径 / Metric Definitions
+# Определения метрик Dashboard / Metric Definitions
 
-> 本文档是前端 ⓘ tooltip 的唯一事实源。审计日期 2026-07-09。
-> 审计范围：`src/xskill/dashboard/metrics.py`、`router.py`、`static/app.js`、`static/index.html`，
-> 及其数据源 `pipeline/registry.py`（表结构与写入点）、`team/server/skill_manifest.py`（推荐埋点）、`canary.py`（ux 分与裁决）。
+> Этот документ — единственный источник истины для frontend-подсказок ⓘ. Дата аудита: 2026-07-09.
+> Объём аудита: `src/xskill/dashboard/metrics.py`, `router.py`, `static/app.js`, `static/index.html`,
+> а также их источники данных `pipeline/registry.py` (структура таблиц и точки записи), `team/server/skill_manifest.py` (трекинг рекомендаций), `canary.py` (ux-баллы и вердикты).
 
-## 审计中发现的三个"死列"（多个指标的共同根因）
+## Три «мёртвых колонки», обнаруженных при аудите (общий корень многих метрик)
 
-先说三个贯穿性事实，后面多条指标的结论都由它们决定：
+Сначала три сквозных факта — от них зависит вывод по многим метрикам ниже:
 
-1. **`trajectories.ux_score` 现行代码从不写入。**
-   `update_traj_status()` 支持 `ux_score` 参数（registry.py:840），但全仓无任何调用方传它；
-   watcher 的 `_score_new` 是 noop（runner.py:1146-1153）。真实 UX 分全部走 atom 粒度落在
-   各 skill 目录的 `.ux_scores.jsonl`（canary.py `AtomCanary.append`），不回写 trajectories。
-   → 所有 `AVG(ux_score) FROM trajectories` 的口径（总览平均 ux、按生态/模型的平均 ux、
-   灰度分桶平均 ux、单 skill 版本/用户/趋势的 UX）**恒为 NULL**，前端显示 "—"。
-2. **`trajectories.skill_generated` 从不写入**（只有读取点：api/app.py、trajectory.py）。
-   → 技能产出率恒 0（app.js:29 已知并显示 "—"），按生态/模型表的"产 skill"列恒 0（且未做 "—" 处理，显示误导性的 0）。
-3. **`trajectories.skill_used` / `canary_side` 只在单机模式写入。**
-   写入点唯一：`runner.py:1222 mark_skill_used()`，仅 `_score_atoms_for_traj`（单机、读 traj 头
-   `<!-- xskill:skill=X side=Y sha=Z -->`，**单值**）调用；team server 模式的
-   `_score_atoms_for_traj_server`（runner.py:1246）遍历 atom 的 `used_skills`（**多值**）打分，
-   但**从不调用 mark_skill_used**。→ team 部署下 `skill_used`/`canary_side` 恒 NULL；
-   单机下也只记 header 里那一个 skill，atom 实际用到的多个 skill 被系统性漏计。
+1. **`trajectories.ux_score` в текущем коде никогда не пишется.**
+   `update_traj_status()` поддерживает параметр `ux_score` (registry.py:840), но ни один вызывающий код в репозитории его не передаёт;
+   `_score_new` у watcher — noop (runner.py:1146-1153). Реальные UX-баллы в.atom-гранулярности падают
+   в `.ux_scores.jsonl` каталогов каждого skill (canary.py `AtomCanary.append`) и не возвращаются в trajectories.
+   → Все метрики вида `AVG(ux_score) FROM trajectories` (средний ux в обзоре, средний ux по экосистемам/моделям,
+   средний ux по корзинам canary, UX по версиям/пользователям/тренду одного skill) **постоянно равны NULL**, frontend показывает "—".
+2. **`trajectories.skill_generated` никогда не пишется** (есть только места чтения: api/app.py, trajectory.py).
+   → Доля выпущенных навыков (yield) постоянно 0 (app.js:29 это знает и показывает "—"); колонка «произвело skill» в таблицах по экосистемам/моделям постоянно 0 (причём без обработки в "—", что вводит в заблуждение).
+3. **`trajectories.skill_used` / `canary_side` пишутся только в одиночном режиме.**
+   Единственная точка записи: `runner.py:1222 mark_skill_used()`, вызывается только из `_score_atoms_for_traj` (одиночный режим; читает заголовок traj
+   `<!-- xskill:skill=X side=Y sha=Z -->`, **одно значение**); в team server-режиме
+   `_score_atoms_for_traj_server` (runner.py:1246) перебирает `used_skills` atom'ов (**много значений**) и оценивает,
+   но **mark_skill_used не вызывает никогда**. → В team-развёртывании `skill_used`/`canary_side` постоянно NULL;
+   в одиночном режиме записывается лишь один skill из заголовка, а несколько skill, реально используемых atom'ами, систематически не учитываются.
 
-历史版本存在一个数值正确性 bug：**`tasks_extracted` 增量续拆时曾被 delta 覆盖**。
-旧版 `_on_split_done` 把本次 split 新增的 atom 数写入 `tasks_extracted`，而不是该轨迹累计
-atom 数。现行代码已经改为写 `AtomTaskStore.list_by_traj()` 返回的当前总数；但升级不会自动
-回填旧 registry 行，因此修复前已经发生过增量续拆、且之后没有重新拆分或回填的存量数据仍
-可能偏低。
+В исторических версиях был баг корректности числа: **`tasks_extracted` при инкрементальном до-разбиении перезаписывался дельтой**.
+Старый `_on_split_done` записывал в `tasks_extracted` число atom'ов, добавленных текущим split'ом, а не накопленное число
+atom'ов этой trajectory. Текущий код уже пишет текущее полное число из `AtomTaskStore.list_by_traj()`; однако обновление
+не выполняет обратное заполнение старых строк registry, поэтому старые данные, в которых до исправления уже было
+инкрементальное до-разбиение и после которого не было повторного разбиения или бэкфила, могут оставаться заниженными.
 
-## 结论汇总
+## Сводка выводов
 
-| 指标 | 展示位置 | 审计结论 | 处置 |
+| Метрика | Где отображается | Вывод аудита | Решение |
 |---|---|---|---|
-| 轨迹总数 | 总览卡片 | 可信 | 保留 |
-| 原子总数 | 总览卡片 | 口径修正后可信 | 当前写入已用全量口径；旧 registry 行可能仍偏低 |
-| 今日成本 | 总览/成本卡片 | 口径修正后可信 | UTC 日界 → 本地日界 |
-| 平均 ux（轨迹） | 总览卡片 | 不可信-可修 | 死列；改从 .ux_scores.jsonl 聚合 |
-| 单轨迹均原子 | 总览·关键指标 | 口径修正后可信 | 分子、分母仅含已成功拆分轨迹；旧 registry 行可能仍偏低 |
-| 技能产出率 | 总览·关键指标 | 不可信-下线 | 死列，前端已显 "—"，建议整卡下线 |
-| 处理成功率 | 总览·关键指标 | 口径修正后可信 | 分母剔除在途/区分 filtered |
-| 重试率 | 总览·关键指标 | 可信 | 保留 |
-| 推荐触发率 | 总览·关键指标 + 技能库表 | 不可信-可修 | 分子分母重定义（见条目） |
-| 原子采纳率 | 总览·关键指标 | 口径修正后可信 | 对齐分子分母时间窗 + 封顶 |
-| canary 晋升率 | 总览 + 灰度页 | 可信 | 保留 |
-| 按生态对比 | 总览表格 | 口径修正后可信 | 删"产 skill"/"平均 ux"死列；除幻影行 |
-| 按用户模型对比 | 总览表格 | 口径修正后可信 | 同上 |
-| 成本&用量（累计/By模型/By步骤） | 成本页 | 可信 | 保留 |
-| coding agent 占比 | 画像页 | 可信 | 保留（注明缺失兜底口径） |
-| 用户模型占比 | 画像页 | 口径修正后可信 | unknown 改写为配置桶需在 UI 注明 |
-| 团队用户列表 | 画像页 | 口径修正后可信 | last_active 语义修正；旧 registry 行的 atoms 可能偏低 |
-| 标签云 | 画像页 | 可信 | 保留（归因口径注明） |
-| 技能库存清单 | 技能库页 | 口径修正后可信 | "使用次数"列是死数据，删列 |
-| 单 skill 触发率表 | 技能库页 | 不可信-可修 | 同推荐触发率 |
-| 单 skill 详情（触发/版本/趋势/按用户） | 技能库 drill-in | 不可信-可修 | 换 atom.used_skills 口径 + 趋势排序修 |
-| 版本统计 工具/atom、token/atom | 技能库 drill-in | 口径修正后可信 | 归因粒度与估算方式注明 |
-| 离线探针触发率 | 技能库 drill-in | 可信 | 保留 |
-| 灰度分桶分布 | 灰度页 | 不可信-可修 | 剔除未触发 skill 的轨迹；ux 改源 |
-| 生态目录 | 生态目录页 | 可信 | 保留 |
-| /ux 版本聚合端点（未上前端） | API-only | 可信 | 前端 UX 数据应改用它 |
+| Всего trajectory | карточка обзора | достоверна | оставить |
+| Всего atom | карточка обзора | достоверна после исправления определения | текущая запись использует полное число; старые строки registry могут быть занижены |
+| Стоимость за сегодня | карточки обзора/стоимости | достоверна после исправления определения | граница дня UTC → локальная граница дня |
+| Средний ux (trajectory) | карточка обзора | недостоверна — можно исправить | мёртвая колонка; читать агрегат из .ux_scores.jsonl |
+| Среднее число atom на trajectory | обзор · ключевые показатели | достоверно после исправления определения | числитель и знаменатель содержат только успешно разбитые trajectory; старые строки registry могут быть занижены |
+| Доля выпущенных навыков (skill yield) | обзор · ключевые показатели | недостоверна — удалить | мёртвая колонка, frontend уже показывает "—"; рекомендуется убрать карточку целиком |
+| Доля успешной обработки | обзор · ключевые показатели | достоверна после исправления определения | исключить из знаменателя «в процессе»/отделить filtered |
+| Доля повторных попыток | обзор · ключевые показатели | достоверна | оставить |
+| Частота срабатывания рекомендаций | обзор · ключевые показатели + таблица библиотеки навыков | недостоверна — можно исправить | переопределение числителя и знаменателя (см. пункт) |
+| Доля принятия atom | обзор · ключевые показатели | достоверна после исправления определения | выровнять временные окна числителя и знаменателя + ограничить сверху |
+| Частота продвижения canary | обзор + страница canary | достоверна | оставить |
+| Сравнение по экосистемам | таблица обзора | достоверно после исправления определения | удалить мёртвые колонки «произвело skill»/«средний ux»; убрать фантомные строки |
+| Сравнение по пользовательским моделям | таблица обзора | достоверно после исправления определения | то же самое |
+| Стоимость и объём (накопительно/по модели/по шагу) | страница затрат | достоверна | оставить |
+| Доля coding agent | страница профиля | достоверна | оставить (отметить резервное определение при отсутствии данных) |
+| Доля пользовательских моделей | страница профиля | достоверна после исправления определения | переименование unknown в конфигурационную корзину нужно отметить в UI |
+| Список пользователей команды | страница профиля | достоверно после исправления определения | исправить семантику last_active; atoms старых строк registry могут быть занижены |
+| Облако тегов | страница профиля | достоверно | оставить (отметить определение атрибуции) |
+| Каталог навыков | страница библиотеки навыков | достоверно после исправления определения | колонка «число использований» — мёртвые данные, удалить колонку |
+| Таблица частоты срабатывания по одному skill | страница библиотеки навыков | недостоверна — можно исправить | как и частота срабатывания рекомендаций |
+| Детали одного skill (срабатывания/версии/тренд/по пользователям) | drill-in библиотеки навыков | недостоверна — можно исправить | перейти на определение через atom.used_skills + исправить сортировку тренда |
+| Версионная статистика: инструментов/atom, токенов/atom | drill-in библиотеки навыков | достоверна после исправления определения | отметить гранулярность атрибуции и способ оценки |
+| Частота срабатывания офлайн-пробника | drill-in библиотеки навыков | достоверна | оставить |
+| Распределение по корзинам canary | страница canary | недостоверна — можно исправить | исключить trajectory без сработавшего skill; сменить источник ux |
+| Каталог экосистем | страница каталога экосистем | достоверна | оставить |
+| /ux агрегация по версиям (ещё не на frontend) | только API | достоверна | frontend-данные UX следует перевести на неё |
 
-## 逐指标条目
+## Постатейный разбор метрик
 
-### 轨迹总数（overview.trajs）
-- 定义：registry 中已入库的轨迹行数。
-- SQL/代码口径：`DashboardMetrics.overview()` — `SELECT COUNT(*) FROM trajectories`。
-- 数据源：`trajectories` 表，`discover_trajectories()` 扫盘 upsert。
-- 已知误差/偏差：包含 filtered/error 轨迹（"入库"而非"处理成功"），与 tooltip"已入库的对话轨迹文件总数"一致。
-- 审计结论与处置：**可信**，保留。
+### Всего trajectory (overview.trajs)
+- Определение: число строк trajectory, уже записанных в registry.
+- Определение SQL/код: `DashboardMetrics.overview()` — `SELECT COUNT(*) FROM trajectories`.
+- Источник: таблица `trajectories`, `discover_trajectories()` сканирует диск с upsert.
+- Известные ошибки/смещения: включает trajectory со статусами filtered/error («записаны», а не «успешно обработаны»); соответствует подсказке «общее число файлов диалоговых trajectory, записанных в базу».
+- Вывод аудита и решение: **достоверна**, оставить.
 
-### 原子总数（overview.atoms）
-- 定义：所有轨迹拆出的 AtomTask 总数。
-- SQL/代码口径：`overview()` — `COALESCE(SUM(tasks_extracted),0)`。
-- 数据源：`trajectories.tasks_extracted`，由 `_on_split_done → update_traj_offset` 写入。
-- 已知误差/偏差：现行写入使用 `len(store.list_by_traj(traj_id))` 的全量口径；修复前已经
-  发生过增量续拆、且之后没有重新拆分或回填的旧 registry 行可能仍低于磁盘
-  `<traj_id>/tasks/atom_*.json` 文件数。
-- 审计结论与处置：**口径修正后可信**。当前写入链路已修复；需要精确统计旧数据时，应以
-  `AtomTaskStore.list_by_traj` 的结果回填或重新拆分。
+### Всего atom (overview.atoms)
+- Определение: суммарное число AtomTask, извлечённых из всех trajectory.
+- Определение SQL/код: `overview()` — `COALESCE(SUM(tasks_extracted),0)`.
+- Источник: `trajectories.tasks_extracted`, пишется через `_on_split_done → update_traj_offset`.
+- Известные ошибки/смещения: текущая запись использует полное число через `len(store.list_by_traj(traj_id))`; старые строки registry, в которых до исправления уже было
+  инкрементальное до-разбиение и после которого не было повторного разбиения или бэкфила, могут быть меньше числа
+  файлов `<traj_id>/tasks/atom_*.json` на диске.
+- Вывод аудита и решение: **достоверна после исправления определения**. Текущий путь записи исправлен; для точной статистики старых данных следует выполнить
+  бэкфил по результату `AtomTaskStore.list_by_traj` или повторное разбиение.
 
-### 今日成本（cost.today）
-- 定义：今天 xskill 流水线 LLM/embedding 调用累计成本（USD）。
-- SQL/代码口径：`registry.usage_summary()` — `SUM(cost_usd) WHERE ts >= date('now')`。
-- 数据源：`llm_usage` 表，`record_usage()` 旁路 telemetry；`ts DEFAULT datetime('now')`（**UTC**）。
-- 已知误差/偏差：`date('now')` 是 UTC 日界。本地 UTC+8 时，每天 08:00 前"今日"仍统计昨天 16:00 起的窗口，与 tooltip"今天"不符。另：`estimated` 字段（存在非 config 价源）前端未展示。
-- 审计结论与处置：**口径修正后可信**。改用本地日界：`ts >= datetime('now','localtime','start of day','utc')`（ts 存 UTC，取本地当日零点换算回 UTC 比较）。
+### Стоимость за сегодня (cost.today)
+- Определение: накопленная стоимость вызовов LLM/embedding конвейера xskill за сегодня (USD).
+- Определение SQL/код: `registry.usage_summary()` — `SUM(cost_usd) WHERE ts >= date('now')`.
+- Источник: таблица `llm_usage`, `record_usage()` — обходной путь телеметрии; `ts DEFAULT datetime('now')` (**UTC**).
+- Известные ошибки/смещения: `date('now')` — граница дня по UTC. При локальном UTC+8 до 08:00 каждое утро «сегодня» всё ещё считает окно с 16:00 вчерашнего дня, что не соответствует подсказке «сегодня». Кроме того, поле `estimated` (наличие не-config источника цен) на frontend не показывается.
+- Вывод аудита и решение: **достоверна после исправления определения**. Перейти на локальную границу дня: `ts >= datetime('now','localtime','start of day','utc')` (ts хранится в UTC; берётся локальная полночь дня, пересчитанная в UTC, для сравнения).
 
-### 平均 ux（overview.avg_ux）
-- 定义（tooltip）：所有轨迹的平均用户体验分（1–10）。
-- SQL/代码口径：`overview()` — `AVG(ux_score) FROM trajectories`。
-- 数据源：`trajectories.ux_score` —— **死列，现行代码从不写入**（见文首事实 1）。真实 UX 分在各 skill 目录 `.ux_scores.jsonl`（atom 粒度，`AtomCanary.append` 写，含 side/commit_sha/user_model）。
-- 已知误差/偏差：恒 NULL → 0.0，前端 `ux()` 显示 "—"。指标名存实亡。
-- 审计结论与处置：**不可信-可修**。改为扫 `skill_dir/*/.ux_scores.jsonl` 聚合全局均分（`canary.load_ux_scores`，可限 days 窗口），或在打分链路回写轨迹级均分。前者与"分析而非埋点"设计一致，推荐前者。
+### Средний ux (overview.avg_ux)
+- Определение (подсказка): средний балл пользовательского опыта (1–10) по всем trajectory.
+- Определение SQL/код: `overview()` — `AVG(ux_score) FROM trajectories`.
+- Источник: `trajectories.ux_score` — **мёртвая колонка, в текущем коде никогда не пишется** (см. факт 1 в начале). Реальные UX-баллы лежат в `.ux_scores.jsonl` каталогов каждого skill (гранулярность atom, пишет `AtomCanary.append`, содержит side/commit_sha/user_model).
+- Известные ошибки/смещения: постоянно NULL → 0.0, frontend `ux()` показывает "—". Метрика существует только по названию.
+- Вывод аудита и решение: **недостоверна — можно исправить**. Перейти на сканирование `skill_dir/*/.ux_scores.jsonl` и агрегацию глобального среднего (`canary.load_ux_scores`, можно ограничить окном days), либо писать средний балл уровня trajectory обратно в цепочке выставления оценок. Первый вариант соответствует принципу «анализ вместо трекинга» — рекомендуется он.
 
-### 单轨迹均原子（overview.avg_atoms_per_traj）
-- 定义：已成功拆分轨迹的平均原子数。
-- SQL/代码口径：`overview()` 在同一条查询中计算 `split_atoms / split_trajs`。分子
-  `split_atoms` 是状态属于 `split_done`、`indexed`、`clustering`、`done` 的轨迹的
-  `tasks_extracted` 之和；分母 `split_trajs` 使用完全相同的四个状态范围。
-- 空值语义：没有符合状态范围的轨迹时返回 `null`；存在符合状态范围的轨迹、但这些轨迹的
-  原子数之和为零时返回 `0.0`。
-- 数据源：`trajectories.status` 和 `trajectories.tasks_extracted`。`overview.trajs` 与
-  `overview.atoms` 仍统计全表；卡片中的 `overview.atoms` 不是本平均值的分子。
-- 已知误差/偏差：修复前已发生增量续拆、且之后没有重新拆分或回填的旧 registry 行可能
-  仍偏低；现行写入链路已使用累计原子数。
-- 审计结论与处置：**口径修正后可信**。分子和分母已经限定为相同的已成功拆分轨迹范围；
-  存量旧数据可按磁盘原子总数回填。
+### Среднее число atom на trajectory (overview.avg_atoms_per_traj)
+- Определение: среднее число atom для успешно разбитых trajectory.
+- Определение SQL/код: `overview()` вычисляет `split_atoms / split_trajs` в одном запросе. Числитель
+  `split_atoms` — сумма `tasks_extracted` trajectory, чей статус принадлежит к `split_done`, `indexed`, `clustering`, `done`; знаменатель `split_trajs`
+  использует точно те же четыре статуса.
+- Семантика пустого значения: если trajectory, подходящих под набор статусов, нет — возвращается `null`; если такие trajectory есть, но сумма их
+  atom'ов равна нулю — возвращается `0.0`.
+- Источник: `trajectories.status` и `trajectories.tasks_extracted`. `overview.trajs` и
+  `overview.atoms` по-прежнему считают по всей таблице; `overview.atoms` в карточке — не числитель этого среднего.
+- Известные ошибки/смещения: старые строки registry, в которых до исправления уже было инкрементальное до-разбиение и после которого не было повторного разбиения или бэкфила, могут быть
+  занижены; текущий путь записи уже использует накопленное число atom'ов.
+- Вывод аудита и решение: **достоверна после исправления определения**. Числитель и знаменатель уже ограничены одним и тем же набором успешно разбитых trajectory;
+  старые накопленные данные можно бэкфиллить по общему числу atom'ов на диске.
 
-### 技能产出率（overview.skill_yield）
-- 定义（tooltip）：生成了 skill 的轨迹数 ÷ 轨迹总数。
-- SQL/代码口径：`overview()` — `SUM(skill_generated IS NOT NULL AND !='') / COUNT(*)`。
-- 数据源：`trajectories.skill_generated` —— **死列，从不写入**（skill 实际经 atom → `.candidates.yml` → git 落地，不回写该列）。
-- 已知误差/偏差：恒 0%；app.js:29-31 已认知并显示 "—"。
-- 审计结论与处置：**不可信-下线**。"轨迹 → skill"在 atom 聚类架构下已不是一对一关系，该指标语义本身过时；建议卡片下线（若要保留"产出"信号，用 atom_adoption 的"有 atom 被采纳的轨迹占比"另立指标）。
+### Доля выпущенных навыков (overview.skill_yield)
+- Определение (подсказка): число trajectory, породивших skill, ÷ общее число trajectory.
+- Определение SQL/код: `overview()` — `SUM(skill_generated IS NOT NULL AND !='') / COUNT(*)`.
+- Источник: `trajectories.skill_generated` — **мёртвая колонка, никогда не пишется** (skill фактически доводится до жизни через atom → `.candidates.yml` → git, без записи в эту колонку).
+- Известные ошибки/смещения: постоянно 0%; app.js:29-31 это учитывает и показывает "—".
+- Вывод аудита и решение: **недостоверна — удалить**. В архитектуре кластеризации atom связь «trajectory → skill» больше не является отношением «один-к-одному»; сама семантика метрики устарела. Рекомендуется убрать карточку (если нужен сигнал «результативности», вынести отдельной метрикой «доля trajectory, где был принят хотя бы один atom» из atom_adoption).
 
-### 处理成功率（overview.success_rate）
-- 定义（tooltip）：处理到 done 的轨迹占比。
-- SQL/代码口径：`overview()` — `SUM(status='done') / COUNT(*)`。
-- 数据源：`trajectories.status`（状态机见 `TrajectoryStatus`）。
-- 已知误差/偏差：分母混入三类非失败：(a) 在途（discovered/splitting/split_done/indexed/clustering），刚入库一批轨迹时"成功率"瞬间被稀释；(b) `filtered`（interest not_fit，**主动跳过**非失败）；(c) `updated`（等重拆）。真失败只有 `error`。
-- 审计结论与处置：**口径修正后可信**。改为终态口径：`done / (done + error + filtered)` 并把 filtered 单列，或直接展示 `get_status_counts()` 状态分布替代单一比率。
+### Доля успешной обработки (overview.success_rate)
+- Определение (подсказка): доля trajectory, доведённых обработки до done.
+- Определение SQL/код: `overview()` — `SUM(status='done') / COUNT(*)`.
+- Источник: `trajectories.status` (машина состояний см. `TrajectoryStatus`).
+- Известные ошибки/смещения: в знаменатель попадают три не-провала: (a) «в процессе» (discovered/splitting/split_done/indexed/clustering) — при массовой загрузке новых trajectory «доля успеха» мгновенно разбавляется; (b) `filtered` (interest not_fit, **преднамеренный пропуск**, не провал); (c) `updated` (ожидание повторного разбиения). Настоящий провал — только `error`.
+- Вывод аудита и решение: **достоверна после исправления определения**. Перейти на терминальное определение: `done / (done + error + filtered)` и вынести filtered отдельно, либо показывать распределение статусов из `get_status_counts()` вместо единичного коэффициента.
 
-### 重试率（overview.retry_rate）
-- 定义：处理中发生过重试的轨迹占比。
-- SQL/代码口径：`overview()` — `SUM(retry_count>0) / COUNT(*)`。
-- 数据源：`trajectories.retry_count`（`increment_retry` + cluster partial-fail 回写）。
-- 已知误差/偏差：无实质问题；分母同样含在途轨迹（轻微稀释），可接受。
-- 审计结论与处置：**可信**，保留。
+### Доля повторных попыток (overview.retry_rate)
+- Определение: доля trajectory, в обработке которых случались повторные попытки.
+- Определение SQL/код: `overview()` — `SUM(retry_count>0) / COUNT(*)`.
+- Источник: `trajectories.retry_count` (`increment_retry` + запись при частичном сбое кластеризации).
+- Известные ошибки/смещения: существенных проблем нет; знаменатель тоже включает «находящиеся в процессе» trajectory (лёгкое разбавление) — приемлемо.
+- Вывод аудита и решение: **достоверна**, оставить.
 
-### 推荐触发率（rates.trigger / 技能库"单 skill 触发率"表）
-- 定义（tooltip）：被推荐给用户的 skill 中、随后被实际采用的占比；单 skill = 被采用次数 ÷ 被推荐(去重用户)，封顶 100%。
-- SQL/代码口径：`DashboardMetrics.trigger_rate()` —
-  分母 `SELECT skill, COUNT(DISTINCT client_id) FROM recommendation_log GROUP BY skill`；
-  分子 `SELECT skill_used, COUNT(*) FROM trajectories WHERE skill_used!='' GROUP BY skill_used`；
-  单 skill rate = `min(used/rec*100, 100)`；overall = 被用过的被推荐 skill 数 ÷ 被推荐 skill 总数。
-- 数据源：`recommendation_log`（`skill_manifest.build_manifest` 每次 client sync、每个 recommended slot 各插一条，≤20 条/次/客户端——**注水源**；仅 bucket=recommended，ranked-80 槽位不记）；`trajectories.skill_used`（仅单机模式写、单值，见文首事实 3）。
-- 已知误差/偏差（按严重度）：
-  1. **分子分母来自互斥的部署模式**：recommendation_log 只在 team server sync 写；skill_used 只在单机打分链路写。team 部署下分子恒 0 → 触发率结构性为 0；单机部署下分母恒空 → 表恒空。当前实现下该指标**在任何一种部署里都算不出真值**。
-  2. 分母注水：每次 sync 重复插行。`COUNT(DISTINCT client_id)` 是止血补丁：把分母语义改成了"被推荐过的去重客户端数"，但分子仍是"使用事件数"（一个客户端可贡献多条轨迹）——**分子分母量纲不一致**，才需要 min(...,100) 封顶第二层补丁。
-  3. 无时间因果：使用发生在推荐之前也计入"被推荐后采用"。tooltip 里"随后"不成立。
-  4. 分子单值漏计：atom 的 `used_skills` 多值不进 `skill_used`；历史逗号分隔值（`Registry.trajectories_using` 按 LIKE 匹配的那种）在 `GROUP BY skill_used` 下整串不匹配。
-  5. overall 与 by_skill 语义不同（"有采用的技能占比" vs "采用率"），共用一个"触发率"名字易误读。
-- 审计结论与处置：**不可信-可修**。正确口径应为事件级配对：
-  分母 = 去重 `(client_id, skill)` 推荐对（`recommendation_log`，首个 ts 为准）；
-  分子 = 该 client 在推荐 ts **之后**的 atom `used_skills` 含该 skill 的去重 `(client_id, skill)` 对
-  （client 归因走 `watch_dirs.ecosystem='team_client'` 的 label JOIN）；
-  率 = 命中对数 ÷ 推荐对数，天然 ≤100%，撤掉封顶补丁。写入侧建议 `record_recommendation`
-  幂等化（同 (client_id, skill, side, sha) 不重插）从根上止注水。
+### Частота срабатывания рекомендаций (rates.trigger / таблица «частота срабатывания по одному skill» в библиотеке навыков)
+- Определение (подсказка): доля skill, порекомендованных пользователю и затем фактически принятых; для одного skill = число принятий ÷ число рекомендаций (уникальные пользователи), с ограничением сверху 100%.
+- Определение SQL/код: `DashboardMetrics.trigger_rate()` —
+  знаменатель `SELECT skill, COUNT(DISTINCT client_id) FROM recommendation_log GROUP BY skill`;
+  числитель `SELECT skill_used, COUNT(*) FROM trajectories WHERE skill_used!='' GROUP BY skill_used`;
+  rate одного skill = `min(used/rec*100, 100)`; overall = число порекомендованных skill, которые хоть раз использовались ÷ общее число порекомендованных skill.
+- Источник: `recommendation_log` (`skill_manifest.build_manifest` вставляет по одной записи на каждый рекомендованный слот при каждой синхронизации клиента, ≤20 записей/раз/клиент — **источник «размывания»**; только bucket=recommended, слоты ranked-80 не фиксируются); `trajectories.skill_used` (пишется только в одиночном режиме, одно значение, см. факт 3 в начале).
+- Известные ошибки/смещения (по убыванию серьёзности):
+  1. **Числитель и знаменатель приходят из взаимоисключающих режимов развёртывания**: recommendation_log пишется только при sync team server; skill_used — только в одиночной цепочке оценивания. В team-развёртывании числитель постоянно 0 → частота срабатывания структурно равна 0; в одиночном развёртывании знаменатель постоянно пуст → таблица постоянно пуста. В текущей реализации метрика **не может вычиснить истинное значение ни в одном из режимов развёртывания**.
+  2. Размывание знаменателя: каждая sync вставляет строки заново. `COUNT(DISTINCT client_id)` — заплатка «остановки крови»: семантика знаменателя стала «уникальное число клиентов, которым когда-либо рекомендовали», но числитель по-прежнему «число событий использования» (один клиент может дать несколько trajectory) — **размерности числителя и знаменателя не совпадают**, и только поэтому понадобилась вторая заплатка — ограничение min(...,100).
+  3. Нет временной причинности: использование, случившееся до рекомендации, всё равно засчитывается как «принято после рекомендации». «Затем» в подсказке неверно.
+  4. Потеря многословности в числителе: многословные `used_skills` atom'ов не попадают в `skill_used`; исторические значения через запятую (таковые, которые `Registry.trajectories_using` ищет по LIKE) при `GROUP BY skill_used` не совпадают целиком.
+  5. overall и by_skill имеют разную семантику («доля навыков с принятия» против «частоты принятия»), общее имя «частота срабатывания» легко вводит в заблуждение.
+- Вывод аудита и решение: **недостоверна — можно исправить**. Корректное определение — паровка на уровне событий:
+  знаменатель = уникальные пары `(client_id, skill)` рекомендаций (`recommendation_log`, по первому ts);
+  числитель = уникальные пары `(client_id, skill)`, где у этого клиента **после** ts рекомендации в `used_skills` какого-либо atom есть данный skill
+  (атрибуция клиента через label JOIN по `watch_dirs.ecosystem='team_client'`);
+  частота = число попавших пар ÷ число пар рекомендаций, естественным образом ≤100%, заплатку ограничения снять. На стороне записи рекомендуется
+  идемпотентный `record_recommendation` (не вставлять повторно те же (client_id, skill, side, sha)) — это устранит размывание в корне.
 
-### 原子采纳率（rates.adoption）
-- 定义（tooltip）：拆出的原子中被聚合进某个 skill 的比例。
-- SQL/代码口径：`adoption_rate()` — `COUNT(DISTINCT atom_id) FROM atom_adoption` ÷ `SUM(tasks_extracted) FROM trajectories`。
-- 数据源：`atom_adoption`（cluster 落 `.candidates.yml` 后 `record_atom_adoption`，runner.py:1426/1498）；`trajectories.tasks_extracted`。
-- 已知误差/偏差：
-  1. **分子分母时间窗不一致**：分子是全历史累计（仅 `rebuild --force` 经 `clear_rebuild_derived_state` 清空）；分母是 registry 当前值——eco 级 `reset_trajectories` 把 tasks_extracted 清 0 但不动 atom_adoption、`unregister_dir` 级联删轨迹行、旧 registry 行可能低估 tasks_extracted → 分子可大于分母，`_pct` **无封顶**，可显示 >100%。
-  2. `was_new=True` 恒写死（runner.py:1427/1499），列语义（首次/覆盖）名存实亡——不影响本指标（DISTINCT 去重），但列已是摆设。
-- 审计结论与处置：**口径修正后可信**。分子改为只计当前仍存在的 atom（`atom_adoption.atom_id` 与磁盘 atom 交集，或 reset 时同步清对应 atom_adoption 行）；回填修复前可能偏低的分母；保险再加 min(...,100)。
+### Доля принятия atom (rates.adoption)
+- Определение (подсказка): доля извлечённых atom'ов, агрегированных в какой-либо skill.
+- Определение SQL/код: `adoption_rate()` — `COUNT(DISTINCT atom_id) FROM atom_adoption` ÷ `SUM(tasks_extracted) FROM trajectories`.
+- Источник: `atom_adoption` (`record_atom_adoption` после того, как cluster кладёт `.candidates.yml`, runner.py:1426/1498); `trajectories.tasks_extracted`.
+- Известные ошибки/смещения:
+  1. **Временные окна числителя и знаменателя не совпадают**: числитель — накопление за всю историю (очищается только `rebuild --force` через `clear_rebuild_derived_state`); знаменатель — текущее значение registry: экосистемный `reset_trajectories` обнуляет tasks_extracted, но не трогает atom_adoption; `unregister_dir` каскадно удаляет строки trajectory; старые строки registry могут недооценивать tasks_extracted → числитель может превысить знаменатель, `_pct` **без ограничения сверху**, может показать >100%.
+  2. `was_new=True` жёстко прописано (runner.py:1427/1499), семантика колонки (первичная/перезапись) существует только по названию — на эту метрику не влияет (DISTINCT дедуплицирует), но колонка уже декоративна.
+- Вывод аудита и решение: **достоверна после исправления определения**. В числитель засчитывать только atom, которые ещё существуют (пересечение `atom_adoption.atom_id` с atom'ами на диске, либо при reset синхронно очищать соответствующие строки atom_adoption); бэкфиллить возможно заниженный до исправления знаменатель; для подстраховки добавить min(...,100).
 
-### canary 晋升率（rates.promotion / 灰度页）
-- 定义：灰度候选裁决中晋升为正式版的比例 = 晋升 ÷ 已裁决（晋升+拒绝+超时丢弃）。
-- SQL/代码口径：`promotion_rate()` — `SELECT action, COUNT(*) FROM canary_decision GROUP BY action`；rate = promoted / (promoted+rejected+timeout_discarded)。
-- 数据源：`canary_decision`，`check_and_decide` 终态裁决时 `_record_decision` 写入（canary.py:580）。
-- 已知误差/偏差：`merge_failed`（合并失败）不入表，正确（非裁决）；`rebuild --force` 会清空历史。埋点与裁决同点位，无注水。
-- 审计结论与处置：**可信**，保留。tooltip 与实现一致。
+### Частота продвижения canary (rates.promotion / страница canary)
+- Определение: доля кандидатов canary, продвинутых в официальную версию по итогам вердикта = продвижения ÷ разрешённые (продвинутые + отклонённые + отброшенные по таймауту).
+- Определение SQL/код: `promotion_rate()` — `SELECT action, COUNT(*) FROM canary_decision GROUP BY action`; rate = promoted / (promoted+rejected+timeout_discarded).
+- Источник: `canary_decision`, пишет `_record_decision` при терминальном вердикте `check_and_decide` (canary.py:580).
+- Известные ошибки/смещения: `merge_failed` (сбой слияния) в таблицу не попадает — правильно (это не вердикт); `rebuild --force` очищает историю. Трекинг и вердикт — в одной точке, размывания нет.
+- Вывод аудита и решение: **достоверна**, оставить. Подсказка соответствует реализации.
 
-### 按生态对比（by-domain / eco-body 表）
-- 定义：轨迹按生态（team_client 改按真实 coding agent）分组的轨迹数/均原子/产 skill/平均 ux。
-- SQL/代码口径：`by_ecosystem()` — `watch_dirs LEFT JOIN trajectories`，`CASE WHEN wd.ecosystem='team_client' THEN COALESCE(NULLIF(t.source_harness,''),:hlabel) ELSE wd.ecosystem END` 分组。
-- 数据源：`watch_dirs.ecosystem` + `trajectories.source_harness`（discover 时读 sidecar）。
-- 已知误差/偏差：(a) "产 skill" 列 = skill_generated 死列，恒 0 且前端不做 "—" 处理；(b) "平均 ux" 列 = ux_score 死列，恒 "—"；(c) LEFT JOIN 让 0 轨迹的 watch_dir 也出一行（空 team_client 目录出成 `unknown` 幻影行，trajs=0）；(d) 分组主体（轨迹/均原子）本身正确。
-- 审计结论与处置：**口径修正后可信**。删"产 skill"与"平均 ux"两列（或 ux 改 `.ux_scores.jsonl` 口径按 harness 聚合）；JOIN 加 `WHERE t.id IS NOT NULL` 去幻影行。
+### Сравнение по экосистемам (by-domain / таблица eco-body)
+- Определение: число trajectory / среднее число atom / произведённые skill / средний ux по экосистемам (для team_client — по реальному coding agent).
+- Определение SQL/код: `by_ecosystem()` — `watch_dirs LEFT JOIN trajectories`, группировка по `CASE WHEN wd.ecosystem='team_client' THEN COALESCE(NULLIF(t.source_harness,''),:hlabel) ELSE wd.ecosystem END`.
+- Источник: `watch_dirs.ecosystem` + `trajectories.source_harness` (читается из sidecar при discover).
+- Известные ошибки/смещения: (a) колонка «произвело skill» = мёртвая колонка skill_generated, постоянно 0, и frontend не делает её "—"; (b) колонка «средний ux» = мёртвая колонка ux_score, постоянно "—"; (c) LEFT JOIN даёт строку и для watch_dir с 0 trajectory (пустой каталог team_client выходит фантомной строкой `unknown`, trajs=0); (d) сам предмет группировки (trajectory/среднее число atom) корректен.
+- Вывод аудита и решение: **достоверно после исправления определения**. Удалить колонки «произвело skill» и «средний ux» (или перевести ux на источник `.ux_scores.jsonl` с агрегацией по harness); в JOIN добавить `WHERE t.id IS NOT NULL` для удаления фантомных строк.
 
-### 按用户模型对比（by-domain / model-body 表）
-- 定义：按 `source_model` 分组的同上四列。
-- SQL/代码口径：`by_model()` — `GROUP BY COALESCE(source_model,:mlabel)`。
-- 数据源：`trajectories.source_model`（sidecar）。
-- 已知误差/偏差：同 by_ecosystem 的死列问题（产 skill / 平均 ux）。分组正确。
-- 审计结论与处置：**口径修正后可信**，同上删两列。
+### Сравнение по пользовательским моделям (by-domain / таблица model-body)
+- Определение: те же четыре колонки, сгруппированные по `source_model`.
+- Определение SQL/код: `by_model()` — `GROUP BY COALESCE(source_model,:mlabel)`.
+- Источник: `trajectories.source_model` (sidecar).
+- Известные ошибки/смещения: те же проблемы мёртвых колонок, что и в by_ecosystem (произвело skill / средний ux). Группировка корректна.
+- Вывод аудита и решение: **достоверно после исправления определения**, удалить те же две колонки.
 
-### 成本 & 用量（cost 页：累计/tokens/calls/按模型/按步骤）
-- 定义：llm_usage 全量聚合。
-- SQL/代码口径：`registry.usage_summary()` — 全表 SUM/COUNT + GROUP BY step / model。
-- 数据源：`llm_usage`，每次 LLM/embedding 调用 `record_usage` 旁路写入；`rebuild` 刻意保留（已花的钱）。
-- 已知误差/偏差：仅"今日"卡的 UTC 日界问题（见"今日成本"条）。其余无发现。
-- 审计结论与处置：**可信**，保留。
+### Стоимость и объём (страница затрат: накопительно/tokens/calls/по модели/по шагу)
+- Определение: полная агрегация llm_usage.
+- Определение SQL/код: `registry.usage_summary()` — SUM/COUNT по всей таблице + GROUP BY step / model.
+- Источник: `llm_usage`, запись через `record_usage` при каждом вызове LLM/embedding как обходной путь; `rebuild` намеренно сохраняет (уже потраченные деньги).
+- Известные ошибки/смещения: только проблема границы дня UTC у карточки «сегодня» (см. пункт «Стоимость за сегодня»). Иначе ничего не найдено.
+- Вывод аудита и решение: **достоверна**, оставить.
 
-### 用户 coding agent 占比（profile 页 harness 表）
-- 定义：按轨迹来源 coding agent（harness）的轨迹占比。
-- SQL/代码口径：`registry.harness_share()` — `_HARNESS_EXPR`：`source_harness` 缺失时非 team/manual 目录回退 `wd.ecosystem`，再缺退 `:hlabel`（config `dashboard.default_harness`，默认 unknown）。
-- 数据源：`trajectories.source_harness` + `watch_dirs.ecosystem`。
-- 已知误差/偏差：兜底桶名可被 config 改成某个真实 harness 名——把"未知"计入该 harness 份额，UI 无标注（见下条同理）。逻辑本身合理。
-- 审计结论与处置：**可信**（默认 unknown 配置下）；若配置了 default_harness，UI 应注明"含未归因轨迹"。
+### Доля coding agent пользователя (таблица harness на странице профиля)
+- Определение: доля trajectory по coding agent (harness) их происхождения.
+- Определение SQL/код: `registry.harness_share()` — `_HARNESS_EXPR`: при отсутствии `source_harness` для не-team/не-manual каталогов откат к `wd.ecosystem`, при дальнейшей нехватке — к `:hlabel` (config `dashboard.default_harness`, по умолчанию unknown).
+- Источник: `trajectories.source_harness` + `watch_dirs.ecosystem`.
+- Известные ошибки/смещения: имя резервной корзины может быть изменено конфигом на имя реального harness — тогда «неизвестное» засчитывается в долю этого harness, а в UI нет пометки (см. следующий пункт — та же логика). Сама логика разумна.
+- Вывод аудита и решение: **достоверна** (при конфигурации по умолчанию unknown); если задан default_harness, UI должен отмечать «включая trajectory без атрибуции».
 
-### 用户模型占比（profile 页 model 表）
-- 定义：按 `source_model` 的轨迹占比。
-- SQL/代码口径：`registry.model_share(unknown_label=default_model)` — `COALESCE(source_model,:mlabel)`。
-- 数据源：`trajectories.source_model`。
-- 已知误差/偏差：看板路由把 unknown 桶**改名为 config 的 `dashboard.default_model`**（router.py:44,81）——历史无 sidecar 的轨迹全记到该模型名下，抬高其占比；tooltip 未披露。注意 canary 的 `eligible_models` 用默认 'unknown' 语义，两条路径已正确分离。
-- 审计结论与处置：**口径修正后可信**。UI 对该桶标注"(默认归类)"，或不改名保留 unknown 行。
+### Доля пользовательских моделей (таблица model на странице профиля)
+- Определение: доля trajectory по `source_model`.
+- Определение SQL/код: `registry.model_share(unknown_label=default_model)` — `COALESCE(source_model,:mlabel)`.
+- Источник: `trajectories.source_model`.
+- Известные ошибки/смещения: роутер dashboard **переименовывает** корзину unknown в `dashboard.default_model` из конфига (router.py:44,81) — все исторические trajectory без sidecar записываются на имя этой модели, завышая её долю; подсказка этого не раскрывает. Заметьте: `eligible_models` в canary использует семантику по умолчанию 'unknown' — два пути уже корректно разделены.
+- Вывод аудита и решение: **достоверно после исправления определения**. Отметить эту корзину в UI как «(классификация по умолчанию)» или не переименовывать, оставив строку unknown.
 
-### 团队用户列表（profile 页 users 表）
-- 定义：team server 上每个 client 的轨迹数/原子数/最近活跃。
-- SQL/代码口径：`users()` — `watch_dirs.ecosystem='team_client'` 按 label(=client_id) 分组，`MAX(t.updated_at)` 作 last_active。
-- 数据源：`watch_dirs`（upload 端点注册，label=client_id）+ `trajectories`。这就是已知问题 3 的现状：**trajectories 无用户归因列**，按用户的一切只能靠 team_client watch_dir 的 label 粗归因；单机轨迹无用户归属。
-- 已知误差/偏差：(a) `last_active` 实为**流水线最后写该行的时间**（重拆/rebuild/打分都会 bump updated_at），不是用户最后上传时间；(b) 修复前发生过增量续拆、且未重新拆分或回填的旧 registry 行，其 atoms 可能偏低；(c) 归因粒度=目录，client 换 id 即算新用户。
-- 审计结论与处置：**口径修正后可信**。last_active 改 `MAX(discovered_at)`（入库时间近似上传时间）或按轨迹 sidecar 时间；表头注明"目录级归因"。
+### Список пользователей команды (таблица users на странице профиля)
+- Определение: число trajectory / число atom / последняя активность каждого client'а на team server.
+- Определение SQL/код: `users()` — фильтрация `watch_dirs.ecosystem='team_client'` с группировкой по label (=client_id), `MAX(t.updated_at)` как last_active.
+- Источник: `watch_dirs` (регистрируется endpoint'ом upload, label=client_id) + `trajectories`. Это и есть суть известной проблемы 3: **у trajectories нет колонки атрибуции пользователя**, всё «по пользователям» возможно лишь грубой атрибуцией через label watch_dir team_client; у одиночных trajectory принадлежности к пользователю нет вовсе.
+- Известные ошибки/смещения: (a) `last_active` — на самом деле **время последней записи строки конвейером** (повторное разбиение/rebuild/оценивание всех обновляют updated_at), а не время последней загрузки пользователем; (b) в старых строках registry, где до исправления было инкрементальное до-разбиение без повторного разбиения или бэкфила, atoms могут быть занижены; (c) гранулярность атрибуции = каталог; client со сменой id считается новым пользователем.
+- Вывод аудита и решение: **достоверно после исправления определения**. last_active заменить на `MAX(discovered_at)` (время записи как приближение времени загрузки) или по времени sidecar trajectory; в заголовке таблицы отметить «атрибуция на уровне каталога».
 
-### 标签云（profile 页 tagcloud）
-- 定义：全部已拆 atom 的 tags 计数聚合（小写归一），字号 ∝ 次数，附贡献用户。
-- SQL/代码口径：`tag_cloud()` — 遍历 watch_dirs，`_resolve_local_root` 重映射路径后 `AtomTaskStore.all_atoms()` 扫盘计数；team_client 目录的 atom 归属 label 用户。
-- 数据源：磁盘 atom JSON（分析式，无埋点）。
-- 已知误差/偏差：(a) 用户归因同 users 条的目录级粗归因，本机目录 atom 计数但不归属用户；(b) 每次请求全量扫盘，目录多时慢（性能非口径问题）；(c) 单目录不可读整目录跳过（OSError 吞掉），数据不全时无提示。
-- 审计结论与处置：**可信**，保留。UI 副标题已写明口径。
+### Облако тегов (tagcloud на странице профиля)
+- Определение: агрегированный подсчёт тегов всех разбитых atom'ов (нормализация в нижний регистр), размер шрифта ∝ числу, с указанием внесших пользователей.
+- Определение SQL/код: `tag_cloud()` — обход watch_dirs, после ремэппинга путей через `_resolve_local_root` — сканирование диска и подсчёт через `AtomTaskStore.all_atoms()`; atom'ы из каталогов team_client относятся к пользователю по label.
+- Источник: JSON atom'ов на диске (аналитический подход, без трекинга).
+- Известные ошибки/смещения: (a) атрибуция пользователей — та же грубая атрибуция на уровне каталога, что и в пункте users; atom'ы локальных каталогов считаются, но пользователю не относятся; (b) при каждом запросе полное сканирование диска, при множестве каталогов медленно (проблема производительности, не определения); (c) нечитаемый каталог целиком пропускается (OSError проглатывается), при неполноте данных предупреждения нет.
+- Вывод аудита и решение: **достоверно**, оставить. Подзаголовок UI уже указывает определение.
 
-### 技能库存清单（skills 页目录表）
-- 定义：skill 目录扫盘：name/state(git 分支)/description/version/候选数/使用次数。
-- SQL/代码口径：`skills_catalog()` — 读目录 + SKILL.md frontmatter + `.candidates.yml`；state 由 `.git/refs/heads` + packed-refs 判 baby/main/staging。
-- 数据源：磁盘（分析式）。
-- 已知误差/偏差：**"使用次数"列 = frontmatter `metadata.use_count`，模板初始化为 0 后无任何代码递增——恒 0 的死数据**（D7 已在 drill-in 用 trajectories 实算替代，但列表页还挂着死列）。version 同为 frontmatter 自报。state/候选数可信。
-- 审计结论与处置：**口径修正后可信**。删"使用次数"列，或改为 drill-in 同源的实算触发数（注意后者在 team 模式因 skill_used 死列同样是 0，见下条——先修触发口径再谈补列）。
+### Каталог навыков (таблица каталогов на странице skills)
+- Определение: сканирование каталогов skill на диске: name/state (ветка git)/description/version/число кандидатов/число использований.
+- Определение SQL/код: `skills_catalog()` — чтение каталогов + frontmatter SKILL.md + `.candidates.yml`; state определяется по `.git/refs/heads` + packed-refs как baby/main/staging.
+- Источник: диск (аналитический подход).
+- Известные ошибки/смещения: **колонка «число использований» = frontmatter `metadata.use_count`, инициализируется шаблоном в ноль и больше нигде не инкрементируется — постоянно 0, мёртвые данные** (D7 уже заменил это в drill-in реальным расчётом по trajectories, но на странице списка мёртвая колонка всё ещё висит). version также заявлен в frontmatter самим skill'ом. state/число кандидатов достоверны.
+- Вывод аудита и решение: **достоверно после исправления определения**. Удалить колонку «число использований» или заменить на реально вычисляемое число срабатываний из того же источника, что и drill-in (учтите: во втором случае в team-режиме оно тоже 0 из-за мёртвой колонки skill_used, см. следующий пункт — сначала починить определение срабатывания, потом говорить о возвращении колонки).
 
-### 单 skill 详情（drill-in：总触发/版本统计/按用户/趋势）
-- 定义：该 skill 的真实总触发次数、按版本(sha)的触发/UX/工具/token、按用户触发、跨版本 UX 趋势。
-- SQL/代码口径：`skill_detail()` → `_skill_traj_rows()`（`WHERE t.skill_used=?` 精确匹配；sha 从 traj .md 头现场解析）→ `skill_version_stats()` / `skill_by_user()` / `skill_timeseries(sha=None)`。
-- 数据源：`trajectories.skill_used`（死于 team 模式，单机单值，见文首事实 3）+ traj .md 文件 + atom 文件。
-- 已知误差/偏差：
-  1. **team server 上恒空**（skill_used 不写）；单机下漏计 atom 多 skill 使用——已知问题 2 的完整形态。
-  2. `_skill_traj_rows` 直接 `Path(wpath)/fn` 读盘，**没有走 `_resolve_local_root` 重映射**（tag_cloud 有）——独立只读镜像部署下 .md 读不到 → sha 全部 "unknown"、atom 聚合全 0。同一文件内两套路径解析不一致。
-  3. **趋势图排序错误**：`skill_timeseries(sha=None)` 的点序继承 `skill_version_stats` 的 `sort(key=(sha=='unknown', sha))` —— 按 **sha 字符串字典序**排列，不是时间序。前端把它画成"跨版本 UX 进化趋势"折线（app.js sparkline），折线顺序无意义。
-  4. `skill_by_user` 的 `COALESCE(w.label,'(local)')`：label 列 DEFAULT `''` 非 NULL，空 label 显示空串而非 "(local)"，应 `NULLIF(w.label,'')`。
-  5. UX 列同 ux_score 死列问题，恒 "—"。
-- 审计结论与处置：**不可信-可修**。触发口径改为 atom 粒度：扫该 skill 的 `.ux_scores.jsonl`（每条 = 一次真实使用打分，含 atom_id/commit_sha/scored_at/user_model，幂等去重）——触发数、版本分组、时间序、UX 一次全有，且天然覆盖 team 模式与多 skill；按用户维度经 atom_id → traj_id → watch_dir label 反查。趋势按 `first_scored_at` 排序。
+### Детали одного skill (drill-in: общие срабатывания/версионная статистика/по пользователям/тренд)
+- Определение: реальное общее число срабатываний данного skill, срабатывания/UX/инструменты/tokens по версиям (sha), срабатывания по пользователям, кросс-версионный тренд UX.
+- Определение SQL/код: `skill_detail()` → `_skill_traj_rows()` (точное соответствие `WHERE t.skill_used=?`; sha разбирается на месте из .md-заголовка traj) → `skill_version_stats()` / `skill_by_user()` / `skill_timeseries(sha=None)`.
+- Источник: `trajectories.skill_used` (мертва в team-режиме, в одиночном — одно значение, см. факт 3 в начале) + .md файлы traj + файлы atom'ов.
+- Известные ошибки/смещения:
+  1. **На team server постоянно пусто** (skill_used не пишется); в одиночном режиме теряется использование нескольких skill atom'ами — полная форма известной проблемы 2.
+  2. `_skill_traj_rows` читает диск напрямую как `Path(wpath)/fn`, **без ремэппинга `_resolve_local_root`** (в tag_cloud он есть) — при развёртывании независимого read-only зеркала .md не читаются → все sha "unknown", агрегация atom'ов везде 0. Внутри одного файла два несовместимых способа разбора путей.
+  3. **Ошибка сортировки графика тренда**: порядок точек `skill_timeseries(sha=None)` наследуется `sort(key=(sha=='unknown', sha))` из `skill_version_stats` — сортировка по **лексикографическому порядку строки sha**, а не по времени. Frontend рисует её как линию «эволюции UX между версиями» (спарклайн в app.js), и порядок линии бессмысленен.
+  4. В `skill_by_user` `COALESCE(w.label,'(local)')`: у колонки label DEFAULT `''`, а не NULL, пустой label отображается как пустая строка, а не "(local)"; должно быть `NULLIF(w.label,'')`.
+  5. Колонка UX страдает той же проблемой мёртвой колонки ux_score, постоянно "—".
+- Вывод аудита и решение: **недостоверно — можно исправить**. Перевести определение срабатываний на гранулярность atom: сканировать `.ux_scores.jsonl` данного skill (каждая запись = одна реальная оценка использования, содержит atom_id/commit_sha/scored_at/user_model, идемпотентная дедупликация) — число срабатываний, группировка по версиям, временной порядок и UX есть всё сразу, плюс это естественно покрывает team-режим и множественные skill; разрез по пользователям — обратным поиском atom_id → traj_id → label watch_dir. Тренд сортировать по `first_scored_at`.
 
-### 版本统计的 工具/atom、token/atom（drill-in 表列）
-- 定义：命中该版本的轨迹的 atom 平均工具调用次数与估算 token。
-- SQL/代码口径：`_atom_aggregate()` — 读 `<wpath>/<traj>/tasks/atom_*.json` 的 raw_segment，`count_tool_calls`（数 `## Tool Call` 段）+ `estimate_tokens`（len//4）。
-- 数据源：磁盘 atom（分析式）。
-- 已知误差/偏差：(a) 归因粒度是**整条轨迹的全部 atom**，不是与该 skill 相关的 atom——多意图轨迹会把无关 atom 的工具/token 摊进该 skill 版本；(b) token 为 len//4 粗估（设计上只求版本间相对趋势）；(c) 独立镜像下路径问题同上恒 0。
-- 审计结论与处置：**口径修正后可信**。随上条改造：atom 集合改为 `.ux_scores.jsonl` 里该版本的 atom_id 列表（正是"用了该 skill 的 atom"），归因即精确；UI 注明 token 为估算值。
+### Инструментов/atom и токенов/atom в версионной статистике (колонки таблицы drill-in)
+- Определение: среднее число вызовов инструментов и оценочные tokens для atom'ов trajectory, попавших в данную версию.
+- Определение SQL/код: `_atom_aggregate()` — читает raw_segment из `<wpath>/<traj>/tasks/atom_*.json`, `count_tool_calls` (считает секции `## Tool Call`) + `estimate_tokens` (len//4).
+- Источник: atom'ы на диске (аналитический подход).
+- Известные ошибки/смещения: (a) гранулярность атрибуции — **все atom'ы всей trajectory**, а не atom'ы, относящиеся к данному skill; trajectory с несколькими намерениями «размазывают» по версии skill чужие инструменты/tokens; (b) token'ы — грубая оценка len//4 (по замыслу нужен лишь относительный тренд между версиями); (c) при независимом зеркале проблема путей та же — постоянно 0.
+- Вывод аудита и решение: **достоверно после исправления определения**. Вместе с переделкой предыдущего пункта: набор atom'ов заменить на список atom_id версии из `.ux_scores.jsonl` (это и есть «atom'ы, использовавшие данный skill») — атрибуция станет точной; в UI отметить, что tokens — оценочные.
 
-### 离线探针触发率（drill-in trigger 面板）
-- 定义：真跑代理探针在诱饵清单中的触发准确率（描述质量信号，区别于线上真实使用）。
-- SQL/代码口径：`registry.trigger_eval_for_skill()` — `skill_trigger_eval` 按 skill 时间升序；逐 case 从 `.description_optimization/<exp>/` 读盘。
-- 数据源：`skill_trigger_eval`（`record_trigger_eval`，探针评测时写）+ 实验目录 JSON。
-- 已知误差/偏差：分数存 0–1，前端 `pctf` ×100 一致。评测时点数据，无注水。
-- 审计结论与处置：**可信**，保留。UI 已明确标注与线上使用率的区别。
+### Частота срабатывания офлайн-пробника (панель trigger в drill-in)
+- Определение: точность срабатывания реального агент-пробника на наборе-приманке (сигнал качества описания, в отличие от реального использования в проде).
+- Определение SQL/код: `registry.trigger_eval_for_skill()` — `skill_trigger_eval` по skill в хронологическом порядке; по каждому кейсу чтение с диска из `.description_optimization/<exp>/`.
+- Источник: `skill_trigger_eval` (`record_trigger_eval`, пишется при оценке пробника) + JSON экспериментальных каталогов.
+- Известные ошибки/смещения: баллы хранятся 0–1, frontend `pctf` ×100 — согласовано. Данные на момент оценки, размывания нет.
+- Вывод аудита и решение: **достоверно**, оставить. UI уже чётко отмечает отличие от боевой частоты использования.
 
-### 灰度分桶分布（canary 页 sides 表）
-- 定义：轨迹按 canary_side（staging/main）计数 + 平均 ux。
-- SQL/代码口径：`canary_sides()` — `GROUP BY COALESCE(canary_side,'main')`。
-- 数据源：`trajectories.canary_side`（仅单机 mark_skill_used 写）。
-- 已知误差/偏差：(a) **COALESCE 把从未触发任何 skill 的轨迹（即绝大多数）全部计入 main 桶**——main 数字 ≈ 轨迹总数，与灰度流量无关，数字严重失真；(b) team 模式该列恒 NULL → 全部进 main；(c) 平均 ux 死列恒 "—"。真实分桶样本在 `.ux_scores.jsonl` 的 `side` 字段（atom 粒度、绑 commit_sha，`check_and_decide` 判定用的就是它）。
-- 审计结论与处置：**不可信-可修**。最小修：`WHERE canary_side IS NOT NULL` 去掉 COALESCE。正确修：改读各 skill `.ux_scores.jsonl` 按 side 聚合（count + avg score），与灰度裁决同源。
+### Распределение по корзинам canary (таблица sides на странице canary)
+- Определение: подсчёт trajectory по canary_side (staging/main) + средний ux.
+- Определение SQL/код: `canary_sides()` — `GROUP BY COALESCE(canary_side,'main')`.
+- Источник: `trajectories.canary_side` (пишется только mark_skill_used в одиночном режиме).
+- Известные ошибки/смещения: (a) **COALESCE загоняет в корзину main все trajectory, ни разу не сработавшие ни с одним skill (т.е. подавляющее большинство)** — число main ≈ общее число trajectory, не имеет отношения к canary-трафику, число сильно искажено; (b) в team-режиме колонка постоянно NULL → всё попадает в main; (c) средний ux — мёртвая колонка, постоянно "—". Реальная выборка корзин находится в поле `side` файла `.ux_scores.jsonl` (гранулярность atom, привязка к commit_sha — именно его использует `check_and_decide`).
+- Вывод аудита и решение: **недостоверно — можно исправить**. Минимальное исправление: `WHERE canary_side IS NOT NULL`, убрать COALESCE. Правильное: читать `.ux_scores.jsonl` каждого skill и агрегировать по side (count + avg score) — из того же источника, что и вердикты canary.
 
-### 生态目录（eco 页 dirs 表）
-- 定义：注册目录清单 + 轨迹数 + 已索引数。
-- SQL/代码口径：`registry.list_watch_dirs()` — 子查询 `COUNT(*)` 与 `COUNT(has_embedding=1)`。
-- 数据源：`watch_dirs` + `trajectories`。
-- 已知误差/偏差：无发现；reset 路径正确维护 has_embedding。
-- 审计结论与处置：**可信**，保留。
+### Каталог экосистем (таблица dirs на странице eco)
+- Определение: список зарегистрированных каталогов + число trajectory + число проиндексированных.
+- Определение SQL/код: `registry.list_watch_dirs()` — подзапросы `COUNT(*)` и `COUNT(has_embedding=1)`.
+- Источник: `watch_dirs` + `trajectories`.
+- Известные ошибки/смещения: не найдено; путь reset корректно поддерживает has_embedding.
+- Вывод аудита и решение: **достоверно**, оставить.
 
-### （API-only）/skill/{name}/ux、/skillhub/{name}/ux 版本聚合
-- 定义：ux 分按 commit_sha/content_sha 分组聚合 + 当前版本指针；atoms 变体附 atom 内容。
-- SQL/代码口径：`Skill.ux_scores_by_version` / `SkillHub.ux_scores_by_version` → `canary.aggregate_ux_by_version`（days 窗口，默认 30；无分的 sha 不出组）。
-- 数据源：`.ux_scores.jsonl`（幂等追加，绑 commit_sha/side/user_model）——**这是全系统最可靠的 UX 数据面**。
-- 已知误差/偏差：前端 app.js 目前**没有调用**这两个端点（drill-in 的 UX 走的是死列口径）。
-- 审计结论与处置：**可信**。处置：drill-in 的 UX/版本/趋势应切换到此数据源（见"单 skill 详情"条）。
+### (только API) /skill/{name}/ux, /skillhub/{name}/ux — агрегация по версиям
+- Определение: агрегация ux-баллов по группам commit_sha/content_sha + указатель текущей версии; вариант atoms дополнительно прикладывает содержимое atom'а.
+- Определение SQL/код: `Skill.ux_scores_by_version` / `SkillHub.ux_scores_by_version` → `canary.aggregate_ux_by_version` (окно days, по умолчанию 30; sha без баллов в группу не попадает).
+- Источник: `.ux_scores.jsonl` (идемпотентное добавление, привязка commit_sha/side/user_model) — **это самый надёжный пласт UX-данных во всей системе**.
+- Известные ошибки/смещения: frontend app.js в настоящее время **не вызывает** эти два эндпоинта (UX в drill-in идёт по определению через мёртвую колонку).
+- Вывод аудита и решение: **достоверно**. Решение: UX/версии/тренд в drill-in следует перевести на этот источник данных (см. пункт «Детали одного skill»).

@@ -1,68 +1,68 @@
-# Claude Code 接入面
+# Точка интеграции Claude Code
 
-> 这份文档总结 xskill 与 Claude Code（CC）之间两条接口：xskill 写出去的 SKILL.md 怎么被 CC 发现 / 加载；CC 写下的会话轨迹怎么被 xskill 摄取。
+> Этот документ обобщает два интерфейса между xskill и Claude Code (CC): как записываемый xskill SKILL.md обнаруживается / загружается CC; как записанные CC траектории сессий ингестятся xskill.
 >
-> 数据来源：xskill 自身代码（已在生产用）、本机 `~/.claude/` 实测。
+> Источники данных: собственный код xskill (уже используется в продакшене) и живая проверка `~/.claude/` на этой машине.
 
-## 1. 背景：CC 的 Skill 设计哲学
+## 1. Предыстория: философский подход CC к скиллам
 
-CC 的 Skill 是 **"自包含目录 + YAML frontmatter"** 的开放标准（与 [agentskills.io](https://agentskills.io) 对齐）。模型不持续吃 skill 内容；启动时**只把 `(name, description)` 注入 system prompt**，运行时由模型自己决定何时通过 `Skill` 工具把某个 skill 拉进上下文。这是 *progressive disclosure*，目的是把"专业能力库"做大而不撑爆窗口。
+Скиллы CC — это открытый стандарт **«самодостаточный каталог + YAML frontmatter»** (совместимый с [agentskills.io](https://agentskills.io)). Модель не поглощает постоянно содержимое скиллов; при запуске **в системный промпт внедряются только `(name, description)`**, а во время выполнения модель сама решает, когда через инструмент `Skill` подтянуть тот или иной скилл в контекст. Это *progressive disclosure*; цель — раздуть «библиотеку профессиональных компетенций», не переполняя окно.
 
-对 xskill 这种"自动蒸馏 skill"的工具来说，关键含义是：**只要把目录放对位置 + `SKILL.md` 头部写对 `name`/`description`，CC 就会自己发现**。xskill 不必做注入或 hook。
+Для такого инструмента, как xskill — «автоматического дистиллятора скиллов», ключевой смысл таков: **достаточно положить каталог в правильное место + корректно написать `name`/`description` в шапке `SKILL.md`, и CC обнаружит его сам**. Делать инъекции или хуки xskill не нужно.
 
-## 2. Skill 加载机制
+## 2. Механизм загрузки скиллов
 
-### 2.1 加载目录
+### 2.1 Каталоги загрузки
 
-| 层级 | 路径 | 备注 |
+| Уровень | Путь | Примечание |
 |---|---|---|
-| **用户级** | `~/.claude/skills/<name>/SKILL.md` | xskill 默认走这里 |
-| **项目级** | `<repo>/.claude/skills/<name>/SKILL.md` | 跟 repo 走团队共享 |
-| **内置 / plugin** | CC 安装目录内 | 不可写 |
-| 其他 | `--add-dir` CLI 参数、policy-managed 路径 | 企业部署用，xskill 不涉及 |
+| **Пользовательский уровень** | `~/.claude/skills/<name>/SKILL.md` | Сюда xskill пишет по умолчанию |
+| **Проектный уровень** | `<repo>/.claude/skills/<name>/SKILL.md` | Передается команде вместе с репозиторием |
+| **Встроенные / plugin** | Внутри каталога установки CC | Не доступны для записи |
+| Прочие | Параметр CLI `--add-dir`, policy-managed пути | Для корпоративных развертываний, xskill не затрагивает |
 
-Windows 上对应 `%USERPROFILE%\.claude\skills\<name>\`。
+На Windows соответствует `%USERPROFILE%\.claude\skills\<name>\`.
 
-### 2.2 加载顺序与冲突
+### 2.2 Порядок загрузки и конфликты
 
-**项目 > 用户 > 内置**。CC 按当前 cwd memoize 一次扫描结果；同名 skill 项目级胜。这意味着 xskill 装到用户级时，开发者可以在自己项目里临时覆盖一个同名 skill 做实验，不影响其它项目。
+**Проект > пользователь > встроенные**. CC мемоизирует результат одного сканирования по текущему cwd; скиллы с одинаковым именем выигрывают на проектном уровне. Это означает, что когда xskill устанавливает скилл на пользовательском уровне, разработчик может во своем проекте временно переопределить скилл с тем же именем для эксперимента, не затрагивая другие проекты.
 
-### 2.3 Skill 阅读工具
+### 2.3 Инструмент чтения скиллов
 
-CC 内部叫 `Skill` 工具，agent-only，由模型决定何时调用。用户在 chat 里也可以用 `/<skill-name>` 显式触发某些 `user_invocable: true` 的 skill。xskill 写出的 skill 默认不标这个字段，走纯 LLM 自主激活路径。
+Внутри CC он называется инструментом `Skill`, только для агентов, а модель решает, когда его вызывать. В чате пользователь также может через `/<skill-name>` явно активировать скиллы с `user_invocable: true`. Скиллы, записываемые xskill, по умолчанию не помечают это поле и идут по пути полностью автономной активации LLM.
 
-### 2.4 SKILL.md 最小骨架
+### 2.4 Минимальный скелет SKILL.md
 
 ```markdown
 ---
 name: my-skill
-description: 一句话讲清楚什么时候用，给 LLM 判断用的
+description: Одной фразой объясни, когда это использовать — это нужно для суждения LLM
 ---
 
 # Body
 
-模型激活后看到的全部 markdown 内容。可以引用 scripts/、references/。
+Весь markdown-контент, который модель увидит после активации. Можно ссылаться на scripts/, references/.
 ```
 
-`name` 必须匹配目录名；`description` 是匹配触发的关键，写得越具体越容易被正确激活。
+`name` обязан совпадать с именем каталога; `description` — ключ к срабатыванию по совпадению: чем конкретнее он написан, тем правильнее и легче скилл активируется.
 
-## 3. Trajectory 摄取机制
+## 3. Механизм ингеста траекторий
 
-### 3.1 轨迹文件位置
+### 3.1 Расположение файлов траекторий
 
 ```
 ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl
 ~/.claude/projects/<encoded-cwd>/<session-id>/subagents/agent-<id>.jsonl
 ```
 
-`<encoded-cwd>` 编码规则：把 cwd 的所有 `/` 替换成 `-`。例：
+Правило кодирования `<encoded-cwd>`: все `/` в cwd заменяются на `-`. Пример:
 
-| 原 cwd | encoded |
+| Исходный cwd | encoded |
 |---|---|
 | `/home/user/traj2skill` | `-home-user-traj2skill` |
 | `/home/user/work` | `-home-user-work` |
 
-本机实测：
+Живая проверка на этой машине:
 ```
 ~/.claude/projects/-home-user-traj2skill/
 ~/.claude/projects/-home-user-claude-code/
@@ -70,49 +70,49 @@ description: 一句话讲清楚什么时候用，给 LLM 判断用的
 ...
 ```
 
-Windows 上路径变成 `%USERPROFILE%\.claude\projects\<encoded-cwd>\<sid>.jsonl`，且 `\` 和 `:` 也会变成 `-`（**未实测**，部署前应在 Win 上验一次）。
+На Windows путь превращается в `%USERPROFILE%\.claude\projects\<encoded-cwd>\<sid>.jsonl`, причем `\` и `:` тоже становятся `-` (**не проверялось вживую**; перед развертыванием следует один раз проверить на Windows).
 
-### 3.2 JSONL 格式
+### 3.2 Формат JSONL
 
-每行一个 event，常见 `type`：
+Каждая строка — одно событие; типичные `type`:
 
-| type | 含义 |
+| type | Значение |
 |---|---|
-| `user` | 用户输入 |
-| `assistant` | 模型回复（含 tool calls） |
-| `attachment` | 附件 |
-| `permission-mode` | 权限模式切换 |
-| `file-history-snapshot` | 文件历史快照 |
-| `custom-title` / `tag` / `mode` / `worktree-state` / `pr-link` / `summary` 等 | 元数据事件 |
+| `user` | Ввод пользователя |
+| `assistant` | Ответ модели (включая tool calls) |
+| `attachment` | Вложение |
+| `permission-mode` | Переключение режима прав |
+| `file-history-snapshot` | Снимок истории файлов |
+| `custom-title` / `tag` / `mode` / `worktree-state` / `pr-link` / `summary` и т.п. | События метаданных |
 
-每条 user/assistant event 都带 `uuid`、`parentUuid`、`isSidechain`、`timestamp`、`sessionId`、`cwd`、`gitBranch`、`version`、`entrypoint`、`userType`、`permissionMode`。
+Каждое событие user/assistant несет `uuid`, `parentUuid`, `isSidechain`, `timestamp`, `sessionId`, `cwd`, `gitBranch`, `version`, `entrypoint`, `userType`, `permissionMode`.
 
-**关键**：`cwd` 字段直接出现在事件里，xskill 不需要反查目录名 → cwd 的映射；只需在适配器里取 `event.get("cwd")` 即可。
+**Важно**: поле `cwd` присутствует прямо в событии, поэтому xskill не нужен обратный поиск соответствия имя каталога → cwd; в адаптере достаточно взять `event.get("cwd")`.
 
-### 3.3 写入特性
+### 3.3 Характеристики записи
 
-异步批量 append（`drainWriteQueue`），mode `0600`。文件单调追加，inotify 友好，xskill 用 `watchdog` recursive watch `~/.claude/projects/` 即可。
+Асинхронная пакетная дозапись (`drainWriteQueue`), mode `0600`. Файл только дополняется, что дружелюбно к inotify; xskill достаточно рекурсивного наблюдения `watchdog` за `~/.claude/projects/`.
 
-## 4. xskill 当前接入
+## 4. Текущая интеграция xskill
 
-### 4.1 安装侧
+### 4.1 Сторона установки
 
-`src/xskill/ecosystems.py:102` `install_to_claude_code(skill_path, target_root, side)`：
-- 把 `<skill_path>` 整目录 **symlink** 到 `<target_root>/.claude/skills/<name>/`。
-- 用 symlink 而非 copy 的两个好处（见函数 docstring）：
-  1. xskill 改 SKILL.md 立刻被 CC 看到，不用重启。
-  2. 用户直接改 `~/.claude/skills/<name>/SKILL.md` 实际改的是 xskill 源文件，不会被下次 install 覆盖。
-- `side='main'` 链到稳定源；`side='staging'` 链到 `.canary/<name>/`，用于 A/B 灰度。
-- Windows 上 symlink 要 Developer Mode 或管理员权限（README "Platforms" 章节有说明）。
+`src/xskill/ecosystems.py:102` `install_to_claude_code(skill_path, target_root, side)`:
+- Весь каталог `<skill_path>` **симлинкуется** в `<target_root>/.claude/skills/<name>/`.
+- Две выгоды симлинка вместо копирования (см. docstring функции):
+  1. Когда xskill меняет SKILL.md, CC видит это мгновенно, без перезапуска.
+  2. Если пользователь правит `~/.claude/skills/<name>/SKILL.md` напрямую, на самом деле меняется исходный файл xskill, и следующая установка его не перезатрет.
+- `side='main'` линкует к стабильному источнику; `side='staging'` линкует к `.canary/<name>/` — для A/B-канареек.
+- На Windows симлинк требует Developer Mode или прав администратора (в README, раздел «Platforms», есть пояснение).
 
-### 4.2 摄取侧
+### 4.2 Сторона ингеста
 
-- `src/xskill/ecosystems.py:329` `ingest_claude_code_sessions(home_root, target_traj_dir, seen_sessions)`：扫 `~/.claude/projects/*/*.jsonl`，每个未见过的 `sessionId` 提交一次桥接任务。
-- `src/xskill/adapters.py` `_adapt_claude_code_jsonl(...)`：JSONL → xskill 通用 `traj_*.md`，提取 `session_id`、`cwd`、`git_branch`、`timeline` 等元信息。
+- `src/xskill/ecosystems.py:329` `ingest_claude_code_sessions(home_root, target_traj_dir, seen_sessions)`: сканирует `~/.claude/projects/*/*.jsonl` и по каждому невиданному `sessionId` отправляет одну задачу мостования.
+- `src/xskill/adapters.py` `_adapt_claude_code_jsonl(...)`: JSONL → универсальный для xskill `traj_*.md`, извлекая метаинформацию вроде `session_id`, `cwd`, `git_branch`, `timeline`.
 
-### 4.3 自动检测
+### 4.3 Автодетекция
 
-`src/xskill/ecosystems.py:38` `KNOWN_ECOSYSTEMS` 注册了 claude_code 的 spec：
+`src/xskill/ecosystems.py:38` `KNOWN_ECOSYSTEMS` регистрирует spec для claude_code:
 
 ```python
 {
@@ -122,18 +122,18 @@ Windows 上路径变成 `%USERPROFILE%\.claude\projects\<encoded-cwd>\<sid>.json
 }
 ```
 
-`detect_known_ecosystems()` 在 daemon 启动时检查 `<home>/<source_subpath>` 是否存在并自动注册到 registry，无需用户运行 `xskill registry add`。
+`detect_known_ecosystems()` при старте демона проверяет наличие `<home>/<source_subpath>` и автоматически регистрируется в registry; запускать пользователю `xskill registry add` не нужно.
 
-## 5. 平台差异速查
+## 5. Краткая справка по различиям платформ
 
-| OS | 状态 | 差异点 |
+| ОС | Статус | Отличия |
 |---|---|---|
-| Linux | ✅ 已验证 | 主开发 / CI 环境 |
-| macOS | ⚠️ 应该可工作 | POSIX 同 Linux，未进 CI |
-| Windows | ⚠️ 部分支持 | symlink 需 Developer Mode；cwd 编码规则未实测；trajectory ingest 应当可工作（JSONL 跨平台） |
+| Linux | ✅ Проверено | Основная среда разработки / CI |
+| macOS | ⚠️ Должно работать | POSIX как в Linux, в CI не входит |
+| Windows | ⚠️ Частичная поддержка | Симлинк требует Developer Mode; правило кодирования cwd не проверялось вживую; ингест траекторий должен работать (JSONL кроссплатформенен) |
 
-## 6. 已知坑
+## 6. Известные подводные камни
 
-1. **CC analysis 目录**：`~/.claude/projects/-home-user-claude-code-claude-code-analysis/` 这种"项目内套项目"的路径会出现多个独立的 encoded slug，watcher 不会混淆，但人在 grep 时容易看花。
-2. **session 复用**：CC 在同一个 sessionId 下可能多次写入（resume 场景）；xskill 用 `(session_id, file_mtime)` 做 dedup，重启不会重复消费 — 见 `seen_sessions` 状态。
-3. **subagent**：CC 子代理 trajectory 路径多一层 `<sid>/subagents/agent-<id>.jsonl`，xskill 当前扫描通配 `*/*.jsonl` 是否覆盖了这一层？需要确认 watcher 的 glob 深度（如果不够，xskill 会漏掉 subagent 数据）。
+1. **Каталог CC analysis**: для путей вида `~/.claude/projects/-home-user-claude-code-claude-code-analysis/` — «проект внутри проекта» — появляется несколько независимых encoded slug; watcher их не спутает, но человеку при grep легко запутаться.
+2. **Повторное использование сессии**: CC может писать несколько раз под одним sessionId (сценарий resume); xskill делает дедупликацию по `(session_id, file_mtime)`, поэтому перезапуск не приведет к повторному потреблению — см. состояние `seen_sessions`.
+3. **subagent**: у траекторий субагентов CC путь содержит лишний уровень `<sid>/subagents/agent-<id>.jsonl`; покрывает ли текущий шаблон сканирования xskill `*/*.jsonl` этот уровень? Нужно уточнить глубину glob у watcher (если ее не хватит, xskill упустит данные субагентов).

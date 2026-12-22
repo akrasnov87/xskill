@@ -1,100 +1,100 @@
-# OpenClaw 接入面
+# Интерфейс подключения OpenClaw
 
-> [`openclaw`](https://www.npmjs.com/package/openclaw)（npm 包，Node 实现）。源码仓库：[`github.com/openclaw/openclaw`](https://github.com/openclaw/openclaw)（MIT）。
+> [`openclaw`](https://www.npmjs.com/package/openclaw) (npm-пакет, реализация на Node). Репозиторий исходного кода: [`github.com/openclaw/openclaw`](https://github.com/openclaw/openclaw) (MIT).
 >
-> **本机版本：`openclaw@2026.5.7 (eeef486)`**，npm 全局安装位置 `~/.nvm/versions/node/v24.14.1/lib/node_modules/openclaw/`；部分源码克隆到 `~/openclaw/`（主干 `src/` / `packages/` / `extensions/` 受网络限制未完整拉取，本文事实以 npm install 内 `docs/tools/*.md` 官方文档 + 本机 `~/.openclaw/agents/main/sessions/` 实测轨迹 + 仓库根 `AGENTS.md` / `VISION.md` / `CHANGELOG.md` 为准）。npm dist js 已 minified 不能反推常量。
+> **Версия на этой машине: `openclaw@2026.5.7 (eeef486)`**, место глобальной установки npm — `~/.nvm/versions/node/v24.14.1/lib/node_modules/openclaw/`; частичная копия исходников склонирована в `~/openclaw/` (ветки `src/` / `packages/` / `extensions/` загружены не полностью из-за сетевых ограничений, поэтому фактами в этом документе служат официальные доки `docs/tools/*.md` внутри npm-установки + замеры по реальным трекам в `~/.openclaw/agents/main/sessions/` на этой машине + файлы `AGENTS.md` / `VISION.md` / `CHANGELOG.md` в корне репозитория). js-файлы в npm dist минифицированы, константы из них обратно не восстановить.
 >
-> **数据采集时点：2026-05-19**（核对 trajectory.jsonl 事件类型 / 大小限制 / OPENCLAW_TRAJECTORY 形式）。
+> **Момент сбора данных: 2026-05-19** (сверены типы событий trajectory.jsonl / ограничения по размеру / форма OPENCLAW_TRAJECTORY).
 
-## 1. 背景：OpenClaw 的独特定位
+## 1. Контекст: уникальное позиционирование OpenClaw
 
-OpenClaw 不是 IDE 内 coding agent，而是 **macOS-first 通用 personal agent**（兼容 Linux）：自带 53+ 个 bundled skill 覆盖 Apple Notes / Reminders / Sonos / Hue / Whisper / Spotify / Slack / Discord / Trello / Things 等"日常生活/工作"工具集成。运行模式上有 Gateway daemon + 多 agent workspace + ClawHub 公开 skill 注册中心。
+OpenClaw — не coding agent внутри IDE, а **универсальный personal agent с приоритетом macOS** (совместим с Linux): из коробки 53+ bundled skill, покрывающие интеграции с инструментами «повседневной жизни/работы» — Apple Notes / Reminders / Sonos / Hue / Whisper / Spotify / Slack / Discord / Trello / Things и другими. По модели исполнения: Gateway daemon + мультиагентные workspace + публичный реестр skill ClawHub.
 
-设计哲学跟 OpenCode 类似（XML 注入 + 无 tool）但**目录分层最复杂**：6 个 skill 加载源，每个 plugin 还能注入自己的 skill，加上 ClawHub 远程注册中心，整体最像 Linux desktop 生态的多层级 mount。
+Философия дизайна похожа на OpenCode (XML-инъекция + отсутствие tool), но **иерархия каталогов самая сложная**: 6 источников загрузки skill, каждый plugin может добавлять собственные skill, плюс удалённый реестр ClawHub — в целом больше всего похоже на многослойный mount в экосистеме Linux desktop.
 
-## 2. Skill 加载机制
+## 2. Механизм загрузки Skill
 
-### 2.1 加载目录（官方权威，按优先级 **高→低**）
+### 2.1 Каталоги загрузки (официально авторитетно, по приоритету **высокий → низкий**)
 
-来源：`<install>/docs/tools/skills.md`（本机 install 路径，"Locations and precedence" 节）
+Источник: `<install>/docs/tools/skills.md` (путь установки на этой машине, раздел «Locations and precedence»)
 
-| # | 源 | 路径 |
+| # | Источник | Путь |
 |---|---|---|
 | 1 | **Workspace skills** | `<workspace>/skills/` |
 | 2 | **Project agent skills** | `<workspace>/.agents/skills/` |
 | 3 | **Personal agent skills** | `~/.agents/skills/` |
 | 4 | **Managed/local skills** | `~/.openclaw/skills/` |
-| 5 | **Bundled skills** | `<install>/skills/`（npm pkg 自带，本机 53 个：`apple-notes`, `things-mac`, `sonoscli`, ...） |
-| 6 | **Extra skill folders** | `skills.load.extraDirs[]`（config，最低优先级） |
+| 5 | **Bundled skills** | `<install>/skills/` (входят в npm pkg, на этой машине 53 штуки: `apple-notes`, `things-mac`, `sonoscli`, ...) |
+| 6 | **Extra skill folders** | `skills.load.extraDirs[]` (config, низший приоритет) |
 
-`<workspace>` 是当前 agent 的工作目录，多 agent 时每个 agent 独立 workspace（默认 agent `main` 的 workspace 在 `~/.openclaw/workspace/`）。
+`<workspace>` — рабочий каталог текущего agent; при нескольких agents у каждого свой отдельный workspace (workspace дефолтного agent `main` находится в `~/.openclaw/workspace/`).
 
-**分组路径**：所有 skill 根额外支持**一级分组**（`<root>/<group>/<skill>/SKILL.md`），方便把第三方 skill 按主题归类，xskill 装 skill 时仍按 `<root>/<name>/SKILL.md` 平铺即可。
+**Пути с группировкой**: все корни skill дополнительно поддерживают **группировку первого уровня** (`<root>/<group>/<skill>/SKILL.md`), чтобы удобно было раскладывать сторонние skill по темам; xskill при установке skill по-прежнему может класть плоско по схеме `<root>/<name>/SKILL.md`.
 
-**Codex skills 不共享**：OpenClaw **不**把 Codex CLI 原生 `$CODEX_HOME/skills/` 当作 skill 根（在 Codex harness 模式下用 isolated per-agent Codex home）。要把 Codex skill 引入 OpenClaw 需手动 `openclaw migrate codex` 或 `--skill <name>` 选择性拷贝到 OpenClaw workspace。这点提醒 xskill：**给 Codex 装一份 + 给 OpenClaw 装一份不会自动联动**。
+**Skill Codex не общие**: OpenClaw **не** считает нативный `$CODEX_HOME/skills/` CLI Codex корнем skill (в режиме harness Codex используется изолированный per-agent Codex home). Чтобы занести Codex-скиллы в OpenClaw, нужно вручную выполнить `openclaw migrate codex` или выборочно скопировать через `--skill <name>` в workspace OpenClaw. Это напоминание для xskill: **установка копии для Codex + копии для OpenClaw не связываются автоматически**.
 
-**Plugin skills 是特殊路径**：每个 plugin 在自己根下声明 `skills/`，被 symlink 到 `~/.openclaw/plugin-skills/<plugin-id>/`。本机实测：
+**Plugin skills — особый путь**: каждый plugin объявляет `skills/` в своём корне, а затем они симлинкуются в `~/.openclaw/plugin-skills/<plugin-id>/`. Проверено на этой машине:
 
 ```
 ~/.openclaw/plugin-skills/browser-automation -> 
     ~/.nvm/.../openclaw/dist/extensions/browser/skills/browser-automation
 ```
 
-Plugin skill 合并入 **Extra dirs 同层**（最低优先级），可被命名冲突的高层 skill 覆盖。
+Plugin skill сливаются на **тот же уровень, что и Extra dirs** (низший приоритет) и могут быть перекрыты skill более высокого уровня с тем же именем.
 
-### 2.2 加载顺序与冲突
+### 2.2 Порядок загрузки и конфликты
 
-`Workspace > Project-agent > Personal-agent > Managed > Bundled > Extra`。**高优先级胜**。docs 明示："Same name in multiple places → highest source wins"。
+`Workspace > Project-agent > Personal-agent > Managed > Bundled > Extra`. **Побеждает более высокий приоритет**. В доках прямо сказано: "Same name in multiple places → highest source wins".
 
-去重用 `fs.realpathSync` 按 inode（survey 已确认）。symlink 兼容。
+Дедупликация через `fs.realpathSync` по inode (опрос это подтвердил). Симлинки поддерживаются.
 
-### 2.3 Skill 阅读工具：无 tool，XML 注入
+### 2.3 Инструмент чтения Skill: без tool, XML-инъекция
 
-跟 OpenCode 类似，启动时把所有 eligible skill 元数据格式化为 XML 注入 system prompt（`docs/tools/skills.md` "Token impact" 节给出**精确字符成本公式**）：
+Как и в OpenCode, при старте метаданные всех eligible skill форматируются в XML и инжектируются в system prompt (раздел «Token impact» в `docs/tools/skills.md` приводит **точную формулу стоимости в символах**):
 
 ```
 total_chars = 195 + Σ (97 + len(name_escaped) + len(description_escaped) + len(location_escaped))
 ```
 
-字段会做 XML escape（`& < > " '` → `&amp; &lt; &gt; &quot; &#39;`），实际长度会膨胀。按 OpenAI 风格 ~4 chars/token 估，**Per skill 97 chars ≈ 24 tokens** + 字段长度本身的 token。
+Поля проходят XML-экранирование (`& < > " '` → `&amp; &lt; &gt; &quot; &#39;`), фактическая длина раздувается. При оценке ~4 символа/токен в стиле OpenAI, **97 символов на skill ≈ 24 токена** плюс токены на сами длины полей.
 
-注入由 `pi-coding-agent` 模块的 `formatSkillsForPrompt` 完成。**没有 activate_skill tool**；模型直接看到 `<location>` 后用普通 file-read 工具拉 SKILL.md。
+Инъекцию выполняет `formatSkillsForPrompt` модуля `pi-coding-agent`. **Инструмента activate_skill нет**; модель напрямую видит `<location>` и затем подтягивает SKILL.md обычным инструментом чтения файлов.
 
-**特殊情况：`claude-cli` backend** — 如果用户用 Claude Code CLI 做后端（`agents.defaults.backend: "claude-cli"`），OpenClaw 会把当 turn eligible skill **物化为 Claude Code plugin** 并通过 `--plugin-dir` 透传给 CC，让 CC 用原生 skill 解析器（同时 OpenClaw 仍把控优先级 / allowlist / gating）。对 xskill 的含义：**用户同一台机同时装 CC + OpenClaw + 用 claude-cli backend 时，OpenClaw 不会"通过 CC 看到 xskill 装在 `~/.claude/skills/` 的 skill"**——它只把 OpenClaw 自己的 eligible skill 镜像给 CC。所以 xskill 必须独立装一份到 OpenClaw 的 skill 根，不能依赖"CC 那份顺带被 OpenClaw 看到"。
+**Особый случай: backend `claude-cli`** — если пользователь использует Claude Code CLI в качестве бэкенда (`agents.defaults.backend: "claude-cli"`), OpenClaw **материализует** eligible skill текущего turn'а как **плагин Claude Code** и пробрасывает его в CC через `--plugin-dir`, позволяя CC использовать нативный парсер skill (при этом приоритеты / allowlist / gating по-прежнему контролирует OpenClaw). Следствие для xskill: **когда на одной машине у пользователя одновременно установлены CC + OpenClaw и используется backend claude-cli, OpenClaw «не увидит через CC skill, установленные xskill в `~/.claude/skills/`»** — он зеркалит в CC только собственные eligible skill OpenClaw. Поэтому xskill обязан независимо установить копию в корень skill OpenClaw, нельзя полагаться на то, что «копия для CC попутно будет видна OpenClaw».
 
-### 2.4 Agent allowlist（独有）
+### 2.4 Agent allowlist (уникальная фича)
 
-每个 agent 可以单独配 `agents.list[<id>].skills: [...]` 限制可见 skill 子集 —— skill 装在那不代表 agent 能看到。xskill 落 skill 时只管"装到对应目录"，可见性由用户配置。
+Для каждого agent можно отдельно настроить `agents.list[<id>].skills: [...]`, ограничивая видимое подмножество skill — установка skill ещё не означает, что agent его видит. При развёртывании skill xskill отвечает только за «установку в соответствующий каталог», видимость настраивает пользователь.
 
 ### 2.5 Snapshot + Watcher
 
-**Skill snapshot** 在 session 开始时冻结（`docs/tools/skills.md` "Snapshots and refresh" 节）；同一 session 内不重读 skill 库。Skill 列表能在 session 中段刷新的两种触发：
+**Skill snapshot** фиксируется на старте сессии (раздел «Snapshots and refresh» в `docs/tools/skills.md`); внутри одной сессии библиотека skill перечитывается. Список skill может обновиться в середине сессии двумя триггерами:
 
-1. **Skills watcher**（`skills.load.watch: true`，默认 debounce `watchDebounceMs: 250`）— 监听 `SKILL.md` 变化，下一 turn 起生效。
-2. **新的 macOS remote node 上线**（Linux gateway + 远端 mac）— bin 探测发现新机具备 mac-only skill 所需二进制时，自动把这些 skill 标为 eligible。
+1. **Skills watcher** (`skills.load.watch: true`, по умолчанию debounce `watchDebounceMs: 250`) — следит за изменениями `SKILL.md`, вступает в силу со следующего turn'а.
+2. **Появление нового macOS remote node** (Linux gateway + удалённый mac) — при обнаружении бинарников, нужных mac-only skill, на новой машине OpenClaw автоматически помечает эти skill как eligible.
 
-如果用户启用了 **Skill Workshop 插件**（默认 disabled，`plugins.entries.skill-workshop`），它会在写完新 skill 后**主动 refresh snapshot**，比 watcher 更即时。
+Если пользователь включил **плагин Skill Workshop** (по умолчанию disabled, `plugins.entries.skill-workshop`), он после записи нового skill **активно обновляет snapshot**, что ещё оперативнее, чем watcher.
 
-对 xskill 的影响：**xskill 改完 SKILL.md 后，正在跑的 session 不立刻看到，需要新 session 或 watcher 触发 hot reload**。Canary 切 symlink target 同理。**xskill 装 skill 时若用户已开 Skill Workshop**，理论上两个系统会争同一个 `<workspace>/skills/` 目录，但 OpenClaw 文档明确 Skill Workshop **只**写 `<workspace>/skills`，xskill 走 `~/.agents/skills/` 或 `~/.openclaw/skills/` 的话不会冲突。
+Влияние на xskill: **после изменения SKILL.md xskill запущенная сессия не увидит изменение сразу — нужна новая сессия или hot reload по триггеру watcher'а**. То же верно для canary-переключения цели симлинка. **Если при установке skill xskill у пользователя уже открыт Skill Workshop**, теоретически две системы будут конкурировать за один и тот же каталог `<workspace>/skills/`, но документация OpenClaw явно указывает, что Skill Workshop пишет **только** в `<workspace>/skills`, а xskill, если работает через `~/.agents/skills/` или `~/.openclaw/skills/`, конфликта не создаст.
 
-### 2.6 Gating（其他生态都没有的特性）
+### 2.6 Gating (фича, отсутствующая во всех других экосистемах)
 
-`metadata.openclaw.requires.{bins,anyBins,env,config}` 在 load 时过滤 skill。例如要求 `bins: ["uv"]` —— `uv` 不在 PATH 上时 skill 隐藏。`os: "darwin"|"linux"|"win32"` 字段限定平台。xskill 输出的 SKILL.md 若不写这些字段，默认始终可用，与其他生态一致。
+`metadata.openclaw.requires.{bins,anyBins,env,config}` фильтрует skill при загрузке. Например, требование `bins: ["uv"]` — если `uv` отсутствует в PATH, skill скрыт. Поле `os: "darwin"|"linux"|"win32"` ограничивает платформу. Если в SKILL.md, генерируемом xskill, эти поля не указаны, skill по умолчанию всегда доступен — как и в других экосистемах.
 
-### 2.7 SKILL.md frontmatter
+### 2.7 Frontmatter SKILL.md
 
-最小字段同其他生态（`name + description`），可选独有字段：
+Минимальные поля те же, что и в других экосистемах (`name + description`), опциональные уникальные поля:
 
 ```yaml
 ---
 name: image-lab
 description: Generate or edit images via a provider-backed image workflow
 homepage: https://...
-user-invocable: true           # 是否暴露为 /image-lab slash 命令
-disable-model-invocation: false # 是否阻止模型自主调用
-command-dispatch: tool          # 直接 dispatch 到 tool 而不走模型
+user-invocable: true           # Whether to expose as /image-lab slash command
+disable-model-invocation: false # Whether to prevent autonomous model invocation
+command-dispatch: tool          # Dispatch directly to tool without going through the model
 command-tool: image_generate
-command-arg-mode: raw           # tool dispatch 时把 raw args 原样转发给 tool
+command-arg-mode: raw           # Forward raw args as-is to the tool on tool dispatch
 metadata:
   {
     "openclaw": {
@@ -109,29 +109,29 @@ metadata:
 ---
 ```
 
-**关键**：`metadata` 必须是 **单行 JSON**（"The parser used by the embedded agent supports single-line frontmatter keys only"）。多行 YAML metadata 不识别。xskill 写 SKILL.md 时如果只有 `name + description` 没事；若以后要加 OpenClaw-specific metadata 必须用 inline JSON。
+**Ключевой момент**: `metadata` должен быть **однострочным JSON** («The parser used by the embedded agent supports single-line frontmatter keys only»). Многострочный YAML metadata не распознаётся. Если xskill пишет SKILL.md только с `name + description` — проблем нет; если позже понадобится OpenClaw-specific metadata, её придётся писать inline-JSON.
 
-**Legacy 兼容**：旧 skill 用 `metadata.clawdbot` 块在 `metadata.openclaw` 缺席时仍被识别（保留向后兼容，新写不要用）。
+**Совместимость со старым**: старые skill с блоком `metadata.clawdbot` распознаются даже при отсутствии `metadata.openclaw` (сохранена обратная совместимость, в новом не использовать).
 
-**`{baseDir}` 模板变量**：SKILL.md 正文里可以写 `{baseDir}` 引用 skill 自身根目录（用于 install 脚本 / 资源相对路径）。xskill 蒸馏内容时如果包含此字符串需当心被错误替换。
+**Шаблонная переменная `{baseDir}`**: в тексте SKILL.md можно писать `{baseDir}` для ссылки на собственный корень skill (используется в install-скриптах / относительных путях к ресурсам). При дистилляции контента xskill стоит осторожно относиться к occurrence этой строки, чтобы она не была ошибочно заменена.
 
-## 3. Trajectory 摄取机制
+## 3. Механизм приёма траекторий
 
-### 3.1 文件路径（本机实测）
+### 3.1 Пути файлов (проверено на этой машине)
 
-同目录下 OpenClaw 同时维护几类文件，xskill 必须仔细区分：
+В одном каталоге OpenClaw одновременно ведёт несколько типов файлов, xskill обязан их точно различать:
 
 ```
-~/.openclaw/agents/<agent-id>/sessions/<sid>.trajectory.jsonl              ← xskill 摄取的"结构化时间线"
-~/.openclaw/agents/<agent-id>/sessions/<sid>.trajectory-path.json          ← 指针文件，定位 runtime trajectory 位置
-~/.openclaw/agents/<agent-id>/sessions/<sid>.jsonl                          ← runtime session（消息事件流，OpenClaw-internal 协议）
-~/.openclaw/agents/<agent-id>/sessions/<sid>.jsonl.reset.<ISO>.<ms>Z       ← session reset 时旧 runtime 备份
-~/.openclaw/agents/<agent-id>/sessions/<sid>.jsonl.bak-<pid>-<epoch_ms>   ← runtime jsonl 周期性 mirror 备份（本机几十个）
+~/.openclaw/agents/<agent-id>/sessions/<sid>.trajectory.jsonl              ← "структурированная хронология", которую принимает xskill
+~/.openclaw/agents/<agent-id>/sessions/<sid>.trajectory-path.json          ← файл-указатель, определяющий расположение runtime trajectory
+~/.openclaw/agents/<agent-id>/sessions/<sid>.jsonl                          ← runtime session (поток событий сообщений, внутренний протокол OpenClaw)
+~/.openclaw/agents/<agent-id>/sessions/<sid>.jsonl.reset.<ISO>.<ms>Z       ← бэкап старого runtime при сбросе сессии
+~/.openclaw/agents/<agent-id>/sessions/<sid>.jsonl.bak-<pid>-<epoch_ms>   ← периодический mirror-бэкап runtime jsonl (на этой машине десятки)
 ```
 
-本机 `~/.openclaw/agents/main/sessions/` 含 3 个真实 session（`06401578…`、`3a725ac2…`、`70dffe85…`）+ 大量 `.bak-*` 备份。glob 必须 **精确匹配 `*.trajectory.jsonl`**，不能用 `*.jsonl` —— 否则会扫到几十个 runtime backup。
+В `~/.openclaw/agents/main/sessions/` на этой машине лежит 3 реальные сессии (`06401578…`, `3a725ac2…`, `70dffe85…`) + множество `.bak-*` бэкапов. Glob обязан **точно матчиться на `*.trajectory.jsonl`**, нельзя брать `*.jsonl` — иначе прогонит по десяткам runtime-бэкапов.
 
-`.trajectory-path.json` 是指针文件：
+`.trajectory-path.json` — файл-указатель:
 
 ```json
 {
@@ -142,28 +142,28 @@ metadata:
 }
 ```
 
-env 覆盖（官方 `docs/tools/trajectory.md`）：
-- `OPENCLAW_TRAJECTORY=0`：完全关掉 trajectory 写入（**值是 "0"，不是 "false"**——之前文档写错过）
-- `OPENCLAW_TRAJECTORY_DIR`：换 trajectory 目录（runtime sidecar 改装到该目录，每个 session 一个 jsonl）
+Переопределение через env (официальные `docs/tools/trajectory.md`):
+- `OPENCLAW_TRAJECTORY=0`: полностью отключает запись trajectory (**значение именно "0", а не "false"** — ранее в документации была ошибка)
+- `OPENCLAW_TRAJECTORY_DIR`: меняет каталог trajectory (runtime sidecar переезжает в этот каталог, по одному jsonl на сессию)
 
-**bundle 导出**：用户在 OpenClaw 内发 `/export-trajectory` 或 `/trajectory` slash 命令时，OpenClaw 会把该 session 的 trajectory + transcript + 模型设置 redact 后打包到 `<workspace>/.openclaw/trajectory-exports/openclaw-trajectory-<session>-<timestamp>/` 目录，每个 bundle 含 `manifest.json / events.jsonl / session-branch.json / metadata.json / artifacts.json / prompts.json / system-prompt.txt / tools.json`。**xskill 不消费这个 export 路径**——那是用户主动 redact 后的 support bundle，不是 live 轨迹。xskill 摄取 live `<sid>.trajectory.jsonl` 即可。
+**Экспорт bundle**: когда пользователь отправляет внутри OpenClaw slash-команду `/export-trajectory` или `/trajectory`, OpenClaw берёт trajectory + transcript + настройки модели этой сессии, редактирует их (redact) и упаковывает в каталог `<workspace>/.openclaw/trajectory-exports/openclaw-trajectory-<session>-<timestamp>/`; каждый bundle содержит `manifest.json / events.jsonl / session-branch.json / metadata.json / artifacts.json / prompts.json / system-prompt.txt / tools.json`. **xskill не потребляет этот export-путь** — это support bundle, который пользователь сам отредактировал перед отправкой, а не живая траектория. xskill достаточно принимать живой `<sid>.trajectory.jsonl`.
 
-### 3.2 JSONL schema
+### 3.2 Схема JSONL
 
-每行一条 trace event，自描述（`traceSchema/schemaVersion/traceId/seq/sourceSeq/ts/type/data/...`），schema 版本化容易。本机三个 trajectory 文件（56 / 84 / 175 events）实测**所有出现的 event types 共 7 种**（外加官方 `docs/tools/trajectory.md` 列了 `model.fallback_step` 在 chain 退避时也会出现）：
+Каждая строка — trace event, самодокументируемая (`traceSchema/schemaVersion/traceId/seq/sourceSeq/ts/type/data/...`), версионирование схемы простое. На трёх trajectory-файлах этой машины (56 / 84 / 175 событий) проверено, что **всех встречающихся типов событий — 7** (плюс официальный `docs/tools/trajectory.md` упоминает `model.fallback_step`, который тоже появляется при откатах chain'а):
 
-| seq 区间 | type | data 主要字段 | xskill 价值 |
+| Диапазон seq | type | Основные поля data | Ценность для xskill |
 |---|---|---|---|
-| 始 | `session.started` | `trigger / sessionFile / workspaceDir / agentId / messageProvider / toolCount / clientToolCount` | **必读**：取 `workspaceDir`、`agentId`、`messageProvider`、`sessionId`、`provider`、`modelId` |
-| 始+ | `trace.metadata` | `capturedAt / harness / model / config / plugins / skills` | 可读：拿到当 session **eligible skill 清单**，用于"该 session 是否真见到 xskill 写的某 skill" |
-| 每 turn | `context.compiled` | `systemPrompt / prompt / messages / tools / imagesCount / streamStrategy` | 可读：`messages` 是当前 turn 送给模型的对话（**实测可能为空**——transcript 主载体在下一行）；`tools` 含工具定义 |
-| 每 turn | `prompt.submitted` | `prompt / systemPrompt / messages / imagesCount` | 与 `context.compiled` 同形，是真正发出去的版本 |
-| 每 turn | `model.completed` | `assistantTexts / messagesSnapshot / finalPromptText / promptCache / compactionCount / aborted / timedOut...` | **核心**：`messagesSnapshot` 是 **OpenClaw-internal 消息历史**（`role: user/assistant/custom` + content blocks 数组），xskill **必须从这里取 transcript** |
-| 可选 | `model.fallback_step` | source/next 模型 + chain position + advanced/succeeded/exhausted | 可忽略（基础设施事件，与 skill 触发无关） |
-| 末 | `trace.artifacts` | `finalStatus / aborted / usage / promptCache / compactionCount / assistantText / toolMetadata` | 可读：取 `finalStatus`（success/failed/...）做"该 trajectory 是否成功结束"判断 |
-| 末 | `session.ended` | `status / aborted / externalAbort / timedOut / ...` | 信号事件，确认 session 已结束 |
+| Начало | `session.started` | `trigger / sessionFile / workspaceDir / agentId / messageProvider / toolCount / clientToolCount` | **Обязательно читать**: берём `workspaceDir`, `agentId`, `messageProvider`, `sessionId`, `provider`, `modelId` |
+| Начало+ | `trace.metadata` | `capturedAt / harness / model / config / plugins / skills` | Можно читать: получаем **список eligible skill** текущей сессии — чтобы понять, «видела ли эта сессия реально какой-то skill, записанный xskill» |
+| Каждый turn | `context.compiled` | `systemPrompt / prompt / messages / tools / imagesCount / streamStrategy` | Можно читать: `messages` — диалог, отправляемый модели на текущем turn'е (**по замерам может быть пуст** — основной носитель transcript в следующей строке); `tools` содержит определения инструментов |
+| Каждый turn | `prompt.submitted` | `prompt / systemPrompt / messages / imagesCount` | Та же форма, что и `context.compiled`, это реально отправленная версия |
+| Каждый turn | `model.completed` | `assistantTexts / messagesSnapshot / finalPromptText / promptCache / compactionCount / aborted / timedOut...` | **Ядро**: `messagesSnapshot` — **внутренняя история сообщений OpenClaw** (`role: user/assistant/custom` + массив content blocks), transcript xskill **обязан брать отсюда** |
+| Опционально | `model.fallback_step` | source/next модель + позиция в chain + advanced/succeeded/exhausted | Можно игнорировать (инфраструктурное событие, не связано с триггером skill) |
+| Конец | `trace.artifacts` | `finalStatus / aborted / usage / promptCache / compactionCount / assistantText / toolMetadata` | Можно читать: берём `finalStatus` (success/failed/...) для вывода «успешно ли завершилась эта траектория» |
+| Конец | `session.ended` | `status / aborted / externalAbort / timedOut / ...` | Сигнальное событие, подтверждает завершение сессии |
 
-**首行实例**（`session.started`）：
+**Пример первой строки** (`session.started`):
 
 ```json
 {
@@ -194,291 +194,302 @@ env 覆盖（官方 `docs/tools/trajectory.md`）：
 }
 ```
 
-**对 xskill 适配器的重要更正**（之前文档假设了 `llm.input/output` / `tool.call/result` 事件，**实际不存在**）：
+**Важная корректировка для адаптера xskill** (преждняя документация предполагала события `llm.input/output` / `tool.call/result`, **в реальности их нет**):
 
-- **没有** `llm.input` / `llm.output` / `tool.call` / `tool.result` 事件类型。
-- Transcript 唯一可靠来源是 **最后一条 `model.completed` 的 `data.messagesSnapshot`**（每次都是从 session 开始到当前 turn 的完整快照——拿最后一条就拿到了全部）。
-- `assistantTexts` 列表是模型本 turn 的纯文本输出；如果 turn 因为 timeout / abort 提前结束，`messagesSnapshot` 里会留下 `[assistant turn failed before producing content]` 占位。
-- 单 turn 工具调用细节：从 `messagesSnapshot[i].content` 中按 Anthropic content-block 风格的 `tool_use`/`tool_result` 块解析；trajectory 文件**不**单独发 tool 事件。
+- Типов событий `llm.input` / `llm.output` / `tool.call` / `tool.result` **нет**.
+- Единственный надёжный источник transcript — **`data.messagesSnapshot` последнего события `model.completed`** (каждый раз это полный снапшот от начала сессии до текущего turn'а — взять последний означает взять всё).
+- Список `assistantTexts` — это текстовый вывод модели за текущий turn; если turn завершился досрочно из-за timeout / abort, в `messagesSnapshot` останется заглушка `[assistant turn failed before producing content]`.
+- Детали вызовов инструментов в отдельном turn'е: парсятся из `messagesSnapshot[i].content` по блокам `tool_use`/`tool_result` в стиле content-block Anthropic; trajectory-файл **не** выдаёт отдельные tool-события.
 
-**cwd 替身**：OpenClaw 不是 coding agent，没有传统 cwd。每条 event 顶层带 `workspaceDir`，`session.started.data.workspaceDir` 也是 — xskill 蒸馏时把 `workspaceDir + agentId` 当 "cwd 替身" 分桶。runtime `<sid>.jsonl` 首行也带 `cwd` 字段（可作为额外校对来源）。
+**Замена cwd**: OpenClaw — не coding agent, традиционного cwd у него нет. У каждого события верхнем уровне есть `workspaceDir`, и `session.started.data.workspaceDir` тоже — при дистилляции xskill использует `workspaceDir + agentId` как «замену cwd» для разбиения по корзинам. Первая строка runtime `<sid>.jsonl` также несёт поле `cwd` (может служить дополнительным источником сверки).
 
-### 3.3 写入特性
+### 3.3 Особенности записи
 
-同步入队 → 队列化文件写，**inotify 友好** ✅。三档大小限制（官方 `docs/tools/trajectory.md` "Privacy and limits"）需要 xskill 注意：
+Синхронная постановка в очередь → буферизованная запись файла, **дружественно к inotify** ✅. Три уровня ограничений по размеру (официальные `docs/tools/trajectory.md`, раздел «Privacy and limits») — xskill нужно их учитывать:
 
-| 限制 | 阈值 | 触发后 |
+| Ограничение | Порог | Что происходит при срабатывании |
 |---|---|---|
-| 单事件行 | 256 KiB | 行被截断，trajectory 内插一条截断标记 |
-| 单 trajectory **runtime sidecar** | **10 MiB** live 写满 | 停止追加，文件内记 truncation 事件（**修正**：早前文档写"50 MB"指的是 export 限制，写盘上限其实是 10 MiB） |
-| **`/export-trajectory`** 一次性导入上限 | 50 MiB / 文件、200,000 runtime events、250,000 total events | 拒绝导出 |
+| Одна строка события | 256 KiB | Строка обрезается, внутрь trajectory вставляется метка усечения |
+| Один trajectory **runtime sidecar** | **10 MiB** live-записи | Прекращает добавление, в файле фиксируется событие truncation (**корректировка**: ранее указывавшиеся «50 MB» относились к лимиту экспорта; лимит записи на диск — 10 MiB) |
+| Разовый импорт при **`/export-trajectory`** | 50 MiB / файл, 200,000 runtime events, 250,000 total events | Экспорт отклоняется |
 
-对 xskill 的影响：
+Влияние на xskill:
 
-1. 10 MiB 单文件上限意味着长 session 不会无限大，扫盘成本可控；但对真很长的 session（>10 MiB 内容）xskill 可能漏掉后半段——蒸馏前需读到的 `model.completed` 越靠近文件尾越完整。
-2. 256 KiB 单行截断意味着 `messagesSnapshot` 在巨长 tool result（含 base64 图片等）下可能被砍——xskill 适配器对 JSON parse 失败要容忍。
-3. Session 被 sessions disk budget 淘汰时，配套 trajectory 也会被删，xskill watcher 要处理"文件突然消失"的情况。
+1. Лимит 10 MiB на файл означает, что длинные сессии не растут бесконечно, стоимость сканирования диска контролируется; но для действительно очень длинных сессий (контент >10 MiB) xskill может потерять вторую половину — чем ближе к концу файла будет прочитанный `model.completed`, тем полнее дистилляция.
+2. Усечение одиночной строки на 256 KiB означает, что `messagesSnapshot` при гигантских tool result (например, base64-картинки) может быть обрезан — адаптер xskill должен терпимо относиться к ошибкам JSON parse.
+3. Когда сессия вытесняется по disk budget sessions,associated trajectory тоже удаляется; watcher xskill должен обрабатывать случай «файл внезапно исчез».
 
-### 3.4 与 SQLite 的关系
+### 3.4 Отношение к SQLite
 
-OpenClaw 不像 OpenCode/Hermes 那样有主 SQLite 存 session 内容。trajectory + transcript 全走 JSONL。
+OpenClaw, в отличие от OpenCode/Hermes, не имеет главного SQLite-хранилища содержимого сессий. Trajectory + transcript полностью идут через JSONL.
 
-## 4. xskill 接入设计
+## 4. Дизайн подключения xskill
 
-### 4.1 安装侧
+### 4.1 Сторона установки
 
-**装到 `~/.agents/skills/<name>/`**（Personal agent skills 层，tier 3，跟 Codex / OpenCode 共用此目录）。
+**Устанавливаем в `~/.agents/skills/<name>/`** (уровень Personal agent skills, tier 3, этот каталог общий с Codex / OpenCode).
 
-| 备选 | 路径 | 备注 |
+| Альтернатива | Путь | Примечание |
 |---|---|---|
-| `~/.openclaw/skills/<name>/`（managed, tier 4） | OpenClaw 专属 | 优先级比 personal-agent 低一档，没必要装这 |
-| `~/.agents/skills/<name>/`（personal-agent, tier 3） | 实际选 | Codex / OpenCode 也扫这里，一份装好仨能用 |
+| `~/.openclaw/skills/<name>/` (managed, tier 4) | Эксклюзив OpenClaw | Приоритет на ступень ниже personal-agent, ставить туда незачем |
+| `~/.agents/skills/<name>/` (personal-agent, tier 3) | Фактический выбор | Codex / OpenCode тоже сканируют этот каталог — одна установка работает для всех трёх |
 
-Workspace skill（tier 1）需要写 `<workspace>/skills/`，但 workspace 路径是 per-agent 的，xskill 不掌握具体 agent，**不写 workspace tier**。
+Workspace skill (tier 1) требует записи в `<workspace>/skills/`, но путь workspace — per-agent, xskill не знает конкретного agent, **workspace tier не трогаем**.
 
-**install 方法：copy（不是 symlink）**——这一条跟 CC / Codex / OpenCode 不同。
-OpenClaw 的 skill discovery 对 personal-agent / workspace / extra-dir 都做
-realpath 检查（参 `docs/tools/skills.md` "Security" 节："discovery only accepts
+**Способ установки: copy (не symlink)** — этим он отличается от CC / Codex / OpenCode.
+Skill discovery в OpenClaw для personal-agent / workspace / extra-dir выполняет
+проверку realpath (см. раздел «Security» в `docs/tools/skills.md`: "discovery only accepts
 skill roots and `SKILL.md` files whose resolved realpath stays inside the
-configured root"）。xskill 的源仓在 `~/.xskill/skill/<name>/`，跑出
-`~/.agents/skills/` root，symlink dest 被 openclaw 跳过，session 启动时
-trace.metadata.data.skills 里看不到。
+configured root"). Исходный репозиторий xskill лежит в `~/.xskill/skill/<name>/`,
+что вне корня `~/.agents/skills/`, и symlink с таким target openclaw пропускает —
+в `trace.metadata.data.skills` при старте сессии его не видно.
 
-所以 `install_to_openclaw` 用 `shutil.copytree` 直接拷过去，dest 是真目录，
-过 realpath 检查。代价是 dest 跟源仓解耦，需要单独走"用户改 dest 后回流到
-源仓"的桥——详见 §8。
+Поэтому `install_to_openclaw` использует `shutil.copytree` — копирует напрямую,
+target становится настоящим каталогом и проходит проверку realpath. Цена того —
+target развязан с исходным репозиторием, нужен отдельный мост «обратная синхронизация
+пользовательских правок из target обратно в репозиторий» — подробнее в §8.
 
-dest 里会落两个 xskill 自带文件：
-- `.xskill-install-meta.json`：记 `{source_sha, side, installed_at}`，给回流
-  检测和 canary flip 判定用
-- 实际 skill 文件（SKILL.md + 引用资源）原样拷贝
+В target попадут два файла от самого xskill:
+- `.xskill-install-meta.json`: хранит `{source_sha, side, installed_at}`, нужен
+  для детекции обратной синхронизации и решений canary flip
+- собственно файлы skill (SKILL.md + связанные ресурсы) копируются как есть
 
-### 4.2 摄取侧
+### 4.2 Сторона приёма
 
 ```python
 src/xskill/adapters.py
   + _adapt_openclaw_trajectory_jsonl(content, metadata) -> (md, meta)
-      # 1. 逐行 json.loads；过滤 traceSchema == "openclaw-trajectory"
-      # 2. 顶层数据从 session.started 取：
+      # 1. Построчно json.loads; фильтрация по traceSchema == "openclaw-trajectory"
+      # 2. Верхние данные берём из session.started:
       #      sessionId / agentId / workspaceDir / provider / modelId
       #      / messageProvider / toolCount / runId
-      # 3. 收集 trace.metadata 的 skills 清单（用于 "该 session 是否激活了某 skill"）
-      # 4. 找到**最后一条 model.completed**——data.messagesSnapshot 是
-      #    完整 transcript（OpenClaw-internal 消息格式，content 多为 Anthropic
-      #    style content-block 数组）；data.assistantTexts 是当 turn 文本输出
-      # 5. 从 trace.artifacts 取 finalStatus / usage / promptCache
-      # 6. 把 messagesSnapshot 转 xskill 标准 markdown timeline：
-      #      role=user/assistant/custom 转 ## User / ## Assistant
-      #      content 中的 tool_use 块转 ## Tool Call
-      #      content 中的 tool_result 块转 ## Tool Output
-      # 7. ts 字段是 ISO-8601 UTC，可转 epoch 用于 session_start_t
+      # 3. Собираем список skills из trace.metadata (для «активировался ли skill в этой сессии»)
+      # 4. Находим **последний model.completed** — data.messagesSnapshot это
+      #    полный transcript (внутренний формат сообщений OpenClaw, content чаще
+      #    массив content-block в стиле Anthropic); data.assistantTexts — текстовый вывод текущего turn'а
+      # 5. Из trace.artifacts берём finalStatus / usage / promptCache
+      # 6. Превращаем messagesSnapshot в стандартный markdown timeline xskill:
+      #      role=user/assistant/custom превращаются в ## User / ## Assistant
+      #      блоки tool_use в content превращаются в ## Tool Call
+      #      блоки tool_result в content превращаются в ## Tool Output
+      # 7. Поле ts — ISO-8601 UTC, можно перевести в epoch для session_start_t
 ```
 
-需在 `adapt_trajectory()` 的 `format` 分支加 `"openclaw_trajectory_jsonl"`。
+Нужно добавить ветку `"openclaw_trajectory_jsonl"` в `format` внутри `adapt_trajectory()`.
 
-`EcosystemSpec` 字段映射（参 `ecosystems.py` 的 `CC_SPEC` / `CODEX_SPEC`）：
+Маппинг полей `EcosystemSpec` (см. `CC_SPEC` / `CODEX_SPEC` в `ecosystems.py`):
 
 ```python
 OPENCLAW_SPEC = EcosystemSpec(
     name="openclaw",
     source_kind="jsonl",
     sessions_path=lambda home: home / ".openclaw" / "agents",
-    sessions_glob="*/sessions/*.trajectory.jsonl",       # 关键：必须带 .trajectory. 中缀
+    sessions_glob="*/sessions/*.trajectory.jsonl",       # Ключевое: обязательна подстрока .trajectory.
     session_id_from_path=lambda p: p.name.split(".trajectory.")[0],
-    cwd_from_content=_read_workspace_dir_from_openclaw_jsonl,  # 从首行 session.started.workspaceDir 取
+    cwd_from_content=_read_workspace_dir_from_openclaw_jsonl,  # Из первой строки session.started.workspaceDir
     adapter_format="openclaw_trajectory_jsonl",
     traj_id_prefix="traj_oc_",
-    skills_install_path=_agents_skills_path,             # ~/.agents/skills（与 codex / opencode 共享）
+    skills_install_path=_agents_skills_path,             # ~/.agents/skills (общий с codex / opencode)
     label="openclaw",
 )
 ```
 
-### 4.3 KNOWN_ECOSYSTEMS spec 增量
+### 4.3 Инкремент spec в KNOWN_ECOSYSTEMS
 
 ```python
 {
     "id": "openclaw",
-    "source_subpath": ".openclaw/agents",     # 目录存在即注册
+    "source_subpath": ".openclaw/agents",     # Регистрируется при наличии каталога
     "bridge_subpath": ".xskill/openclaw_sessions",
     "source_kind": "dir",
 },
 ```
 
-`detect_known_ecosystems` 检测 `~/.openclaw/agents/` 存在即注册（与 CC / Codex 一致用 `source_kind=dir`）。
+`detect_known_ecosystems` регистрирует экосистему при обнаружении `~/.openclaw/agents/` (как и CC / Codex, использует `source_kind=dir`).
 
-### 4.4 不需要做的
+### 4.4 Что делать не нужно
 
-- **不需要 JSON metadata 转换**：xskill 写最小 `name + description` frontmatter 即可。
-- **不需要 cwd 反查**：`workspaceDir` 在每条 trace event 里直接给。
-- **不需要碰 SQLite**：OpenClaw 没有主 SQLite trajectory 存储。
-- **不必处理 Skill Workshop**：OpenClaw 自己有 `plugins.entries.skill-workshop` 干"从工作中生成 skill"的事，**功能重叠于 xskill** 但默认 disabled。互不冲突；用户可二选一。
+- **Не нужна конвертация JSON metadata**: достаточно минимального frontmatter `name + description` от xskill.
+- **Не нужен обратный поиск cwd**: `workspaceDir` прямо указан в каждом trace event.
+- **Не нужно трогать SQLite**: у OpenClaw нет главного SQLite-хранилища trajectory.
+- **Не обязательно обрабатывать Skill Workshop**: у OpenClaw есть собственный `plugins.entries.skill-workshop`, занимающийся «генерацией skill из работы», **функция пересекается с xskill**, но по умолчанию disabled. Не конфликтуют; пользователь может выбрать что-то одно.
 
-## 5. 平台差异
+## 5. Различия платформ
 
-| OS | `~/.openclaw/` | 备注 |
+| ОС | `~/.openclaw/` | Примечание |
 |---|---|---|
-| Linux | `$HOME/.openclaw/` | 本机实测 ✅ |
-| macOS | `$HOME/.openclaw/` | OpenClaw 主战场（macOS-first），大量 mac-only skill（`apple-notes`/`things-mac`/`peekaboo`） |
-| Windows | `%USERPROFILE%\.openclaw\` | **官方推荐 WSL2**（`README.md` 明示 "macOS, Linux, and Windows via WSL2; strongly recommended"），原生 Windows 路径未在本机实测；mac-only skill 在所有非 darwin 系统都被 `metadata.openclaw.os` gate 过滤 |
+| Linux | `$HOME/.openclaw/` | Проверено на этой машине ✅ |
+| macOS | `$HOME/.openclaw/` | Основная площадка OpenClaw (macOS-first), множество mac-only skill (`apple-notes`/`things-mac`/`peekaboo`) |
+| Windows | `%USERPROFILE%\.openclaw\` | **Официально рекомендован WSL2** (`README.md` явно пишет "macOS, Linux, and Windows via WSL2; strongly recommended"), нативные пути Windows на этой машине не проверялись; mac-only skill на всех не-darwin системах отсеиваются gating'ом `metadata.openclaw.os` |
 
-**远程 macOS 节点（Linux gateway）**：若 OpenClaw gateway 跑在 Linux，但有 macOS node 连进来 + `system.run` 被允许，OpenClaw 会让 mac-only skill 在 Linux gateway 上"可见"——通过 `system.which` / `system.run` 在远端探 bin。Agent 用 `exec(host=node)` 在 mac 节点上跑 skill。**对 xskill 的含义**：xskill 给 Linux 上的 `~/.openclaw/skills/` 写 skill 时，OS gating 默认为空就 ok；如果用户启用了多 host 模式，本地 bin 检测仍然只对本地 host 生效。
+**Удалённые macOS-узлы (Linux gateway)**: если OpenClaw gateway работает на Linux, но к нему подключён macOS node и разрешён `system.run`, OpenClaw сделает mac-only skill «видимыми» на Linux gateway — через `system.which` / `system.run` проверяются бинарники на удалённой стороне. Agent выполняет skill на mac-узле через `exec(host=node)`. **Следствие для xskill**: когда xskill пишет skill в `~/.openclaw/skills/` на Linux, OS gating по умолчанию пуст и это ок; если пользователь включил мультихостовый режим, локальная детекция бинарников по-прежнему действует только для локального хоста.
 
-环境变量：
+Переменные окружения:
 
-| 变量 | 影响 |
+| Переменная | Влияние |
 |---|---|
-| `OPENCLAW_TRAJECTORY` | `=0` 关掉 trajectory 写入（**修正**：之前写 `=false` 是错的，官方 `docs/tools/trajectory.md` 明确是 `=0`） |
-| `OPENCLAW_TRAJECTORY_DIR` | 换 trajectory 目录（独立于 agents 目录） |
+| `OPENCLAW_TRAJECTORY` | `=0` отключает запись trajectory (**корректировка**: ранее указанное `=false` — ошибка, официальный `docs/tools/trajectory.md` явно указывает именно `=0`) |
+| `OPENCLAW_TRAJECTORY_DIR` | Меняет каталог trajectory (независимо от каталога agents) |
 
-## 6. 已知坑
+## 6. Известные подводные камни
 
-1. **`.jsonl` vs `.trajectory.jsonl` vs `.jsonl.bak-*` vs `.jsonl.reset.*`**：同目录下四类文件混在一起：
-   - `<sid>.trajectory.jsonl` — xskill **唯一**要扫的，trace event 流
-   - `<sid>.jsonl` — runtime session（OpenClaw-internal 协议，`type: message/custom/...`），含 transcript 但不是 xskill 的标准入口
-   - `<sid>.jsonl.bak-<pid>-<epoch_ms>` — runtime jsonl 周期 mirror（本机几十个），**必须排除**
-   - `<sid>.jsonl.reset.<iso>.<ms>Z` — session reset 时旧 runtime 改名留档，**必须排除**
-   - `<sid>.trajectory-path.json` — 指针 json，xskill 也忽略
-   → glob 用 `*/sessions/*.trajectory.jsonl`，靠 `.trajectory.` 中缀精确锁定。
-2. **trajectory 事件 schema**：**没有** `llm.input/output` / `tool.call/result` 事件（早前文档假设）。实际只有 `session.started / trace.metadata / context.compiled / prompt.submitted / model.completed / model.fallback_step / trace.artifacts / session.ended` 共 8 种。Transcript 唯一权威源是 **最后一条 `model.completed` 的 `data.messagesSnapshot`**（每条 model.completed 都带从 session 起点到当前 turn 的完整快照）。
-3. **53 bundled skill 中只 13 ready**：本机 `openclaw skills list` 显示大部分 skill 因 `metadata.openclaw.requires.bins` 缺依赖而 "needs setup"。xskill 蒸馏出的 skill 默认无 gating，与 ready bundled skill 同档可见。
-4. **Skill snapshot 冷启动**：装完 skill 后必须新开 session（或开 watcher）才生效。xskill 灰度换版本（copy-overwrite dest）需要等下一个 session 才看得到新版。**Skill Workshop plugin**（若用户开）会主动 bump snapshot，但只看 `<workspace>/skills/` 这一档。
-5. **macOS-first 倾向**：大量 mac-only skill；Linux 用户能装但实际可用 skill 少。xskill 蒸馏的 skill 默认不带 OS gate，跨平台 ok。
-6. **`~/.agents/skills/` 跨生态共用**：OpenClaw / Codex / OpenCode 都扫这个目录。但 **CC / Codex / OpenCode 走 symlink 装到这里，OpenClaw 走 copy 装到这里**（同目录混合两种 entry——symlink dirs 给前三家，真目录给 openclaw）。原因：openclaw 拒收 escape-root 的 symlink（见下一条）。CC 走 `~/.claude/skills/`，独立。
-7. **openclaw 拒收 symlink-escape**（**关键**）：openclaw 的 skill discovery 对 personal-agent / workspace / extra-dir 都做 realpath 安全检查——resolved 路径必须留在 configured root（`~/.agents/skills/`）里。xskill 默认把源仓放 `~/.xskill/skill/<name>/`，跑出 root，symlink 被 openclaw skip。**xskill 给 openclaw 装时单独用 `shutil.copytree`**，dest 是真目录。代价是 dest 跟源仓解耦，详见 §8 怎么处理用户改和灰度。
-8. **OPENCLAW_TRAJECTORY=0 关闭场景**：用户若关掉 trajectory 写入，xskill 无 input。`detect_known_ecosystems` 只看 `~/.openclaw/agents/` 目录存在，不查 trajectory 启停；如果该目录有但 `*.trajectory.jsonl` 持续无新文件，xskill ingester 沉默是预期行为，不要 panic。
-9. **claude-cli backend 镜像 skill**：用户在 OpenClaw 里把 backend 设为 claude-cli 时，OpenClaw 会**临时**把 OpenClaw 自己当 session eligible 的 skill 物化为 CC plugin（带 `--plugin-dir`）。xskill 给 `~/.claude/skills/` 写的 skill 在这种 backend 模式下**不会被 OpenClaw 看到**——所以两边都要装。
-10. **Skill Workshop vs xskill 边界**：用户启用 Skill Workshop 后，OpenClaw 自己也会从交互中生成 skill 写到 `<workspace>/skills/`；xskill 走 `~/.agents/skills/` 或 `~/.openclaw/skills/` 不冲突。冲突场景：用户同名 skill。OpenClaw 优先级 workspace > personal-agent > managed，所以 xskill 默认装到 personal-agent 这档时**会被 Skill Workshop 同名 skill 盖掉**。
+1. **`.jsonl` vs `.trajectory.jsonl` vs `.jsonl.bak-*` vs `.jsonl.reset.*`**: в одном каталоге вперемешку четыре типа файлов:
+   - `<sid>.trajectory.jsonl` — **единственный**, который обязан сканировать xskill, поток trace events
+   - `<sid>.jsonl` — runtime session (внутренний протокол OpenClaw, `type: message/custom/...`), содержит transcript, но не является стандартной точкой входа xskill
+   - `<sid>.jsonl.bak-<pid>-<epoch_ms>` — периодический mirror runtime jsonl (на этой машине десятки), **обязательно исключить**
+   - `<sid>.jsonl.reset.<iso>.<ms>Z` — старое переименованное runtime после сброса сессии, **обязательно исключить**
+   - `<sid>.trajectory-path.json` — json-указатель, xskill тоже игнорирует
+   → glob используем `*/sessions/*.trajectory.jsonl`, точно фиксируясь по подстроке `.trajectory.`.
+2. **Схема событий trajectory**: событий `llm.input/output` / `tool.call/result` **нет** (ранняя документация их предполагала). В реальности всего 8 типов: `session.started / trace.metadata / context.compiled / prompt.submitted / model.completed / model.fallback_step / trace.artifacts / session.ended`. Единственный авторитетный источник transcript — **`data.messagesSnapshot` последнего `model.completed`** (каждый `model.completed` несёт полный снапшот от начала сессии до текущего turn'а).
+3. **Из 53 bundled skill готов только 1**: `openclaw skills list` на этой машине показывает, что большинство skill находится в статусе "needs setup" из-за недостающих зависимостей в `metadata.openclaw.requires.bins`. Дистицированные xskill skill по умолчанию без gating, видны на том же уровне, что и готовые bundled skill.
+4. **Холодный старт Skill snapshot**: после установки skill требуется новая сессия (или запущенный watcher), чтобы изменения вступили в силу. При canary-смене версии xskill (copy-overwrite target) новая версия увидится только в следующей сессии. **Плагин Skill Workshop** (если включён пользователем) активно обновляет snapshot, но только в пределах уровня `<workspace>/skills/`.
+5. **Перекос macOS-first**: множество mac-only skill; пользователи Linux могут устанавливать, но реально доступных skill мало. Дистицированные xskill skill по умолчанию без OS gate, кроссплатформенность ок.
+6. **`~/.agents/skills/` — общий между экосистемами**: OpenClaw / Codex / OpenCode сканируют этот каталог. Но **CC / Codex / OpenCode ставятся сюда через symlink, а OpenClaw — через copy** (в одном каталоге смешаны два вида entry — symlink-каталоги для первых трёх, настоящие каталоги для openclaw). Причина: openclaw отклоняет симлинки, выходящие за пределы корня (см. следующий пункт). CC ходит через `~/.claude/skills/`, независимо.
+7. **openclaw отклоняет symlink-escape** (**ключевой момент**): skill discovery в openclaw для personal-agent / workspace / extra-dir выполняет проверку безопасности realpath — разрешённый путь обязан оставаться внутри настроенного корня (`~/.agents/skills/`). xskill по умолчанию размещает исходный репозиторий в `~/.xskill/skill/<name>/`, что вне корня, и симлинк openclaw пропускает. **При установке xskill в openclaw отдельно используем `shutil.copytree`**, target становится настоящим каталогом. Цена того — target развязан с исходным репозиторием; см. §8 о том, как обрабатывать правки пользователя и canary-переключение.
+8. **Сценарий отключения OPENCLAW_TRAJECTORY=0**: если пользователь отключил запись trajectory, у xskill нет входа. `detect_known_ecosystems` смотрит только на наличие каталога `~/.openclaw/agents/`, не проверяя, включён ли trajectory; если каталог есть, но `*.trajectory.jsonl` постоянно не пополняется новыми файлами, молчание ingester'а xskill — ожидаемое поведение, не стоит паниковать.
+9. **Зеркалирование skill при backend claude-cli**: если пользователь внутри OpenClaw выставил backend claude-cli, OpenClaw **временно** материализует свои eligible skill текущей сессии как плагин CC (через `--plugin-dir`). Skill, записанные xskill в `~/.claude/skills/`, в таком режиме backend'а **не будут видны OpenClaw** — поэтому установку нужно делать в обе стороны.
+10. **Граница между Skill Workshop и xskill**: после включения Skill Workshop сам OpenClaw будет генерировать skill из взаимодействий и писать их в `<workspace>/skills/`; xskill идёт через `~/.agents/skills/` или `~/.openclaw/skills/` — конфликта нет. Сценарий конфликта: одноимённый skill у пользователя. Приоритет у OpenClaw: workspace > personal-agent > managed, поэтому когда xskill по умолчанию ставит в уровень personal-agent, **одноимённый skill из Skill Workshop его перекроет**.
 
-## 7. 验收方案
+## 7. План приёмки
 
-验收链路必须真起 openclaw 跑一次真 LLM —— 早期"装好 SKILL.md exists 就过"
-的伪 e2e 漏掉了 symlink-escape bug，不再用那种检查方式。
+Приёмка обязана реально запускать openclaw с настоящим LLM — ранняя схема «поставил SKILL.md, он существует — пройдено» как псевдо-e2e упустила баг symlink-escape, такие проверки больше не используем.
 
-### 真 e2e（必须）
+### Настоящий e2e (обязательно)
 
-`make e2e-openclaw-real` 或 `tests/docker_e2e/openclaw_real_llm/run_host.sh`：
+`make e2e-openclaw-real` или `tests/docker_e2e/openclaw_real_llm/run_host.sh`:
 
-1. 起 xskill daemon（fake LLM 给 daemon 自己用，因为 daemon 这环不需要打真 LLM）
-2. 触发 `install_all_to_openclaw` 把 demo-skill 装到 `~/.agents/skills/`
-3. 跑真 `openclaw agent --local --agent main --message "..."` 真打 DeepSeek
-4. 断言：
-   - 产生的 `<sid>.trajectory.jsonl` 里 `trace.metadata.data.skills.entries`
-     **含 xskill 装的 skill 名字** —— 证明 openclaw 真的扫到了 dest
-   - xskill `~/.xskill/openclaw_sessions/` 桥出 `traj_oc_*.md` —— 证明
-     ingester 正常摄取
+1. Запустить xskill daemon (фейковый LLM нужен самому daemon'у, потому что на этом шаге настоящий LLM не требуется)
+2. Триггернуть `install_all_to_openclaw`, чтобы demo-skill установился в `~/.agents/skills/`
+3. Запустить настоящий `openclaw agent --local --agent main --message "..."`, реально обратившись к DeepSeek
+4. Ассерты:
+   - В созданном `<sid>.trajectory.jsonl` поле `trace.metadata.data.skills.entries`
+     **содержит имя skill, установленного xskill** — доказательство, что openclaw действительно просканировал target
+   - Мост xskill в `~/.xskill/openclaw_sessions/` выдаёт `traj_oc_*.md` — доказательство,
+     что ingester нормально принимает траектории
 
-### 单测（次要）
+### Юнит-тесты (вторично)
 
-- `tests/test_openclaw_adapter.py`：adapter 解析 / ingest 桥接 / install 三件
-  各自单测。**不**依赖真 LLM。fixture 在 `tests/fixtures/openclaw/`。
-- `TestInstallToOpenClaw`：断言 dest 是真目录（不是 symlink），改源仓后 dest
-  不会自动变（验证不是 symlink）
-- `TestReverseSync`：dest 有用户改 → reverse_sync 后 source 同步、source mtime
-  被 touch；dest 没改 → no-op
-- `TestCanaryFlipWithPendingDestEdit`：dest 有未回流改 → `install_to_openclaw`
-  先回流再 copy，用户改不丢
+- `tests/test_openclaw_adapter.py`: три отдельных юнит-теста — разбор адаптером /
+  мост ingest / установка. **Не** зависят от настоящего LLM. Fixture'ы лежат
+  в `tests/fixtures/openclaw/`.
+- `TestInstallToOpenClaw`: ассерт, что target — настоящий каталог (не symlink);
+  после изменения исходного репозитория target не меняется автоматически
+  (проверка, что это не symlink)
+- `TestReverseSync`: в target есть правки пользователя → после reverse_sync source
+  синхронизирован, mtime source тронут; в target правок нет → no-op
+- `TestCanaryFlipWithPendingDestEdit`: в target есть несинхронизированные правки →
+  `install_to_openclaw` сначала синхронизирует обратно, потом копирует, правки пользователя не теряются
 
-### 已知 edge case
+### Известные edge case
 
-- `OPENCLAW_TRAJECTORY=0` 关掉 trajectory：xskill `detect_known_ecosystems`
-  只看目录在不在，不查 trajectory 启停 → ingester 沉默是预期行为
-- `OPENCLAW_TRAJECTORY_DIR=...` 换目录：xskill 当前 `sessions_path` 写死
-  `~/.openclaw/agents/`，**不 follow 这个 env override**。已知限制，跟 CC /
-  Codex 一致
-- session 在 10 MiB 写满后被 trim：adapter 对截断行的 `json.loads` 异常容忍跳过
-- claude-cli backend 用户：xskill 装一份到 `~/.claude/skills/` 给 CC，再装一份
-  到 `~/.agents/skills/` 给 openclaw（两份是必须的，因为 claude-cli backend 下
-  openclaw 不会看 CC 装的那份）
+- `OPENCLAW_TRAJECTORY=0` отключает trajectory: `detect_known_ecosystems` xskill
+  смотрит только на наличие каталога, не проверяя состояние trajectory → молчание
+  ingester'а — ожидаемое поведение
+- `OPENCLAW_TRAJECTORY_DIR=...` меняет каталог: у xskill сейчас `sessions_path`
+  жёстко прописан как `~/.openclaw/agents/`, **этот env override не отрабатывается**.
+  Известное ограничение, как и у CC / Codex
+- Сессия после заполнения 10 MiB подрезается: адаптер терпимо отбрасывает строки,
+  на которых `json.loads` падает с ошибкой усечения
+- Пользователи с backend claude-cli: xskill ставит копию в `~/.claude/skills/` для CC
+  и ещё одну копию в `~/.agents/skills/` для openclaw (обе обязательны, потому что
+  при backend claude-cli openclaw не смотрит на копию, установленную для CC)
 
-## 8. 怎么接入
+## 8. Как подключать
 
-### 已 ship 的部分
+### Что уже в релизе
 
-`src/xskill/ecosystems.py` / `adapters.py` / `server.py` 三处改动已合入：
-`OPENCLAW_SPEC` 仿 `CODEX_SPEC`、`install_to_openclaw` /
-`ingest_openclaw_sessions` / `install_all_to_openclaw` 三个 wrapper、
-`_adapt_openclaw_trajectory_jsonl` adapter（从 `model.completed.data.messagesSnapshot`
-取 transcript）、server startup hook 加 `elif eco == "openclaw":` 分支。
+Изменения в трёх местах — `src/xskill/ecosystems.py` / `adapters.py` / `server.py` — влиты:
+`OPENCLAW_SPEC` по образцу `CODEX_SPEC`, три обёртки `install_to_openclaw` /
+`ingest_openclaw_sessions` / `install_all_to_openclaw`, адаптер
+`_adapt_openclaw_trajectory_jsonl` (берёт transcript из `model.completed.data.messagesSnapshot`),
+в startup hook сервера добавлена ветка `elif eco == "openclaw":`.
 
-单测 23 个全过（`tests/test_openclaw_adapter.py`），fixture e2e scenario 也
-全过（`tests/docker_e2e/scenarios/runtime_openclaw_detect/`）。
+Все 23 юнит-теста проходят (`tests/test_openclaw_adapter.py`), fixture e2e-сценарий
+тоже проходит целиком (`tests/docker_e2e/scenarios/runtime_openclaw_detect/`).
 
-### 真 e2e 暴露的 bug + 修复方案
+### Баг, вскрытый настоящим e2e, + план исправления
 
-**bug**：真起 openclaw + 真打 DeepSeek 跑出来发现，openclaw 看到 xskill
-装到 `~/.agents/skills/<name>` 的 symlink，但 **realpath 跑出 root 就拒收**
-（symlink-escape 安全检查）。结果是 `trace.metadata.data.skills` 里没有
-xskill 装的 skill —— openclaw 实际看不到。
+**Баг**: при реальном запуске openclaw + реальном обращении к DeepSeek выяснилось, что
+openclaw видит симлинк, установленный xskill в `~/.agents/skills/<name>`, но
+**realpath уходит за корень — и openclaw его отклоняет** (проверка безопасности
+symlink-escape). В результате в `trace.metadata.data.skills` нет skill, установленного
+xskill, — openclaw фактически его не видит.
 
-老 e2e 漏掉这个是因为它只校验 `dest/SKILL.md exists`，从来没起真 openclaw
-问"你看见了吗"。
+Старый e2e это упустил, потому что проверял только `dest/SKILL.md exists` и ни разу
+не запускал настоящий openclaw с вопросом «ты его видишь?».
 
-**修复方向**：openclaw 单独走 `shutil.copytree` 而不是 symlink。dest 是真
-目录，过 realpath 检查。代价是 dest 跟源仓解耦，要加一座"dest 用户改回流
-到源仓"的桥来兜住 absorb / push-edit 链路。
+**Направление исправления**: для openclaw отдельно использовать `shutil.copytree` вместо
+симлинка. Target становится настоящим каталогом и проходит проверку realpath. Цена —
+развязка target с исходным репозиторием: нужен мост «обратная синхронизация правок
+пользователя из target в репозиторий», чтобы подстраховать цепочки absorb / push-edit.
 
-**灰度切版本**：
-- standalone：`pick_side` 哈希分桶不变，flip 时机从"切 symlink 目标"改成
-  "copy-overwrite dest 目录"。在 `JsonlIngester(OPENCLAW_SPEC)` 的 poll 循环
-  里发现新 session → 跑 pick_side → 跟 install_history 比对 → 不一样就触发
-  `install_to_openclaw(side=new_side)` 重 copy
-- team：server 推 manifest 决定 side / sha，client reconcile checkout 后
-  调 `_install_to_ecosystems`。把 `install_to_openclaw` 加进 installer 字典
-  即可，链路自动通
+**Canary-переключение версий**:
+- standalone: хеш-разбиение `pick_side` не меняется, момент flip меняется с
+  «переключения цели симлинка» на «copy-overwrite каталога target». В цикле poll'а
+  `JsonlIngester(OPENCLAW_SPEC)` при обнаружении новой сессии → запускается pick_side →
+  сравнивается с install_history → при расхождении триггерится
+  `install_to_openclaw(side=new_side)` и повторная копия
+- team: сервер толкает manifest, определяющий side / sha, клиент после reconcile checkout
+  вызывает `_install_to_ecosystems`. Достаточно добавить `install_to_openclaw` в словарь
+  installer'ов — цепочка заработает сама
 
-**用户改 dest 的回流桥**：
-- watcher 每轮先扫所有 openclaw 装过的 dest，跟 dest 里
-  `.xskill-install-meta.json.installed_at` 比 mtime，发现用户改 + 静默 3 分钟
-  → 抢源仓锁 → dest 内容拷回源仓 → touch 源仓 mtime 让 absorb 下一轮看到
-- 之后原有 absorb（standalone）/ push_user_edits（team）就当成普通源仓改动
-  处理，零额外逻辑
-- `install_to_openclaw` 在 copytree 之前也跑一次回流检查，保证灰度切版本
-  不会静默吞掉 dest 上没回流的用户改
+**Мост обратной синхронизации правок пользователя в target**:
+- watcher на каждом цикле сначала сканирует все target'ы, куда устанавливал openclaw,
+  сравнивая mtime с `.xskill-install-meta.json.installed_at` внутри target; при
+  обнаружении правок пользователя + 3 минутах затишья → захватывает лока исходного
+  репозитория → копирует содержимое target обратно в репозиторий → трогает mtime репозитория,
+  чтобы absorb на следующем цикле это увидел
+- дальше штатный absorb (standalone) / push_user_edits (team) обрабатывают это как обычную
+  правку исходного репозитория, нулевая дополнительная логика
+- `install_to_openclaw` перед copytree тоже один раз прогоняет проверку обратной
+  синхронизации, чтобы canary-переключение версии не глотало молча несинхронизированные
+  правки пользователя на target
 
-**冲突边界**：源仓和 dest 同时改 → mtime 仲裁，新的胜，log warning 记一笔。
-不做手工冲突 UI（corner case）。
+**Граница конфликта**: одновременное изменение репозитория и target → арбитраж по mtime,
+побеждает более новый, пишется warning в лог. Ручной UI для конфликтов не делаем
+(corner case).
 
-完整设计细节 + 改动清单见 [`openclaw-install-fix.md`](./openclaw-install-fix.md)。
+Полные детали дизайна + список изменений — в [`openclaw-install-fix.md`](./openclaw-install-fix.md).
 
-### 要改的三个文件（已 ship，但 install_to_openclaw 即将按上面方案重写）
+### Три файла, которые нужно поменять (уже в релизе, но install_to_openclaw скоро перепишут по плану выше)
 
-**`src/xskill/ecosystems.py`** — 仿照 Codex 那一组定义照抄一份 OpenClaw 版：
+**`src/xskill/ecosystems.py`** — по образцу набора определений Codex скопировать версию для OpenClaw:
 
-- 加一个 `OPENCLAW_SPEC`（参考 `CODEX_SPEC`，路径换成 `~/.openclaw/agents`，glob 用 `*/sessions/*.trajectory.jsonl`，skill 装到 `~/.agents/skills/` 跟 Codex 共用一个目录）
-- 加 `install_to_openclaw` / `ingest_openclaw_sessions` / `install_all_to_openclaw` 三个一行 wrapper（看 `install_to_codex` 那几个怎么写的就照着写）
-- `_KNOWN_ECOSYSTEMS` 列表末尾加一行 `{"id": "openclaw", "source_subpath": ".openclaw/agents", "bridge_subpath": ".xskill/openclaw_sessions", "source_kind": "dir"}`
+- добавить `OPENCLAW_SPEC` (взять за `CODEX_SPEC`, пути заменить на `~/.openclaw/agents`, glob — `*/sessions/*.trajectory.jsonl`, skill ставить в `~/.agents/skills/`, каталог общий с Codex)
+- добавить три однострочные обёртки `install_to_openclaw` / `ingest_openclaw_sessions` / `install_all_to_openclaw` (посмотреть, как написаны обёртки вроде `install_to_codex`, и писать по тому же образцу)
+- в конец списка `_KNOWN_ECOSYSTEMS` добавить строку `{"id": "openclaw", "source_subpath": ".openclaw/agents", "bridge_subpath": ".xskill/openclaw_sessions", "source_kind": "dir"}`
 
-**`src/xskill/adapters.py`** — 加一个 OpenClaw 的轨迹格式适配器：
+**`src/xskill/adapters.py`** — добавить адаптер формата траекторий OpenClaw:
 
-- `adapt_trajectory` 里加 `"openclaw_trajectory_jsonl"` 分支
-- 实现 `_adapt_openclaw_trajectory_jsonl(content, metadata)`：从 `session.started` 取 sessionId / workspaceDir / agentId / model 这些元信息，从**最后一条 `model.completed.data.messagesSnapshot`** 取对话记录，转成 xskill 的标准 markdown timeline 格式。content block 类型是 `text` / `tool_use` / `tool_result`，按 Anthropic 风格解析就行。
+- в `adapt_trajectory` добавить ветку `"openclaw_trajectory_jsonl"`
+- реализовать `_adapt_openclaw_trajectory_jsonl(content, metadata)`: брать sessionId / workspaceDir / agentId / model и прочие метаданные из `session.started`, диалог — из **последнего `model.completed.data.messagesSnapshot`**, превращать в стандартный markdown timeline xskill. Типы content block'ов — `text` / `tool_use` / `tool_result`, парсить в стиле Anthropic.
 
-**`src/xskill/server.py`** — 启动 hook 里照着 `elif eco == "codex":` 那段抄一份 `elif eco == "openclaw":`，调用上面新加的 `install_all_to_openclaw` + `JsonlIngester(OPENCLAW_SPEC).start()`。imports 加上 `OPENCLAW_SPEC` 和 `install_all_to_openclaw`。
+**`src/xskill/server.py`** — в startup hook'е по образцу блока `elif eco == "codex":` скопировать `elif eco == "openclaw":`, вызывающий добавленные выше `install_all_to_openclaw` + `JsonlIngester(OPENCLAW_SPEC).start()`. В imports добавить `OPENCLAW_SPEC` и `install_all_to_openclaw`.
 
-### E2E docker 测试
+### E2E docker-тест
 
-`tests/docker_e2e/scenarios/runtime_ecosystem_detect/` 已经有 Claude Code 版的 scenario 作为现成模板。复制一份目录改名 `runtime_openclaw_detect/`，然后把里头三个东西换掉：
+В `tests/docker_e2e/scenarios/runtime_ecosystem_detect/` уже есть сценарий версии Claude Code как готовый шаблон. Скопировать каталог, переименовать в `runtime_openclaw_detect/`, затем заменить в нём три вещи:
 
-- `fixtures/cc_session.jsonl` → 换成 `openclaw_session.trajectory.jsonl`。源数据用本机 `~/.openclaw/agents/main/sessions/06401578-…trajectory.jsonl`，把里面的私人内容（用户消息文本、绝对路径）替换成 `[REDACTED]` 即可。
-- `actions.sh` 里 `mkdir -p $TESTHOME/.claude/projects/foo` 改成 `mkdir -p $TESTHOME/.openclaw/agents/main/sessions`，`cp` 的目标文件名后缀加上 `.trajectory.jsonl`。
-- `assertions.sh` 里把 `claude_code` 改成 `openclaw`，`traj_cc_*` 改成 `traj_oc_*`。再加一条断言：`pre_state` 里预放一个 fake skill `~/.xskill/skill/demo-skill/SKILL.md`，断言 server 启动后 `$TESTHOME/.agents/skills/demo-skill/SKILL.md` 存在（验证 `install_all_to_openclaw` 也跑通了）。
+- `fixtures/cc_session.jsonl` → заменить на `openclaw_session.trajectory.jsonl`. Исходные данные взять с этой машины из `~/.openclaw/agents/main/sessions/06401578-…trajectory.jsonl`, заменив личное содержимое (тексты пользовательских сообщений, абсолютные пути) на `[REDACTED]`.
+- В `actions.sh` заменить `mkdir -p $TESTHOME/.claude/projects/foo` на `mkdir -p $TESTHOME/.openclaw/agents/main/sessions`, к целевому имени файла в `cp` добавить суффикс `.trajectory.jsonl`.
+- В `assertions.sh` заменить `claude_code` на `openclaw`, `traj_cc_*` на `traj_oc_*`. Добавить ещё один ассерт: в `pre_state` заранее положить фейковый skill `~/.xskill/skill/demo-skill/SKILL.md` и ассертом проверить, что после старта сервера существует `$TESTHOME/.agents/skills/demo-skill/SKILL.md` (проверка, что `install_all_to_openclaw` тоже отработал).
 
-跑法：`tests/docker_e2e/run.sh runtime_openclaw_detect`，或 `make e2e` 跑全套。
+Запуск: `tests/docker_e2e/run.sh runtime_openclaw_detect`, либо `make e2e` для всего набора.
 
-### 单元测试
+### Юнит-тесты
 
-在 `tests/` 下加两个文件：
+Добавить в `tests/` два файла:
 
-- `test_adapters_openclaw.py`：拿同一份脱敏 fixture，断言 adapter 解析后 timeline 里有 user / assistant 消息，session_id / workspaceDir 等元数据出现在 meta。
-- `test_ecosystems_openclaw.py`：tmp_path 造一个 fake `.openclaw/agents/main/sessions/xxx.trajectory.jsonl`，验证 `detect_known_ecosystems` 检出 openclaw、`install_to_openclaw` 把 skill 装到了 `.agents/skills/`、`ingest_openclaw_sessions` 桥出了 `traj_oc_*.md`。
+- `test_adapters_openclaw.py`: взять тот же обезличенный fixture, ассертом проверить, что после разбора адаптером в timeline есть сообщения user / assistant, а метаданные вроде session_id / workspaceDir присутствуют в meta.
+- `test_ecosystems_openclaw.py`: через tmp_path создать фейковый `.openclaw/agents/main/sessions/xxx.trajectory.jsonl`, проверить, что `detect_known_ecosystems` обнаруживает openclaw, `install_to_openclaw` ставит skill в `.agents/skills/`, а `ingest_openclaw_sessions` выдаёт в мост `traj_oc_*.md`.
 
-### 一个真实风险
+### Один реальный риск
 
-本机三份轨迹都是微信纯文本对话，**没有真实工具调用的样本**。adapter 里 `tool_use` / `tool_result` 那段是按 Anthropic 标准格式假设写的，没法在动手前 100% 确认 OpenClaw 真的就这样存。
+Все три траектории на этой машине — чисто текстовые диалоги в WeChat, **образцов с реальными вызовами инструментов нет**. Часть адаптера с `tool_use` / `tool_result` написана по предположению о стандартном формате Anthropic, и до начала работ невозможно на 100% подтвердить, что OpenClaw хранит данные именно так.
 
-实现前最好先在本机用 OpenClaw 发一句明确触发工具的话（比如 `用 brave-search 查 xxx`），把那份新的 trajectory.jsonl 当 fixture，然后 adapter 跟着真实数据写。这样不会上线后第一个真工具会话解析出空。
+Перед реализацией лучше на этой машине отправить в OpenClaw фразу с явным триггером инструмента (например, `vyvedi xxx cherez brave-search`), взять свежий trajectory.jsonl в качестве fixture, и тогда адаптер пишется по реальным данным. Так не случится ситуации, когда после релиза на первой же реальной сессии с инструментом разбор выдаст пустоту.
 
-### 同步要改的文档
+### Документы, которые надо поменять синхронно
 
-- `docs/ecosystem/CATALOG.md` 把 OpenClaw 行从"未支持"改成"已支持"
-- `README.md` / `README.zh-CN.md` 的支持生态列表加上 OpenClaw
+- В `docs/ecosystem/CATALOG.md` строку OpenClaw перевести из статуса «не поддерживается» в «поддерживается»
+- В список поддерживаемых экосистем в `README.md` / `README.zh-CN.md` добавить OpenClaw

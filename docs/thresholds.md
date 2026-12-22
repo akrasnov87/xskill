@@ -1,175 +1,178 @@
-# xskill 阈值与门槛清单
+# Список порогов и лимитов xskill
 
-本文档总结 xskill v2（AtomTask 流水线）当前实现下所有的硬门槛、判定阈值、
-分档表与入参约束。**面向运维和后续阅读**，按系统链路从上到下组织；不复述代码，
-只描述当前生效的规则与可配置项的默认值。
+Этот документ суммирует все жёсткие барьеры, пороговые значения решений,
+таблицы градаций и ограничения входных параметров в текущей реализации
+xskill v2 (конвейер AtomTask). **Предназначен для эксплуатации и последующего чтения**,
+организован по системному конвейеру сверху вниз; не пересказывает код,
+описывает только действующие правила и значения по умолчанию настраиваемых параметров.
 
-调整任一项需评估对全局质量与性能的影响——`ATOM_PROMOTION_THRESHOLD` 改 5 会让
-劣质 skill 横生，改 20 会让 skill 几乎永远不诞生；canary `min_samples` 改大会
-让翻牌极慢，改小会让噪声样本误升 staging。
+Изменение любого пункта требует оценки влияния на общее качество и производительность: изменение
+`ATOM_PROMOTION_THRESHOLD` на 5 приведёт к росту некачественных навыков, изменение на 20 — навыки почти никогда не будут рождаться;
+увеличение canary `min_samples` сделает переворот карточки крайне медленным, а уменьшение — шумные выборки будут ошибочно
+повышать навык в staging.
 
 ---
 
-## 1. TaskAgent —— Trajectory → AtomTask 拆分
+## 1. TaskAgent — разбиение Trajectory → AtomTask
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| `max_context_chars` | 30000 | 单次喂 LLM 的 delta 上限；超出截断到该长度 |
-| offset 单调性 | 强制 | `offset_start ≥ 上一 atom.offset_end` 且 `offset_end > offset_start` |
-| 必填字段 | 强制 | `<atom>` 内 `offset_start / offset_end / intent / summary` 全部不可省 |
-| 解析失败处理 | raise ValueError | 不写 fallback；watcher 据此把 traj 转 error 状态重试 |
+| `max_context_chars` | 30000 | предел delta, подаваемой LLM за один раз; при превышении обрезается до этой длины |
+| Монотонность offset | обязательно | `offset_start ≥ offset_end предыдущего atom` и `offset_end > offset_start` |
+| Обязательные поля | обязательно | внутри `<atom>` все `offset_start / offset_end / intent / summary` недопустимо опускать |
+| Обработка ошибки разбора | raise ValueError | fallback не пишется; watcher на этом основании переводит traj в статус error и повторяет попытку |
 
-**ux_score 严格 1-10 分档表**（TaskAgent 自评，与后续灰度打分同一份）：
+**Строгая таблица градаций ux_score 1-10** (самооценка TaskAgent, та же самая, что используется при последующем canary-оценивании):
 
-| 分 | 语义 |
+| Балл | Семантика |
 |---|---|
-| 10 | 一次到位：用户提需求 → agent 一步给出正确产出 → 用户无澄清/无负面情绪 |
-| 9 | 仅一处细节澄清，后续顺畅 |
-| 8 | 正确完成但绕了 1 个小弯（多读一个文件、命令小修一次） |
-| 7 | 正确完成；用户 2-3 次澄清/修正；无明显不耐烦 |
-| 6 | 完成度边界（用户表达"这就行吧"之类不完全满意） |
-| 5 | 部分完成：核心需求达成但遗漏明显细节 |
-| 4 | 多次错误后才接近正确；用户已用否定词 ≥2 次 |
-| 3 | 任务勉强完成但用户明显失望 |
-| 2 | 任务未完成 / agent 反复触发 blocker / 用户放弃 |
-| 1 | 完全失败 / 引发副作用（删错文件、改坏代码、误推送等） |
+| 10 | всё с первого раза: пользователь поставил задачу → агент одним шагом дал верный результат → никаких уточнений/негатива у пользователя |
+| 9 | одно уточнение лишь одной детали, далее всё гладко |
+| 8 | выполнено верно, но с одним небольшим крюком (лишний прочитанный файл, одна небольшая правка команды) |
+| 7 | выполнено верно; 2-3 уточнения/правки от пользователя; явного нетерпения нет |
+| 6 | граница завершённости (пользователь выражает что-то вроде «ну, сойдёт» — неполное удовлетворение) |
+| 5 | частичное выполнение: ключевая потребность выполнена, но есть заметные упущенные детали |
+| 4 | лишь после нескольких ошибок приближение к верному; пользователь уже ≥2 раза высказался отрицательно |
+| 3 | задача едва выполнена, но пользователь явно разочарован |
+| 2 | задача не выполнена / агент снова и снова натыкается на blockers / пользователь сдался |
+| 1 | полный провал / повлёк побочные эффекты (удалил не тот файл, сломал код, ошибочный push и т.п.) |
 
-`used_skills` 非空时的覆盖规则：调了 skill 一步到位 → 起步 8；调了 skill 但
-绕弯/错误 → ≤5。
+Правила покрытия при непустом `used_skills`: вызвал skill и справился с первого раза → старт с 8; вызвал skill,
+но с крюками/ошибками → ≤5.
 
 ---
 
-## 2. TaskClusterAgent —— AtomTask 归类决策
+## 2. TaskClusterAgent — решение о классификации AtomTask
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| `sysprompt_budget_chars` | 25000 | skill 路由表 sysprompt 预算（约 128k context 的 20%） |
-| desc 截断下限 | 75 字符（≈25 token） | 每条 desc 平摊预算低于此值时整批 desc 丢弃只留 name |
-| desc 单条上限 | 300 字符 | 即便预算够也截至该长度 |
-| name 上限 | 无限制 | 任何情况都全量保留 skill 名（否则模型完全看不到候选） |
+| `sysprompt_budget_chars` | 25000 | бюджет sysprompt таблицы маршрутизации навыков (~20% из 128k context) |
+| Нижний предел усечения desc | 75 символов (≈25 токенов) | если доля бюджета на один desc ниже этого значения, вся пачка desc отбрасывается, остаются только имена |
+| Верхний предел одного desc | 300 символов | даже при достаточном бюджете обрезается до этой длины |
+| Верхний предел name | без ограничения | имя навыка всегда сохраняется полностью при любых условиях (иначе модель совсем не видит кандидатов) |
 
-**weightscore 严格 0-10 分档表**（cluster agent 写进 candidates buffer 的分数）：
+**Строгая таблица градаций weightscore 0-10** (баллы, которые cluster agent пишет в буфер кандидатов):
 
-| 分 | 语义 |
+| Балл | Семантика |
 |---|---|
-| 10 | 一个 atom 单独支撑该 skill 核心场景（罕见，含可机械执行的、跨多类问题成立的修复决策）；立即触发 SkillEdit |
-| 8-9 | 高质量贡献：完整覆盖关键阶段，含具体命令/路径/函数名 + 可核验产出；两个 8 分相加即触发 SkillEdit |
-| 6-7 | 中等贡献：只覆盖子阶段或某 warning，需其他 atom 补齐 |
-| 4-5 | 弱贡献：相关问题但执行细节模糊，进 candidates 但不期望单独触发 |
-| 2-3 | 边缘相关：不写 |
-| 1 | 完全不相关：不写 |
+| 10 | один atom самостоятельно покрывает ключевой сценарий навыка (редкость: включает механически исполнимые решения об исправлении, верные для нескольких классов проблем); немедленно запускает SkillEdit |
+| 8-9 | высококачественный вклад: полное покрытие ключевой фазы, конкретные команды/пути/имена функций + проверяемый результат; сумма двух восьмёрок тоже запускает SkillEdit |
+| 6-7 | средний вклад: покрывает лишь подфазу или какое-то предупреждение, требует дополнения другими atom'ами |
+| 4-5 | слабый вклад: тема родственная, но детали исполнения туманны; попадает в candidates, но самостоятельного запуска не ждёт |
+| 2-3 | краевая релевантность: не писать |
+| 1 | совсем не релевантен: не писать |
 
-**新建 skill 门槛**：单 atom weightscore < 7 不允许新建（防 skill 列表被低质 atom 污染）。
+**Порог создания нового навыка**: weightscore одиночного atom < 7 — создание нового навыка запрещено (защита от засорения списка навыков низкокачественными atom'ами).
 
 ---
 
-## 3. Candidates Buffer —— Skill 触发判定
+## 3. Candidates Buffer — решение о запуске Skill
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| `ATOM_PROMOTION_THRESHOLD` | 10 | 单 skill candidates buffer 中所有 pending 项的 `weightscore_total` 累加 ≥ 10 触发 SkillEdit |
-| promoted 重置 | 单次触发后整批标 promoted | 即便 agent 编辑失败也标完，避免反复重触发同一批信号 |
-| 同 atom 多次 add | 累加 | `add_task_to_skill` 重复调以同一 atom_id 时 `weightscore_total` 相加 |
+| `ATOM_PROMOTION_THRESHOLD` | 10 | сумма `weightscore_total` всех pending-элементов в буфере кандидатов одного навыка ≥ 10 запускает SkillEdit |
+| Сброс promoted | после одиночного запуска вся пачка помечается promoted | помечается даже при неуспешном редактировании агентом, чтобы не переинициировать одну и ту же пачку сигналов по кругу |
+| Многократный add одного и того же atom | накопление | при повторном вызове `add_task_to_skill` с тем же atom_id значения `weightscore_total` складываются |
 
 ---
 
-## 4. SkillEditAgent —— SKILL.md 写入
+## 4. SkillEditAgent — запись SKILL.md
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| SKILL.md 行数 | ≤ 400 | 长参考材料放 `references/`、脚本放 `scripts/` |
-| `write_file` 路径范围 | 强制限定在 skill_dir 下 | 越界返回 error |
-| frontmatter `created` 校验 | 自动 sanitize | 未来日期 / 非 ISO 自动覆盖成今天；保留合法过去日期 |
-| frontmatter `last_updated` | 自动覆盖 | 每次写入都设为当前时间 |
-| frontmatter 引用语义 | `source_atoms` 字段 | 引用 atom_id 列表（旧 `source_trajs` 已废弃） |
+| Число строк SKILL.md | ≤ 400 | длинные справочные материалы класть в `references/`, скрипты в `scripts/` |
+| Диапазон путей `write_file` | жёстко ограничен skill_dir | выход за границы возвращает error |
+| Проверка frontmatter `created` | автоматическая санитизация | будущие даты / не-ISO автоматически перезаписываются сегодняшним днём; корректные прошлые даты сохраняются |
+| Frontmatter `last_updated` | автоматическая перезапись | при каждой записи устанавливается текущее время |
+| Семантика ссылок во frontmatter | поле `source_atoms` | список ссылаемых atom_id (старый `source_trajs` устарел) |
 
-**已删除（v1 残留）**：`source_trajs ≥ 3` gate、N/M 条轨迹 warning 校验、SWE-smith instance_id 拒绝规则。质量保障已下沉到 candidates 阈值与 cluster agent 评分。
+**Удалено (остатки v1)**: гейт `source_trajs ≥ 3`, проверка-предупреждение по N/M trajectory, правило отклонения instance_id SWE-smith. Обеспечение качества переместилось вниз — в пороги candidates и оценивание cluster agent.
 
 ---
 
-## 5. Watcher 流水线
+## 5. Конвейер Watcher
 
-状态机：`discovered → splitting → split_done → indexed → clustering → done`
-（异常 → `error`，超过 `max_retries` 不再重试）
+Машина состояний: `discovered → splitting → split_done → indexed → clustering → done`
+(исключение → `error`; после исчерпания `max_retries` повторы прекращаются)
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| `poll_interval` | 30s（config 可改） | 主循环扫描周期 |
-| `max_concurrent` | 30 | ThreadPoolExecutor 工作线程数 |
-| in-flight 上限 | `max_concurrent * 3` | `_futures` 超过此值停止提交新任务 |
-| `cold_start_threshold` | 3 | 未 indexed 的 traj 数 ≥ 此值时 cluster 阶段全部 defer |
-| `max_retries` | 3 | error 状态超过此次数不再被重新提交 |
-| 僵尸清理 | 启动时回退 | `splitting` / `clustering` 状态在 DB 但无对应 in-flight future 时回到前一阶段 |
+| `poll_interval` | 30с (меняется в config) | период сканирования основного цикла |
+| `max_concurrent` | 30 | число рабочих потоков ThreadPoolExecutor |
+| Предел in-flight | `max_concurrent * 3` | когда `_futures` превышает это значение, новые задачи не отправляются |
+| `cold_start_threshold` | 3 | когда число не-proиндексированных traj ≥ этого значения, фаза cluster откладывается целиком |
+| `max_retries` | 3 | при превышении этого числа ошибок статус error больше не переподается |
+| Очистка «зомби» | откат при старте | traj в состояниях `splitting` / `clustering`, присутствующие в DB, но без соответствующего in-flight future, возвращаются на предыдущую фазу |
 
 ---
 
-## 6. ux_score (atom 粒度灰度打分)
+## 6. ux_score (canary-оценивание на уровне atom)
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| 分档表 | 复用 TaskAgent 同一份 1-10 表 | 包含 `used_skills` 起步/降档规则 |
-| body 截断 | 6000 字符 | `context_prefix + raw_segment` 超长时头尾各取一半 |
-| 解析失败处理 | 返回 `score=None` | 不落盘，不影响后续 atom 的打分 |
+| Таблица градаций | используется та же таблица 1-10, что и у TaskAgent | включает стартовые значения/понижения для `used_skills` |
+| Усечение body | 6000 символов | если `context_prefix + raw_segment` слишком длинный, берутся по половине с начала и с конца |
+| Обработка ошибки разбора | возвращается `score=None` | на диск не ложится, последующие atom'ы не затрагивает |
 
 ---
 
-## 7. AtomCanary —— 灰度判定与翻牌
+## 7. AtomCanary — canary-решения и переворот карточки
 
-`.ux_scores.jsonl` 主键：`(atom_id, skill_name, side)` 三元组幂等去重。
+Первичный ключ `.ux_scores.jsonl`: идемпотентная дедупликация по тройке `(atom_id, skill_name, side)`.
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| `probability` | 0.2 | 检索命中时以此概率把 staging 版本路由给当前轨迹 |
-| `min_samples` | 5 | main / staging 两侧各 ≥ 5 条 ux 分才进入判定 |
-| `max_days_hold` | 14 | staging 存活超过 14 天仍未集齐样本 → discard |
-| 翻牌规则 | staging 均分 ≥ main 均分 → promote；否则 reject |
-| 触发时机 | 每条 atom ux 分入库后调一次 `check_and_decide` |
+| `probability` | 0.2 | при попадании по поиску с этой вероятностью версия staging маршрутизируется текущей trajectory |
+| `min_samples` | 5 | только когда на обеих сторонах main / staging наберётся ≥ 5 ux-баллов, вступает в силу решение |
+| `max_days_hold` | 14 | если staging живёт дольше 14 дней, а выборка так и не собрана → discard |
+| Правило переворота | средний балл staging ≥ среднего балла main → promote; иначе reject |
+| Момент запуска | один вызов `check_and_decide` после записи каждого ux-балла atom'а |
 
-排队（按 user memory `feedback_canary_queue`）：每个 skill 同时只跑一轮灰度；
-新候选未轮到时排队不覆盖正在跑的 staging。
+Очередь (согласно user memory `feedback_canary_queue`): каждый skill ведёт одновременно
+только один раунд canary; новый кандидат, не дошедший до очереди, становится в очередь и не перекрывает уже идущий staging.
 
 ---
 
-## 8. HybridSearch —— Atom 检索
+## 8. HybridSearch — поиск по Atom
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| 向量检索 | top_k 条 | 基于 `summary or intent` 的归一化嵌入 |
-| BM25 关键字 | top_k 条 | `[\w]+ UNICODE` 分词；中文整段作一个 token（后续可换 jieba） |
-| 合并方式 | union + 去重 | 按 atom_id 去重；**无 rerank** |
-| 标记 | `sources: ["vector"/"keyword"]` | 每条结果声明命中通道 |
-| `min_similarity` | 默认 0.0 | 仅对向量分数生效，BM25 命中不过滤 |
+| Векторный поиск | top_k результатов | нормализованные эмбеддинги на основе `summary or intent` |
+| Ключевые слова BM25 | top_k результатов | токенизация `[\w]+ UNICODE`; китайский абзац целиком как один токен (позже можно заменить на jieba) |
+| Способ объединения | union + дедупликация | дедупликация по atom_id; **без rerank** |
+| Пометка | `sources: ["vector"/"keyword"]` | каждый результат объявляет канал попадания |
+| `min_similarity` | по умолчанию 0.0 | действует только на векторные баллы; попадания BM25 не фильтруются |
 
 ---
 
-## 9. 工具入参校验
+## 9. Проверка входных параметров инструментов
 
-| 工具 | 校验 |
+| Инструмент | Проверка |
 |---|---|
-| `read_traj(traj_id, offset_start, offset_end)` | `offset_end > offset_start`，区间在文件长度内 |
-| `add_task_to_skill(skill_name, atom_id, weightscore)` | weightscore 必须 int 且 1 ≤ weightscore ≤ 10 |
-| `score_task(atom_id, score)` | score 必须 int 且 1 ≤ score ≤ 10 |
-| `new_skill_folder(skill_name)` | 已存在返回 `already exists`，不覆盖 |
-| `add_task_to_skill` 在不存在 skill 上调用 | 返回 error 提示先 `new_skill_folder` |
-| `write_file(path, content)` | 路径越出 skill_dir 返回 error |
+| `read_traj(traj_id, offset_start, offset_end)` | `offset_end > offset_start`, интервал в пределах длины файла |
+| `add_task_to_skill(skill_name, atom_id, weightscore)` | weightscore обязан быть int и 1 ≤ weightscore ≤ 10 |
+| `score_task(atom_id, score)` | score обязан быть int и 1 ≤ score ≤ 10 |
+| `new_skill_folder(skill_name)` | если уже существует — возвращает `already exists`, без перезаписи |
+| Вызов `add_task_to_skill` на несуществующем навыке | возвращает error с указанием сначала вызвать `new_skill_folder` |
+| `write_file(path, content)` | путь вне skill_dir возвращает error |
 
 ---
 
-## 10. LLM / Embedding 客户端
+## 10. Клиенты LLM / Embedding
 
-| 项 | 取值 | 含义 |
+| Пункт | Значение | Смысл |
 |---|---|---|
-| `LLMClient.max_tokens` | 10000 | 给 thinking + 实际输出留充足预算（thinking 类模型常吃掉一半） |
-| `LLMClient.temperature` | 0.0 | 抽取 / 评分场景默认确定性 |
-| HTTP 超时 | 60s | LLM / Embedding 客户端 |
-| DeepSeek 直连 model 类 | `agno.models.deepseek.DeepSeek` | base_url 含 `api.deepseek.com` 时强制使用，避免 reasoning_content 丢失 |
-| 其他 OpenAI 兼容 endpoint | `agno.models.openai.OpenAIChat` | 通用 |
-| SSL 校验 | `T2S_SSL_VERIFY=false` 关闭 | 企业 MITM 代理临时方案 |
+| `LLMClient.max_tokens` | 10000 | достаточный бюджет для thinking + фактического вывода (thinking-модели обычно съедают половину) |
+| `LLMClient.temperature` | 0.0 | по умолчанию детерминированность для сценариев извлечения / оценивания |
+| HTTP-таймаут | 60с | клиенты LLM / Embedding |
+| Класс модели прямой интеграции DeepSeek | `agno.models.deepseek.DeepSeek` | принудительно используется, когда base_url содержит `api.deepseek.com`, чтобы не терять reasoning_content |
+| Прочие OpenAI-совместимые endpoint'ы | `agno.models.openai.OpenAIChat` | универсальный вариант |
+| Проверка SSL | отключается через `T2S_SSL_VERIFY=false` | временное решение для корпоративных MITM-прокси |
 
 ---
 
-## 修订记录
+## История ревизий
 
-- 2026-05-12 AtomTask 重构（v2）：废弃旧 `source_trajs ≥ 3` gate / `path B`
-  共识门槛 / SkillAgent 三路径决策；引入 `ATOM_PROMOTION_THRESHOLD=10` /
-  cluster weightscore 分档 / atom-level canary。
+- 2026-05-12 Рефакторинг AtomTask (v2): устаревшие гейт `source_trajs ≥ 3` /
+  порог консенсуса `path B` / трёхпутевое решение SkillAgent объявлены недействующими; введены
+  `ATOM_PROMOTION_THRESHOLD=10` / градации cluster weightscore / atom-level canary.

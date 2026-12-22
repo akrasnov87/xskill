@@ -1,18 +1,18 @@
-# Trajectory 运行时数据结构
+# Структуры данных Trajectory во время выполнения
 
-## 文件三件套
+## Тройка файлов на диске
 
-每条轨迹由磁盘上的三个文件组成，以 `traj_cc_dsv4_890da9d9` 为例：
+Каждая trajectory состоит из трёх файлов на диске; пример для `traj_cc_dsv4_890da9d9`:
 
 ```
-data/watch/claude_code/traj_cc_dsv4_890da9d9.md       # 标准化对话原文（markdown）
-data/watch/claude_code/traj_cc_dsv4_890da9d9.md.meta   # 结构化元数据（JSON，key 级）
-data/watch/claude_code/traj_cc_dsv4_890da9d9.json       # 上游原始格式（adapter 产物，JSON）
+data/watch/claude_code/traj_cc_dsv4_890da9d9.md       # стандартизованный исходный текст диалога (markdown)
+data/watch/claude_code/traj_cc_dsv4_890da9d9.md.meta   # структурированные метаданные (JSON, на уровне ключей)
+data/watch/claude_code/traj_cc_dsv4_890da9d9.json       # исходный формат upstream (продукт adapter'а, JSON)
 ```
 
-### `.md` — 对话体（主体）
+### `.md` — тело диалога (основное)
 
-标准化后的 agent 对话历史，markdown 格式，按 `## User` / `## Assistant` 分段：
+Стандартизованная история диалога агента в формате markdown, разбитая на сегменты по `## User` / `## Assistant`:
 
 ```markdown
 <!-- xskill:skill=fix_django_migration side=staging sha=a1b2c3d4 -->
@@ -27,9 +27,9 @@ data/watch/claude_code/traj_cc_dsv4_890da9d9.json       # 上游原始格式（a
 具体来说，我有两个 migration 都修改了同一张表 ...
 ```
 
-### `.md.meta` — 结构化 meta
+### `.md.meta` — структурированный meta
 
-上游 adapter 在落地时提取出的 key-value 元数据，**所有 key 都是生产可见的**（区别于 `.json` 里可能有 adapter 内部字段）：
+Метаданные вида key-value, извлечённые upstream-adapter'ом при сохранении; **все ключи видны в продакшене** (в отличие от `.json`, где могут быть внутренние поля adapter'а):
 
 ```json
 {
@@ -41,9 +41,9 @@ data/watch/claude_code/traj_cc_dsv4_890da9d9.json       # 上游原始格式（a
 }
 ```
 
-### `.json` — 上游原始数据
+### `.json` — исходные данные upstream
 
-adapter 从特定 agent 原始格式转来的完整 JSON 结构，**不做 schema 承诺**，给下游 ETL 的 `raw_json` 回退用：
+Полная JSON-структура, конвертированная adapter'ом из исходного формата конкретного агента; **без обязательств по схеме**, используется как откат для `raw_json` нисходящего ETL:
 
 ```json
 {
@@ -60,16 +60,16 @@ adapter 从特定 agent 原始格式转来的完整 JSON 结构，**不做 schem
 
 ---
 
-## 类模型 — `Trajectory` (src/xskill/pipeline/trajectory.py:28)
+## Модель класса — `Trajectory` (src/xskill/pipeline/trajectory.py:28)
 
-文件三件套的视图层，**不持有 LLM、不持有 DB session**，只做数据访问：
+Слой представлений над тройкой файлов; **не держит LLM, не держит DB session**, занимается только доступом к данным:
 
 ```python
 class Trajectory:
     def __init__(self, path, registry=None):
         self.path = Path(path)          # → traj_cc_dsv4_890da9d9.md
-        self._registry = registry       # 可选 DB 反查句柄
-        self.md_text                    # → path.read_text() → 整段 markdown
+        self._registry = registry       # опциональный хэндл обратного поиска в DB
+        self.md_text                    # → path.read_text() → весь markdown целиком
         self.meta                       # → path + ".meta"  → JSON dict
         self.raw_json                   # → path.with_suffix(".json") → JSON dict
         self.is_success                 # → meta.get("success")  bool
@@ -79,61 +79,61 @@ class Trajectory:
         self.status                     # → _row["status"]  "discovered" | "indexed" | "promoted"
 ```
 
-### 构造 & 加载
+### Конструирование и загрузка
 
 ```python
-# 方式一：直接从文件构造（无 DB 反查，skill_used 等全部返回 None）
+# Способ 1: прямое конструирование из файла (без обратного поиска в DB, skill_used и т.п. возвращают None)
 traj = Trajectory(Path("data/watch/claude_code/traj_cc_dsv4_890da9d9.md"))
 
-# 方式二：关联 Registry（可反查 skill_used / skill_generated / canary_side）
+# Способ 2: связать с Registry (можно выполнять обратный поиск skill_used / skill_generated / canary_side)
 traj = Trajectory.load("data/watch/.../traj_cc_dsv4_890da9d9.md", registry=reg)
 ```
 
 ---
 
-## DB 层 — SQLite `trajectories` 表
+## Слой DB — таблица SQLite `trajectories`
 
-`registry.trajectory_status(traj_path)` 返回整行 dict：
+`registry.trajectory_status(traj_path)` возвращает dict всей строки:
 
-| 列 | 示例值 | 说明 |
+| Колонка | Пример значения | Описание |
 |---|---|---|
 | `id` | 42 | PK |
-| `watch_dir_id` | 5 | 所属 watch_dir FK |
-| `filename` | `traj_cc_dsv4_890da9d9.md` | 文件名（含扩展） |
-| `has_meta` | 1 | 是否存在 `.md.meta` |
-| `has_embedding` | 1 | 是否已向量化 |
+| `watch_dir_id` | 5 | FK владельца watch_dir |
+| `filename` | `traj_cc_dsv4_890da9d9.md` | имя файла (с расширением) |
+| `has_meta` | 1 | существует ли `.md.meta` |
+| `has_embedding` | 1 | векторизован ли |
 | `status` | `"promoted"` | `discovered` → `indexed` → `promoted` |
-| `process_action` | `"embed+canary"` | 记录 pipeline 对这条轨迹执行的操作 |
-| `skill_generated` | `"fix_django_migration"` | 从这条轨迹生成的 skill 名 |
-| `skill_used` | `"fix_django,git_ops"` | 这条轨迹执行时用过的 skill |
-| `canary_side` | `"staging"` | 金丝雀侧标记 |
-| `source_model` | `"deepseek-v4-flash"` | 生成对话的模型 |
-| `source_harness` | `"claude_code"` | 来源 agent 平台 |
-| `ux_score` | 8.5 | UX 评分 1-10 |
-| `error_msg` | `null` | 失败原因 |
-| `retry_count` | 0 | 重试次数 |
+| `process_action` | `"embed+canary"` | запись действий, которые конвейер выполнил для этой trajectory |
+| `skill_generated` | `"fix_django_migration"` | имя навыка, созданного из этой trajectory |
+| `skill_used` | `"fix_django,git_ops"` | навыки, использованные при выполнении этой trajectory |
+| `canary_side` | `"staging"` | метка стороны canary («канарейки») |
+| `source_model` | `"deepseek-v4-flash"` | модель, породившая диалог |
+| `source_harness` | `"claude_code"` | агентная платформа-источник |
+| `ux_score` | 8.5 | UX-оценка 1-10 |
+| `error_msg` | `null` | причина сбоя |
+| `retry_count` | 0 | число повторных попыток |
 
 ---
 
-## Trajectory → Skill 三阶段晋升
+## Трёхступенчатое продвижение Trajectory → Skill
 
 ```
-[文件落地]
+[файл сохранён на диск]
      │
      ▼
 discovered ──→ indexed ──→ promoted
      │            │
-     │            ├── pipeline/atom.py  → 拆 User intent
-     │            ├── pipeline/embed.py → 向量化
-     │            └── skill/candidate   → 提取 candidate
+     │            ├── pipeline/atom.py  → разбиение на User intent
+     │            ├── pipeline/embed.py → векторизация
+     │            └── skill/candidate   → извлечение candidate
      │
-     └── skill/promote.py  → 候选成熟 → 写 skill 文件 → status = promoted
+     └── skill/promote.py  → кандидат созрел → запись файлов навыка → status = promoted
 ```
 
-## 典型运行时快照（mocked）
+## Типичный снимок времени выполнения (mocked)
 
 ```python
-# ── 磁盘文件 ──
+# ── файлы на диске ──
 traj.md_text = """\
 ## User
 帮我写一个 FastAPI CRUD
@@ -147,7 +147,7 @@ router = APIRouter()
 traj.meta = {"success": True, "source": "claude_code"}
 traj.raw_json = {"turns": [...], "total_tokens": 1024}
 
-# ── DB 反查 ──
+# ── обратный поиск в DB ──
 traj.status           # "promoted"
 traj.skill_generated  # "fastapi_crud_generator"
 traj.skill_used       # "python_boilerplate"

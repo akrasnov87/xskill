@@ -1,109 +1,109 @@
-# Ecosystem Catalog
+# Каталог экосистем
 
-> xskill 接入面的快速查表：每个 agent 生态 × 每个操作系统 的关键路径与机制。
+> Быстрая справочная таблица точек интеграции xskill: ключевые пути и механизмы для каждой агентной экосистемы × каждой ОС.
 >
-> 这份文件是**索引 + 横向矩阵**。每行的细节在 `docs/ecosystem/<ecosystem>.md` 单独成篇。
+> Этот файл — **индекс + сводная матрица**. Детали каждой строки изложены отдельно в `docs/ecosystem/<ecosystem>.md`.
 >
-> 维度定义：
-> - **轨迹存放目录**：agent 把会话历史写到哪里（xskill 摄取这里）。
-> - **Skill 加载目录**：agent 启动时扫描 SKILL.md 的位置（xskill 写到这里）。
-> - **Skill 加载顺序**：同名 skill 冲突时谁赢；从低优先级 → 高优先级。
-> - **Skill 阅读工具**：agent 在运行时把 skill body 拉进上下文用什么手段。
+> Определения измерений:
+> - **Каталог хранения траекторий**: куда агент пишет историю сессий (отсюда xskill выполняет ингест).
+> - **Каталог загрузки скилов**: место, где агент при запуске сканирует SKILL.md (сюда пишет xskill).
+> - **Порядок загрузки скилов**: кто побеждает при конфликте скилов с одинаковым именем; от низкого приоритета → к высокому.
+> - **Инструмент чтения скилов**: чем агент во время выполнения подтягивает тело скила в контекст.
 
-## 横向矩阵
+## Сводная матрица
 
-| 生态 × OS | 轨迹存放目录 | Skill 加载目录 | Skill 加载顺序（低→高） | Skill 阅读工具 |
+| Экосистема × ОС | Каталог хранения траекторий | Каталог загрузки скилов | Порядок загрузки скилов (низкий→высокий) | Инструмент чтения скилов |
 |---|---|---|---|---|
-| **claude-code-linux** | `~/.claude/projects/<encoded-cwd>/<sid>.jsonl`<br/>编码：cwd 内 `/` → `-` | 用户：`~/.claude/skills/<name>/`<br/>项目：`<repo>/.claude/skills/<name>/` | 内置 → 用户 → 项目<br/>（同名按 cwd memoize，项目级胜） | `Skill` 工具（eager 加载 meta+body） |
-| **claude-code-mac** | 同 Linux | 同 Linux | 同 Linux | 同 Linux |
-| **claude-code-win** | `%USERPROFILE%\.claude\projects\<encoded-cwd>\<sid>.jsonl`<br/>编码：`\` 和 `:` → `-`（未在 Win 上亲验，谨慎） | 用户：`%USERPROFILE%\.claude\skills\<name>\`<br/>项目：`<repo>\.claude\skills\<name>\` | 同 Linux | 同 Linux |
-| **gemini-cli-linux** | `~/.gemini/tmp/<slug>/chats/session-<ts>-<sid>.jsonl`<br/>slug 反查：`~/.gemini/projects.json` 或 `~/.gemini/tmp/<slug>/.project_root` | 用户：`~/.gemini/skills/<name>/` 或 `~/.agents/skills/<name>/`<br/>项目：`<repo>/.gemini/skills/<name>/` 或 `<repo>/.agents/skills/<name>/` | 内置 → extension → 用户 → 项目<br/>同 tier 内 `.agents/skills` > `.gemini/skills` | `activate_skill` 工具（progressive disclosure：先注入 meta，激活后注入 body） |
-| **gemini-cli-mac** | 同 Linux | 同 Linux | 同 Linux | 同 Linux |
-| **gemini-cli-win** | `%USERPROFILE%\.gemini\tmp\<slug>\chats\...jsonl`<br/>（路径分隔符在 Win 上小写化，见 `projectRegistry.ts:97`） | `%USERPROFILE%\.gemini\skills\<name>\` 等 | 同 Linux | 同 Linux |
-| **codex-linux** | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-{ISO8601}-{uuid}.jsonl`（默认 `~/.codex/sessions/...`）<br/>archived：`$CODEX_HOME/archived_sessions/` | repo：`<repo>/.codex/skills/`<br/>repo：`<repo>/.agents/skills/`（project_root → cwd 各层）<br/>user：`~/.agents/skills/`<br/>user (deprecated)：`$CODEX_HOME/skills/`<br/>system：`$CODEX_HOME/skills/.system/`（内置）<br/>admin：`/etc/codex/skills/` | **Repo > User > System > Admin**（`scope_rank` 0→3，数值越小优先级越高） | 系统提示词预注入 `<skills_instructions><skill><name><path>...</skill>` 块，模型用 Read 拉 SKILL.md；**无专门 tool** |
-| **codex-mac** | 同 Linux | 同 Linux | 同 Linux | 同 Linux |
-| **codex-win** | `%CODEX_HOME%\sessions\YYYY\MM\DD\rollout-...jsonl`（默认 `%USERPROFILE%\.codex\sessions\...`）<br/>文件名已用 `-` 替换 `:` 兼容 NTFS | user：`%USERPROFILE%\.agents\skills\`<br/>repo：`<repo>\.codex\skills\` 与 `<repo>\.agents\skills\`<br/>admin scope 在 Win 上行为待源码深挖 | 同 Linux | 同 Linux |
-| **opencode-linux** | `$XDG_DATA_HOME/opencode/opencode.db`（默认 `~/.local/share/opencode/opencode.db`，**SQLite + WAL**）<br/>Channel 区分：`opencode-<channel>.db`<br/>覆盖：`$OPENCODE_DB` | 全局：`<home>/.claude/skills/**/SKILL.md`、`<home>/.agents/skills/**/SKILL.md`<br/>项目向上：`directory` → `worktree` 每层 `.claude/.agents skills/`<br/>项目内：`<repo>/.opencode/skills/<name>/SKILL.md` 或 `<repo>/.opencode/skill/...`<br/>config：`skills.paths[]` / `skills.urls[]`（远程拉到 `<cache>/skills/`） | 全局 `.claude` → 全局 `.agents` → 项目向上 `.claude/.agents` → `.opencode/skills` → config.paths → config.urls<br/>**后到者覆盖**（duplicate warn） | 系统提示词预注入 `<available_skills>` XML（含 `<location>` URL），模型用 Read 工具拉 SKILL.md；**无 tool call** |
-| **opencode-mac** | 同 Linux（xdg-basedir 在 macOS 回退到 POSIX，**不**走 `~/Library/Application Support`） | 同 Linux | 同 Linux | 同 Linux |
-| **opencode-win** | xdg-basedir 在 Win 上行为非标，若 `$XDG_DATA_HOME` 未设可能 undefined → 启动失败<br/>**未在 Win 上亲验** | 同 Linux | 同 Linux | 同 Linux |
-| **ngagent-linux** | `~/.local/share/opencode/db/ngagent.db`（opencode **企业分支**；schema 与 opencode 完全一致：session/message/part 三表 + JSON-in-text data，**SQLite + WAL**；与 opencode 可并存） | `~/.config/opencode/skills/<name>/SKILL.md`（**不**走 `~/.agents/skills`；ngagent 私有路径）<br/>**copy + reverse_sync** (since v0.5.1a2，issue #34)：Windows non-DevMode 下 junction 被 Node.js `Dirent.isDirectory()` 当 symlink 不识别 → 强制 copy 模式 + `reverse_sync_copy_dest` 回流，Linux/macOS 也对齐 | 同 opencode（schema 共享） | 同 opencode |
-| **ngagent-mac** | 同 Linux | 同 Linux | 同 Linux | 同 Linux |
-| **ngagent-win** | `%USERPROFILE%\.local\share\opencode\db\ngagent.db`（**未在 Win 上亲验**，复用 opencode 已知 xdg-basedir 限制） | `%USERPROFILE%\.config\opencode\skills\<name>\` | 同 Linux | 同 Linux |
-| **openclaw-linux** | `~/.openclaw/agents/<agent-id>/sessions/<sid>.trajectory.jsonl`<br/>同目录 `<sid>.trajectory-path.json`（指针）<br/>同目录 `<sid>.jsonl` (runtime) + `.jsonl.bak-<pid>-<ms>` + `.jsonl.reset.*Z`（glob 必须排除）<br/>覆盖：`OPENCLAW_TRAJECTORY_DIR`；关停：`OPENCLAW_TRAJECTORY=0` | 1️⃣ `<workspace>/skills/`<br/>2️⃣ `<workspace>/.agents/skills/`<br/>3️⃣ `~/.agents/skills/`（xskill 装这里）<br/>**copy + reverse_sync** (since v0.5.1a2，junction-aware cleanup fix 含 issue #35)：openclaw 对所有非 bundled 档做 realpath 检查，symlink/junction 跑出 root 会被拒 → copy 模式；junction-typed dest 用 `_is_link_or_junction` 判定后 `unlink` 而非 `shutil.rmtree`<br/>4️⃣ `~/.openclaw/skills/`<br/>5️⃣ `<install>/skills/`（bundled，53 个）<br/>6️⃣ `skills.load.extraDirs[]` + plugin skills（最低）<br/>所有 root 支持 `<root>/<group>/<skill>/` 一级分组 | **Workspace > Project-agent > Personal-agent > Managed > Bundled > Extra**（高→低）<br/>`fs.realpathSync` 去重<br/>watcher debounce 默认 250ms | 系统提示词预注入 `<available_skills>` XML（含 `<location>`）；无 tool call<br/>字符公式：`195 + Σ(97 + name + desc + location)` 字符（XML escape 后），97 chars ≈ 24 tokens |
-| **openclaw-mac** | 同 Linux | 同 Linux（大量 mac-only skill：`apple-notes`/`things-mac`/`peekaboo` 等） | 同 Linux | 同 Linux |
-| **openclaw-win** | `%USERPROFILE%\.openclaw\agents\...\<sid>.trajectory.jsonl` | 同 Linux | 同 Linux（mac-only skill 被 `metadata.openclaw.os: ["darwin"]` 滤掉） | 同 Linux |
-| **hermes-linux** | **双写**：<br/>主：`~/.hermes/state.db`（SQLite + WAL + FTS5）<br/>冗余：`~/.hermes/sessions/<YYYYMMDD_HHMMSS_xxx>.jsonl`<br/>覆盖：`HERMES_HOME`（可指向 Docker `/opt/data`，支持 profile 模式 `<root>/profiles/<name>`） | local：`<HERMES_HOME>/skills/<...>/SKILL.md`（支持类别嵌套，本机 12+ 分类）<br/>external 只读：`config.yaml` 中 `skills.external_dirs[]`<br/>optional：`<HERMES_HOME>/optional-skills/` 或 `HERMES_OPTIONAL_SKILLS` | **Local > External**（同名 local 胜）；optional 是 package-installed extras 单列 | 三路：<br/>(a) Slash `/skill-name` 用户触发<br/>(b) `skill_view(name, file_path)` lazy 拉文件 tool<br/>(c) prompt 启动时注入 `name + description + [Skill config: ...]` 块 |
-| **hermes-mac** | 同 Linux | 同 Linux | 同 Linux | 同 Linux |
-| **hermes-win** | `%USERPROFILE%\.hermes\state.db` + JSONL；profile 模式路径分隔符需转换 | 同 Linux | 同 Linux | 同 Linux |
+| **claude-code-linux** | `~/.claude/projects/<encoded-cwd>/<sid>.jsonl`<br/>кодирование: `/` внутри cwd → `-` | Пользователь: `~/.claude/skills/<name>/`<br/>Проект: `<repo>/.claude/skills/<name>/` | Встроенные → пользовательские → проектные<br/>(при одинаковых именах мемоизируется по cwd, проектный уровень побеждает) | Инструмент `Skill` (жадная загрузка meta+body) |
+| **claude-code-mac** | Как в Linux | Как в Linux | Как в Linux | Как в Linux |
+| **claude-code-win** | `%USERPROFILE%\.claude\projects\<encoded-cwd>\<sid>.jsonl`<br/>кодирование: `\` и `:` → `-` (на Windows лично не проверялось, относиться осторожно) | Пользователь: `%USERPROFILE%\.claude\skills\<name>\`<br/>Проект: `<repo>\.claude\skills\<name>\` | Как в Linux | Как в Linux |
+| **gemini-cli-linux** | `~/.gemini/tmp/<slug>/chats/session-<ts>-<sid>.jsonl`<br/>обратный поиск slug: `~/.gemini/projects.json` или `~/.gemini/tmp/<slug>/.project_root` | Пользователь: `~/.gemini/skills/<name>/` или `~/.agents/skills/<name>/`<br/>Проект: `<repo>/.gemini/skills/<name>/` или `<repo>/.agents/skills/<name>/` | Встроенные → extension → пользовательские → проектные<br/>внутри одного уровня `.agents/skills` > `.gemini/skills` | Инструмент `activate_skill` (progressive disclosure: сначала внедряется meta, после активации внедряется body) |
+| **gemini-cli-mac** | Как в Linux | Как в Linux | Как в Linux | Как в Linux |
+| **gemini-cli-win** | `%USERPROFILE%\.gemini\tmp\<slug>\chats\...jsonl`<br/>(разделители путей на Windows приводятся к нижнему регистру, см. `projectRegistry.ts:97`) | `%USERPROFILE%\.gemini\skills\<name>\` и т.п. | Как в Linux | Как в Linux |
+| **codex-linux** | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-{ISO8601}-{uuid}.jsonl` (по умолчанию `~/.codex/sessions/...`)<br/>архив: `$CODEX_HOME/archived_sessions/` | repo: `<repo>/.codex/skills/`<br/>repo: `<repo>/.agents/skills/` (project_root → cwd на каждом уровне)<br/>user: `~/.agents/skills/`<br/>user (устарел): `$CODEX_HOME/skills/`<br/>system: `$CODEX_HOME/skills/.system/` (встроенные)<br/>admin: `/etc/codex/skills/` | **Repo > User > System > Admin** (`scope_rank` 0→3, чем меньше число, тем выше приоритет) | В системный промпт заранее внедряются блоки `<skills_instructions><skill><name><path>...</skill>`, модель подтягивает SKILL.md через Read; **специального инструмента нет** |
+| **codex-mac** | Как в Linux | Как в Linux | Как в Linux | Как в Linux |
+| **codex-win** | `%CODEX_HOME%\sessions\YYYY\MM\DD\rollout-...jsonl` (по умолчанию `%USERPROFILE%\.codex\sessions\...`)<br/>в имени файла `:` заменён на `-` для совместимости с NTFS | user: `%USERPROFILE%\.agents\skills\`<br/>repo: `<repo>\.codex\skills\` и `<repo>\.agents\skills\`<br/>поведение admin scope на Windows требует дальнейшего изучения исходного кода | Как в Linux | Как в Linux |
+| **opencode-linux** | `$XDG_DATA_HOME/opencode/opencode.db` (по умолчанию `~/.local/share/opencode/opencode.db`, **SQLite + WAL**)<br/>разделение по каналам: `opencode-<channel>.db`<br/>перекрытие: `$OPENCODE_DB` | Глобальные: `<home>/.claude/skills/**/SKILL.md`, `<home>/.agents/skills/**/SKILL.md`<br/>вверх по проекту: от `directory` до `worktree`, на каждом уровне `.claude/.agents skills/`<br/>внутри проекта: `<repo>/.opencode/skills/<name>/SKILL.md` или `<repo>/.opencode/skill/...`<br/>config: `skills.paths[]` / `skills.urls[]` (удалённые подтягиваются в `<cache>/skills/`) | Глобальные `.claude` → глобальные `.agents` → вверх по проекту `.claude/.agents` → `.opencode/skills` → config.paths → config.urls<br/>**последний перезаписывает предыдущие** (duplicate warn) | В системный промпт заранее внедряется XML `<available_skills>` (с `<location>` URL), модель подтягивает SKILL.md инструментом Read; **tool call отсутствует** |
+| **opencode-mac** | Как в Linux (xdg-basedir на macOS откатывается к POSIX, **не** использует `~/Library/Application Support`) | Как в Linux | Как в Linux | Как в Linux |
+| **opencode-win** | Поведение xdg-basedir на Windows нестандартно, если `$XDG_DATA_HOME` не задан, возможно undefined → сбой запуска<br/>**на Windows лично не проверялось** | Как в Linux | Как в Linux | Как в Linux |
+| **ngagent-linux** | `~/.local/share/opencode/db/ngagent.db` (корпоративная ветка opencode; схема полностью совпадает с opencode: три таблицы session/message/part + JSON-in-text data, **SQLite + WAL**; может сосуществовать с opencode) | `~/.config/opencode/skills/<name>/SKILL.md` (**не** использует `~/.agents/skills`; приватный путь ngagent)<br/>**copy + reverse_sync** (начиная с v0.5.1a2, issue #34): в Windows без DevMode junction Node.js через `Dirent.isDirectory()` не распознаёт как symlink → принудительный режим copy + обратная синхронизация через `reverse_sync_copy_dest`; Linux/macOS тоже выровнены | Как у opencode (схема общая) | Как у opencode |
+| **ngagent-mac** | Как в Linux | Как в Linux | Как в Linux | Как в Linux |
+| **ngagent-win** | `%USERPROFILE%\.local\share\opencode\db\ngagent.db` (**на Windows лично не проверялось**, наследует известное ограничение xdg-basedir от opencode) | `%USERPROFILE%\.config\opencode\skills\<name>\` | Как в Linux | Как в Linux |
+| **openclaw-linux** | `~/.openclaw/agents/<agent-id>/sessions/<sid>.trajectory.jsonl`<br/>в том же каталоге `<sid>.trajectory-path.json` (указатель)<br/>в том же каталоге `<sid>.jsonl` (runtime) + `.jsonl.bak-<pid>-<ms>` + `.jsonl.reset.*Z` (glob обязан их исключать)<br/>перекрытие: `OPENCLAW_TRAJECTORY_DIR`; отключение: `OPENCLAW_TRAJECTORY=0` | 1️⃣ `<workspace>/skills/`<br/>2️⃣ `<workspace>/.agents/skills/`<br/>3️⃣ `~/.agents/skills/` (сюда устанавливает xskill)<br/>**copy + reverse_sync** (начиная с v0.5.1a2, fix junction-aware cleanup включает issue #35): openclaw делает проверку realpath для всех не-bundled записей, symlink/junction, выходящие за корень, отклоняются → режим copy; цели типа junction определяются через `_is_link_or_junction`, после чего используется `unlink` вместо `shutil.rmtree`<br/>4️⃣ `~/.openclaw/skills/`<br/>5️⃣ `<install>/skills/` (bundled, 53 штуки)<br/>6️⃣ `skills.load.extraDirs[]` + plugin-скилы (низший приоритет)<br/>Все корни поддерживают одноуровневую группировку `<root>/<group>/<skill>/` | **Workspace > Project-agent > Personal-agent > Managed > Bundled > Extra** (высокий→низкий)<br/>дедупликация через `fs.realpathSync`<br/>debounce watcher по умолчанию 250 мс | В системный промпт заранее внедряется XML `<available_skills>` (с `<location>`); tool call отсутствует<br/>Формула по символам: `195 + Σ(97 + name + desc + location)` символов (после XML-экранирования), 97 символов ≈ 24 токена |
+| **openclaw-mac** | Как в Linux | Как в Linux (множество mac-only скилов: `apple-notes`/`things-mac`/`peekaboo` и др.) | Как в Linux | Как в Linux |
+| **openclaw-win** | `%USERPROFILE%\.openclaw\agents\...\<sid>.trajectory.jsonl` | Как в Linux | Как в Linux (mac-only скилы отфильтровываются через `metadata.openclaw.os: ["darwin"]`) | Как в Linux |
+| **hermes-linux** | **Двойная запись**:<br/>основная: `~/.hermes/state.db` (SQLite + WAL + FTS5)<br/>избыточная: `~/.hermes/sessions/<YYYYMMDD_HHMMSS_xxx>.jsonl`<br/>перекрытие: `HERMES_HOME` (может указывать на Docker `/opt/data`, поддерживается режим профилей `<root>/profiles/<name>`) | local: `<HERMES_HOME>/skills/<...>/SKILL.md` (поддерживается вложенность категорий, на этой машине 12+ категорий)<br/>external только чтение: `skills.external_dirs[]` в `config.yaml`<br/>optional: `<HERMES_HOME>/optional-skills/` или `HERMES_OPTIONAL_SKILLS` | **Local > External** (при одинаковом имени побеждает local); optional — это package-installed extras, идёт отдельным списком | Три пути:<br/>(a) slash-команда `/skill-name`, вызывается пользователем<br/>(b) `skill_view(name, file_path)` — инструмент ленивого подтягивания файлов<br/>(c) при старте промпта внедряется блок `name + description + [Skill config: ...]` |
+| **hermes-mac** | Как в Linux | Как в Linux | Как в Linux | Как в Linux |
+| **hermes-win** | `%USERPROFILE%\.hermes\state.db` + JSONL; в режиме профилей разделители путей нужно преобразовывать | Как в Linux | Как в Linux | Как в Linux |
 
-## 本机调研版本（数据采集时点：2026-05-13）
+## Версии, исследованные на этой машине (момент сбора данных: 2026-05-13)
 
-| 生态 | 版本 | 来源 | 本机数据 |
+| Экосистема | Версия | Источник | Данные на этой машине |
 |---|---|---|---|
-| Claude Code | （CLI 自带，未单独标版本） | `~/.claude/projects/` | ✅ 多个项目 trajectory |
-| Gemini CLI | `0.44.0-nightly.20260512.g022e8baef`（`/home/user/learn/gemini-cli/package.json:3`） | clone 上游 | ✅ `~/.gemini/tmp/work/...` |
-| OpenCode | `bun@1.3.13`、跟随 dev branch（commit 时间 2025-Q4） | clone 上游 | ✅ `~/.local/share/opencode/opencode.db`（3 session） |
-| Codex | nightly `codex-rs/` 工作区（package.json 未单独标 npm 版本） | clone 上游 | ❌ 本机未安装 codex CLI |
-| **OpenClaw** | **`2026.5.7 (eeef486)`** | npm 全局：`~/.nvm/versions/node/v24.14.1/lib/node_modules/openclaw/`；源码 repo `github.com/openclaw/openclaw`（MIT，已确认存在）；本机部分 clone `~/openclaw/`（root + apps + .agents/skills；src/packages/extensions 因网络限制未完整拉取） | ✅ `~/.openclaw/agents/main/sessions/*.trajectory.jsonl`（3 个 session，56 / 84 / 175 events，event types: `session.started / trace.metadata / context.compiled / prompt.submitted / model.completed / trace.artifacts / session.ended`） |
-| **Hermes** | **`v0.9.0 (2026.4.13)`**，Python 3.11.13 | 本机 fork `~/hermes-agent/` | ✅ `~/.hermes/state.db`（216 session × 2135 message） + `~/.hermes/sessions/*.jsonl` |
+| Claude Code | (поставляется с CLI, отдельная версия не указана) | `~/.claude/projects/` | ✅ траектории нескольких проектов |
+| Gemini CLI | `0.44.0-nightly.20260512.g022e8baef` (`/home/user/learn/gemini-cli/package.json:3`) | clone апстрима | ✅ `~/.gemini/tmp/work/...` |
+| OpenCode | `bun@1.3.13`, следует dev-ветке (время коммита 2025-Q4) | clone апстрима | ✅ `~/.local/share/opencode/opencode.db` (3 сессии) |
+| Codex | nightly-воркспейс `codex-rs/` (package.json отдельно npm-версию не указывает) | clone апстрима | ❌ codex CLI на этой машине не установлен |
+| **OpenClaw** | **`2026.5.7 (eeef486)`** | npm глобально: `~/.nvm/versions/node/v24.14.1/lib/node_modules/openclaw/`; репозиторий исходников `github.com/openclaw/openclaw` (MIT, наличие подтверждено); частичный clone на этой машине `~/openclaw/` (root + apps + .agents/skills; src/packages/extensions из-за сетевых ограничений загружены не полностью) | ✅ `~/.openclaw/agents/main/sessions/*.trajectory.jsonl` (3 сессии, 56 / 84 / 175 событий, типы событий: `session.started / trace.metadata / context.compiled / prompt.submitted / model.completed / trace.artifacts / session.ended`) |
+| **Hermes** | **`v0.9.0 (2026.4.13)`**, Python 3.11.13 | форк на этой машине `~/hermes-agent/` | ✅ `~/.hermes/state.db` (216 сессий × 2135 сообщений) + `~/.hermes/sessions/*.jsonl` |
 
-## 跨平台路径取值规则
+## Правила определения home_dir на разных платформах
 
-所有生态都基于 `home_dir` 派生路径。三个平台上 `home_dir` 的取值：
+Все экосистемы производят пути от `home_dir`. Значения `home_dir` на трёх платформах:
 
-| OS | `home_dir` 取值 | 覆盖方式 |
+| ОС | Значение `home_dir` | Способ перекрытия |
 |---|---|---|
-| Linux | `$HOME`，例 `/home/user` | — |
-| macOS | `$HOME`，例 `/Users/admin` | — |
-| Windows | `%USERPROFILE%`，例 `C:\Users\admin` | — |
+| Linux | `$HOME`, например `/home/user` | — |
+| macOS | `$HOME`, например `/Users/admin` | — |
+| Windows | `%USERPROFILE%`, например `C:\Users\admin` | — |
 
-生态特定的 home 覆盖环境变量：
+Специфичные для экосистем переменные окружения для перекрытия home:
 
-| 生态 | 环境变量 | 行为 |
+| Экосистема | Переменная окружения | Поведение |
 |---|---|---|
-| Gemini CLI | `GEMINI_CLI_HOME` | 覆盖整个 `home_dir`，所有 `.gemini/*` 都跟着搬 |
-| Codex | `CODEX_HOME` | 覆盖整个 `~/.codex/` 根（含 `sessions/`、`skills/`、`skills/.system/`、可能的 `state.db`） |
-| OpenCode | `OPENCODE_DB`、`$XDG_DATA_HOME`、`OPENCODE_TEST_HOME` | 仅覆盖 DB 路径 / 数据根 / `home` |
-| OpenClaw | `OPENCLAW_TRAJECTORY` (`=false` 关停)、`OPENCLAW_TRAJECTORY_DIR` | 控制 trajectory 写盘开关与目录 |
-| Hermes | `HERMES_HOME`、`HERMES_OPTIONAL_SKILLS` | 整体根覆盖（含 Docker `/opt/data` 模式与 `<root>/profiles/<name>` profile 模式） |
-| Claude Code | （无显式 home 覆盖） | — |
+| Gemini CLI | `GEMINI_CLI_HOME` | Перекрыывает весь `home_dir`, все `.gemini/*` переезжают следом |
+| Codex | `CODEX_HOME` | Перекрыывает весь корень `~/.codex/` (включая `sessions/`, `skills/`, `skills/.system/` и возможный `state.db`) |
+| OpenCode | `OPENCODE_DB`, `$XDG_DATA_HOME`, `OPENCODE_TEST_HOME` | Перекрыывает только путь к БД / корень данных / `home` |
+| OpenClaw | `OPENCLAW_TRAJECTORY` (`=false` отключает), `OPENCLAW_TRAJECTORY_DIR` | Управляет переключателем записи траекторий на диск и каталогом |
+| Hermes | `HERMES_HOME`, `HERMES_OPTIONAL_SKILLS` | Перекрытие всего корня (включая режим Docker `/opt/data` и режим профилей `<root>/profiles/<name>`) |
+| Claude Code | (явного перекрытия home нет) | — |
 
-## Trajectory 落盘形态对比（决定 watcher 策略）
+## Сравнение форматов хранения траекторий (определяет стратегию watcher)
 
-| 生态 | 形态 | 增量风格 | inotify/poll 友好度 |
+| Экосистема | Формат | Стиль инкрементальности | Дружелюбность к inotify/poll |
 |---|---|---|---|
-| Claude Code | JSONL，append-only | 异步批量 append（`drainWriteQueue`），mode 0600 | ✅ 行级 tail 可用 |
-| Gemini CLI | JSONL，**记录+增量**：写入 `ChatRecord` 行 与 `{"$set":...}` 行交错 | 同步 append；每事件即落盘 | ✅ 但摄取需识别 `$set` 更新语义 |
-| Codex | JSONL，append-only<br/>旁路 SQLite (`state.db`) 仅作 thread index / telemetry，**不**存 trajectory | 流式逐条 append（256 槽 mpsc），含显式 `Flush`/`Shutdown` | ✅ |
-| OpenCode | **SQLite (WAL)**，drizzle ORM；session/message/part 三表分离 | 每次操作原子事务；`message.data` 是 JSON-in-text | ❌ 必须 cursor poll（`SELECT WHERE time_updated > ?`）或挂 opencode plugin |
-| OpenClaw | JSONL trace events（每行带 `traceSchema/schemaVersion/seq/sourceSeq/ts/type/data`）；同目录 `.trajectory-path.json` 指针；transcript 在 `model.completed.data.messagesSnapshot`（**不**在独立 tool/llm 事件） | 同步入队 → 队列化文件写；单事件 ≤256 KiB（超限截断，行内 truncated 标记），**单文件 ≤10 MiB live 写满**（停止追加；50 MiB 是 `/export-trajectory` 的导入上限，不是写盘上限） | ✅ 行级 tail；glob 必须用 `*.trajectory.jsonl` 排除 runtime `*.jsonl` + 备份 `*.jsonl.bak-*` + reset `*.jsonl.reset.*Z` |
-| Hermes | **双写**：SQLite (WAL+FTS5) 是主存 + JSONL legacy 冗余路径，mtime 同步 | SQLite 事务；JSONL append；本机 216 session × 2135 message | SQLite 走 cursor poll；JSONL 行级 tail（但需排除 `request_dump_*.json`） |
+| Claude Code | JSONL, append-only | Асинхронная пакетная дозапись (`drainWriteQueue`), mode 0600 | ✅ работает построчный tail |
+| Gemini CLI | JSONL, **запись+инкремент**: строки `ChatRecord` чередуются со строками `{"$set":...}` | Синхронная дозапись; каждое событие сразу попадает на диск | ✅ но ингест должен распознавать семантику обновлений `$set` |
+| Codex | JSONL, append-only<br/>Дополнительный SQLite (`state.db`) служит только индексом потоков / телеметрией, траектории **не** хранит | Потоковая поштучная дозапись (mpsc на 256 слотов), с явными `Flush`/`Shutdown` | ✅ |
+| OpenCode | **SQLite (WAL)**, drizzle ORM; три таблицы session/message/part разделены | Каждая операция — атомарная транзакция; `message.data` — это JSON-in-text | ❌ обязателен cursor poll (`SELECT WHERE time_updated > ?`) либо подключение плагина opencode |
+| OpenClaw | JSONL trace-событий (каждая строка содержит `traceSchema/schemaVersion/seq/sourceSeq/ts/type/data`); указатель `.trajectory-path.json` в том же каталоге; транскрипт находится в `model.completed.data.messagesSnapshot` (**не** в отдельных tool/llm-событиях) | Синхронная постановка в очередь → запись файла через очередь; одно событие ≤256 КиБ (при превышении обрезается, внутри строки стоит метка truncated), **один живой файл ≤10 МиБ считается заполненным** (дозапись прекращается; 50 МиБ — это лимит импорта `/export-trajectory`, а не лимит записи на диск) | ✅ построчный tail; glob обязан использовать `*.trajectory.jsonl`, чтобы исключать runtime `*.jsonl` + бэкапы `*.jsonl.bak-*` + сбросы `*.jsonl.reset.*Z` |
+| Hermes | **Двойная запись**: SQLite (WAL+FTS5) — основное хранилище + избыточный legacy-путь JSONL, mtime синхронизируется | Транзакции SQLite; дозапись JSONL; на этой машине 216 сессий × 2135 сообщений | SQLite — через cursor poll; JSONL — построчный tail (но нужно исключать `request_dump_*.json`) |
 
-## xskill 已支持 / 待接入
+## Поддерживается xskill / ожидает интеграции
 
-| 生态 | xskill 现状 | 关键代码 |
+| Экосистема | Текущий статус xskill | Ключевой код |
 |---|---|---|
-| Claude Code | **已支持**（Linux 验过） | `src/xskill/ecosystems.py:42` `install_to_claude_code` / `ingest_claude_code_sessions`；`src/xskill/adapters.py` `_adapt_claude_code_jsonl` |
-| Gemini CLI | **未支持**，设计见 [`gemini-cli.md`](./gemini-cli.md) | 拟新增 `install_to_gemini_cli` / `ingest_gemini_cli_sessions` / `_adapt_gemini_chat_jsonl` |
-| OpenCode | **未支持**，设计见 [`opencode.md`](./opencode.md)（需要扩 `KNOWN_ECOSYSTEMS` spec 引入 `source_kind: sqlite`） | 拟新增 `install_to_opencode` / `ingest_opencode_sessions` / `_adapt_opencode_sqlite` |
-| ngagent | **已支持**（opencode 企业分支，schema 一致；不另写文档，差异点见本表 ngagent-linux 行） | `src/xskill/ecosystems/ngagent.py`：`install_to_ngagent` + `NGAGENT_SPEC`，SqliteIngester 与 opencode 共用 |
-| Codex | **未支持**，设计见 [`codex.md`](./codex.md) | 拟新增 `install_to_codex` / `ingest_codex_sessions` / `_adapt_codex_rollout_jsonl` |
-| OpenClaw | **部分支持**：adapter / ingester / 基本 install 已合入（`openclaw@2026.5.7`）；真 e2e 发现 openclaw symlink-escape 拒收 → install 改 copy 模式 + 加 dest→source 回流桥未合入，详见 [`openclaw-install-fix.md`](./openclaw-install-fix.md) | 已有 `install_to_openclaw` / `ingest_openclaw_sessions` / `_adapt_openclaw_trajectory_jsonl`；install_to_openclaw 待改 copy + 加 `reverse_sync_openclaw_dest` |
-| Hermes | **未支持**，设计见 [`hermes.md`](./hermes.md)；本机有数据 (`hermes@0.9.0`) | 拟新增 `install_to_hermes` / `ingest_hermes_sessions` / `_adapt_hermes_sqlite` |
-| Trae | **已支持**（IDE `workspaceStorage/state.vscdb` + Agent CLI `trajectory_*.json`；测试较少） | `src/xskill/ecosystems/trae.py`：`TraeIngester` / `install_to_trae` / `_adapt_trae_*`；详见 [`trae.md`](./trae.md) |
+| Claude Code | **Поддерживается** (проверено на Linux) | `src/xskill/ecosystems.py:42` `install_to_claude_code` / `ingest_claude_code_sessions`; `src/xskill/adapters.py` `_adapt_claude_code_jsonl` |
+| Gemini CLI | **Не поддерживается**, проект см. в [`gemini-cli.md`](./gemini-cli.md) | Предполагается добавить `install_to_gemini_cli` / `ingest_gemini_cli_sessions` / `_adapt_gemini_chat_jsonl` |
+| OpenCode | **Не поддерживается**, проект см. в [`opencode.md`](./opencode.md) (нужно расширить spec `KNOWN_ECOSYSTEMS`, внедрив `source_kind: sqlite`) | Предполагается добавить `install_to_opencode` / `ingest_opencode_sessions` / `_adapt_opencode_sqlite` |
+| ngagent | **Поддерживается** (корпоративная ветка opencode, схема совпадает; отдельный документ не пишется, отличия — в строке ngagent-linux этой таблицы) | `src/xskill/ecosystems/ngagent.py`: `install_to_ngagent` + `NGAGENT_SPEC`, SqliteIngester общий с opencode |
+| Codex | **Не поддерживается**, проект см. в [`codex.md`](./codex.md) | Предполагается добавить `install_to_codex` / `ingest_codex_sessions` / `_adapt_codex_rollout_jsonl` |
+| OpenClaw | **Поддерживается частично**: adapter / ingester / базовый install влиты (`openclaw@2026.5.7`); настоящий e2e выявил, что openclaw отклоняет symlink-escape → перевод install в режим copy + добавление моста обратной синхронизации dest→source ещё не влиты, подробнее см. [`openclaw-install-fix.md`](./openclaw-install-fix.md) | Уже есть `install_to_openclaw` / `ingest_openclaw_sessions` / `_adapt_openclaw_trajectory_jsonl`; install_to_openclaw нужно перевести на copy + добавить `reverse_sync_openclaw_dest` |
+| Hermes | **Не поддерживается**, проект см. в [`hermes.md`](./hermes.md); на этой машине есть данные (`hermes@0.9.0`) | Предполагается добавить `install_to_hermes` / `ingest_hermes_sessions` / `_adapt_hermes_sqlite` |
+| Trae | **Поддерживается** (IDE `workspaceStorage/state.vscdb` + Agent CLI `trajectory_*.json`; тестов немного) | `src/xskill/ecosystems/trae.py`: `TraeIngester` / `install_to_trae` / `_adapt_trae_*`; подробнее см. [`trae.md`](./trae.md) |
 
-## 数据可信度声明
+## Заявление о достоверности данных
 
-- **Linux 行**：claude-code / gemini-cli / opencode / openclaw / hermes 五者路径均在本机实测（`~/.claude/projects/-home-user-traj2skill/...`、`~/.gemini/tmp/work/chats/...`、`~/.local/share/opencode/opencode.db` 含 3 真实 session、`~/.openclaw/agents/main/sessions/*.trajectory.jsonl`、`~/.hermes/state.db` 含 216 session）。**Codex 本机未安装**，路径均基于上游 Rust 源码（`codex-rs/`）静态推导。
-- **macOS 行**：未在 Mac 上亲验，按"POSIX 同 Linux"外推，与 README "Platforms" 章节口径一致。OpenCode 注意 xdg-basedir 在 macOS 不走 `~/Library/Application Support`；OpenClaw 在 mac 是主战场（大量 mac-only skill）。
-- **Windows 行**：**未在 Windows 上亲验**。路径基于代码（Gemini 见 `packages/core/src/utils/paths.ts:18-27`，OpenCode 依赖 xdg-basedir 在 Win 上行为非标，Claude Code / OpenClaw / Hermes 路径基于 `os.homedir()` / `Path.home()` 标准行为推断）。生产部署前需在 Win 实测一次。
+- **Строки Linux**: пути всех пяти экосистем — claude-code / gemini-cli / opencode / openclaw / hermes — проверены на этой машине вживую (`~/.claude/projects/-home-user-traj2skill/...`, `~/.gemini/tmp/work/chats/...`, `~/.local/share/opencode/opencode.db` с 3 реальными сессиями, `~/.openclaw/agents/main/sessions/*.trajectory.jsonl`, `~/.hermes/state.db` с 216 сессиями). **Codex на этой машине не установлен**, все пути получены статическим выводом из исходников Rust апстрима (`codex-rs/`).
+- **Строки macOS**: на Mac лично не проверялось, экстраполировано по принципу «POSIX как в Linux», в соответствии с формулировкой раздела «Platforms» в README. Для OpenCode учтите: xdg-basedir на macOS не использует `~/Library/Application Support`; OpenClaw на mac — основная площадка (множество mac-only скилов).
+- **Строки Windows**: **на Windows лично не проверялось**. Пути основаны на коде (для Gemini см. `packages/core/src/utils/paths.ts:18-27`; OpenCode зависит от xdg-basedir, поведение которого на Windows нестандартно; для Claude Code / OpenClaw / Hermes пути выведены из стандартного поведения `os.homedir()` / `Path.home()`). Перед продакшн-деплоем нужно один раз проверить вживую на Windows.
 
-## 详细文档
+## Подробная документация
 
-- [Claude Code 接入面](./claude-code.md)
-- [Gemini CLI 接入面](./gemini-cli.md)
-- [OpenCode 接入面](./opencode.md)
-- [Codex 接入面](./codex.md)
-- [OpenClaw 接入面](./openclaw.md)
-- [Hermes 接入面](./hermes.md)
-- [Trae 接入面](./trae.md)
+- [Точка интеграции Claude Code](./claude-code.md)
+- [Точка интеграции Gemini CLI](./gemini-cli.md)
+- [Точка интеграции OpenCode](./opencode.md)
+- [Точка интеграции Codex](./codex.md)
+- [Точка интеграции OpenClaw](./openclaw.md)
+- [Точка интеграции Hermes](./hermes.md)
+- [Точка интеграции Trae](./trae.md)

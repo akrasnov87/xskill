@@ -1,71 +1,73 @@
-# xskill 北向接口文档 / Northbound API
+# Документация северного (northbound) интерфейса xskill
 
-> 本文档描述 xskill server（`xskill serve` / `xskill serve --server`）对外暴露的
-> RESTful HTTP 接口，供运维 dashboard、第三方集成、CI 编排等「北向」消费方调用。
+> Этот документ описывает RESTful HTTP-интерфейсы, которые xskill server
+> (`xskill serve` / `xskill serve --server`) открывает наружу, для «северных» (external)
+> потребителей: эксплуатационных dashboard'ов, сторонних интеграций, оркестрации CI и т.п.
 >
-> 所有端点默认监听 `http://<host>:<port>`，前缀 `/api/v1`。team server 模式另有
-> `/api/v1/team/*`（C/S 协议）。dashboard 端点需 `config.yaml` 的 `dashboard.enabled: true`。
+> Все эндпоинты по умолчанию слушают `http://<host>:<port>` с префиксом `/api/v1`. В team server
+> режиме дополнительно есть `/api/v1/team/*` (протокол C/S). Эндпоинты dashboard требуют
+> `dashboard.enabled: true` в `config.yaml`.
 >
-> 本 PR（skill-recommend-engine）新增的接口以 ★ 标注。
+> Интерфейсы, добавленные в этом PR (skill-recommend-engine), отмечены ★.
 
 ---
 
-## 一、Team C/S 协议（`/api/v1/team/*`）
+## 1. Протокол Team C/S (`/api/v1/team/*`)
 
-team server 模式（`xskill serve --server`）下，瘦客户端（`xskill connect`）与 server
-之间的协议。除 `register` 外，所有端点需 HTTP header 鉴权：
+Протокол между тонким клиентом (`xskill connect`) и server в режиме team server
+(`xskill serve --server`). Кроме `register`, все эндпоинты требуют аутентификации HTTP-заголовками:
 
-| Header | 值 |
+| Заголовок | Значение |
 |---|---|
-| `X-Xskill-Token` | server join token（`xskill serve --server` 启动时打印 / `~/.xskill/team_server.json`） |
-| `X-Xskill-Client` | client_id（`register` 返回） |
+| `X-Xskill-Token` | join token сервера (печатается при запуске `xskill serve --server` / в `~/.xskill/team_server.json`) |
+| `X-Xskill-Client` | client_id (возвращается `register`) |
 
-### POST `/api/v1/team/register` — 注册 / 续用 client 身份
+### POST `/api/v1/team/register` — регистрация / продолжение использования identity клиента
 
-★ 本 PR 新增 `user_name` 字段（`--name` 稳定身份）。
+★ В этом PR добавлено поле `user_name` (`--name` — стабильная identity).
 
 **Request body**:
 ```json
 {
   "token": "<join_token>",
-  "client_label": "alice-laptop",      // 可读标签，缺省=主机名
+  "client_label": "alice-laptop",      // читаемый label, по умолчанию = имя хоста
   "hostname": "alice-laptop",
-  "claimed_client_id": null,           // 重连时自报已有 client_id，希望续用
-  "user_name": "alice"                 // ★ 显式身份键；非空→派生确定性 client_id（跨设备同 name 共享画像）
-                                       //   null→匿名（受 server allow_anonymous_user 闸门）
+  "claimed_client_id": null,           // при переподключении клиент сам сообщает существующий client_id и хочет продолжить его использование
+  "user_name": "alice"                 // ★ явный ключ identity; непусто → детерминированный client_id (одинаковый name на разных устройствах — общий профиль)
+                                       //   null → анонимно (под контролем server-гейта allow_anonymous_user)
 }
 ```
 **Response 200**:
 ```json
-{"client_id": "7e8e2d7833a2eb0f"}     // 带 --name 时 = sha256("name:"+norm)[:16]；匿名=uuid
+{"client_id": "7e8e2d7833a2eb0f"}     // с --name = sha256("name:"+norm)[:16]; анонимно = uuid
 ```
-**Response 403**: `allow_anonymous_user: false` 且 `user_name` 为空 → `{"detail":"anonymous users not allowed"}`
+**Response 403**: при `allow_anonymous_user: false` и пустом `user_name` → `{"detail":"anonymous users not allowed"}`
 
-**身份解析优先级**：`user_name`(派生确定性 id) > `claimed_client_id`(续用) > `(hostname,label)` 指纹回查 > 新 uuid。
+**Приоритет разрешения identity**: `user_name` (детерминированный id) > `claimed_client_id` (продолжение использования) > поиск по отпечатку `(hostname,label)` > новый uuid.
 
-### POST `/api/v1/team/upload` — 上传脱敏轨迹
+### POST `/api/v1/team/upload` — загрузка обезличенных (деперсонализированных) trajectory
 
 **Request body**:
 ```json
 {
   "trajectories": [
     {
-      "traj_id": "traj_cc_xxx_001",    // 必须 traj_ 前缀
-      "content": "<markdown 全文>",     // 已脱敏
-      "sha256": "<content sha256>",     // 完整性校验
-      "model": "deepseek-v4-flash",     // 产生该轨迹的用户 agent 模型
-      "harness": "claude_code"          // 产生该轨迹的 coding agent
+      "traj_id": "traj_cc_xxx_001",    // обязателен префикс traj_
+      "content": "<markdown полный текст>",     // уже обезличен
+      "sha256": "<content sha256>",     // проверка целостности
+      "model": "deepseek-v4-flash",     // модель пользовательского агента, породившего эту trajectory
+      "harness": "claude_code"          // coding agent, породивший эту trajectory
     }
   ]
 }
 ```
 **Response 200**: `{"accepted": ["traj_id", ...], "rejected": [{"traj_id","reason"}, ...]}`
 
-轨迹落盘到 `<traj_root>/clients/<client_id>/sessions/<traj_id>.md`，watcher 自动拆 atom、建画像、进推荐池。
+Trajectory сохраняется на диск в `<traj_root>/clients/<client_id>/sessions/<traj_id>.md`; watcher автоматически разбивает atom'ы, строит профиль и попадает в пул рекомендаций.
 
-### GET `/api/v1/team/sync` — 拉取 skill manifest（≤100 slot）
+### GET `/api/v1/team/sync` — получение skill manifest (≤100 слотов)
 
-★ 本 PR：sync 前 server 调 `SkillRecommendEngine.update_user_interest` 刷新该 client 画像（atom 变化时重算，未变指纹命中跳过）；manifest 的 recommended 桶由引擎按画像相关性产出，ranked 桶仍按 ux 滑窗。
+★ В этом PR: перед sync server вызывает `SkillRecommendEngine.update_user_interest`, обновляя профиль данного client'а (при изменении atom'ов — пересчёт; при совпадении отпечатка без изменений — пропуск); корзина recommended в manifest формируется движком по релевантности профиля, корзина ranked — по скользящему окну ux.
 
 **Response 200**:
 ```json
@@ -77,108 +79,108 @@ team server 模式（`xskill serve --server`）下，瘦客户端（`xskill conn
   "server_time": 1700000000.0
 }
 ```
-- `bucket`: `ranked`（ux 滑窗，前 `ranked_slots` 个）| `recommended`（画像相关性位，其余）
-- `side`: `main` | `staging`（★ staging 优先达量：staging 未达 `staging_need` → 优先 staging；staging 达量 main 未达 → main；双侧达量 → `pick_side` 确定性分流）
+- `bucket`: `ranked` (скользящее окно ux, первые `ranked_slots` штук) | `recommended` (слоты релевантности профиля, остальные)
+- `side`: `main` | `staging` (★ приоритет выполнения объёма staging: если staging не достиг `staging_need` → сначала staging; если staging достиг объёма, а main нет → main; если обе достигли объёма → детерминированное распределение через `pick_side`)
 
-### GET `/api/v1/team/skill/{name}/bundle` — 拉取 skill git bundle
+### GET `/api/v1/team/skill/{name}/bundle` — получение git bundle навыка
 
-**Response 200**: `application/octet-stream`（git bundle 二进制，client 解包成工作副本）
+**Response 200**: `application/octet-stream` (бинарный git bundle; клиент распаковывает его в рабочую копию)
 
-### POST `/api/v1/team/push-edit` — 推送本地手改 skill
+### POST `/api/v1/team/push-edit` — отправка локально вручную изменённого навыка
 
-**Headers**: 额外 `X-Xskill-Skill: <skill_name>`
-**Body**: git bundle 二进制
+**Headers**: дополнительно `X-Xskill-Skill: <skill_name>`
+**Body**: бинарный git bundle
 **Response 200**: `{"branch": "user-staging/<client_id>", "ref_sha": "..."}`
 
-### POST `/api/v1/team/ingest-db` — 上传原始 db 文件（ngagent/opencode SQLite）
+### POST `/api/v1/team/ingest-db` — загрузка исходных db-файлов (SQLite ngagent/opencode)
 
 **multipart**: `file=<db>`, `eco=ngagent|opencode`
 **Response 200**: `{"client_id": "...", "saved": "<path>", "bridged": <n_traj>}`
 
 ---
 
-## 二、Skill / Trajectory / Canary 核心 API
+## 2. Основные API Skill / Trajectory / Canary
 
-standalone 与 team server 均可用（无需 team token）。
+Доступны и в standalone, и в team server режиме (team token не нужен).
 
-### Skill 管理
+### Управление Skill
 
-| 方法 | 路径 | 说明 |
+| Метод | Путь | Описание |
 |---|---|---|
-| GET | `/api/v1/skills` | skill 列表（name/version/eval_score/tags/frozen） |
-| GET | `/api/v1/skills/{name}` | skill 详情（description/metadata/body/files） |
+| GET | `/api/v1/skills` | список навыков (name/version/eval_score/tags/frozen) |
+| GET | `/api/v1/skills/{name}` | детали навыка (description/metadata/body/files) |
 | GET | `/api/v1/skills/{name}/log` | git log |
-| GET | `/api/v1/skills/{name}/diff` | git diff（HEAD~1 vs HEAD） |
-| POST | `/api/v1/skills/{name}/rollback` | 回滚到指定 commit |
-| POST | `/api/v1/skills/{name}/freeze` | 冻结（metadata.frozen=true） |
-| POST | `/api/v1/skills/{name}/unfreeze` | 解冻 |
-| GET | `/api/v1/skills/{name}/export` | 导出 skill 目录（zip） |
-| POST | `/api/v1/skills/import` | 导入 skill（zip） |
-| POST | `/api/v1/skills/search` | 语义检索 skill（向量） |
-| POST | `/api/v1/skills/resolve` | 解析 skill 版本（main/staging） |
-| GET | `/api/v1/skills/{name}/candidates` | 候选 buffer（.candidates.yml） |
-| GET | `/api/v1/skills/{name}/canary` | 灰度状态 + ux 分 |
+| GET | `/api/v1/skills/{name}/diff` | git diff (HEAD~1 vs HEAD) |
+| POST | `/api/v1/skills/{name}/rollback` | откат к указанному коммиту |
+| POST | `/api/v1/skills/{name}/freeze` | заморозка (metadata.frozen=true) |
+| POST | `/api/v1/skills/{name}/unfreeze` | снятие заморозки |
+| GET | `/api/v1/skills/{name}/export` | экспорт каталога навыка (zip) |
+| POST | `/api/v1/skills/import` | импорт навыка (zip) |
+| POST | `/api/v1/skills/search` | семантический поиск навыков (вектора) |
+| POST | `/api/v1/skills/resolve` | разрешение версии навыка (main/staging) |
+| GET | `/api/v1/skills/{name}/candidates` | буфер кандидатов (.candidates.yml) |
+| GET | `/api/v1/skills/{name}/canary` | состояние canary + ux-баллы |
 
 ### Canary
 
-| 方法 | 路径 | 说明 |
+| Метод | Путь | Описание |
 |---|---|---|
-| GET | `/api/v1/canary/overview` | 全局灰度概览 |
+| GET | `/api/v1/canary/overview` | глобальный обзор canary |
 
 ### Trajectory / Registry
 
-| 方法 | 路径 | 说明 |
+| Метод | Путь | Описание |
 |---|---|---|
-| POST | `/api/v1/trajectories/search` | 语义检索轨迹/atom |
-| GET | `/api/v1/trajectories/content` | 读轨迹原文 |
-| GET | `/api/v1/trajectories/logs` | 轨迹处理日志 |
-| GET | `/api/v1/trajectories/list` | 轨迹列表 |
-| GET | `/api/v1/registry/dirs` | 已注册 watch dir 列表 |
-| POST | `/api/v1/registry/dirs` | 注册 watch dir |
-| POST | `/api/v1/reindex` | 重建 skill 向量索引。Query `scope=search`（**默认**）：只写 description→`.skill_index.pkl` embeddings，不扫 atom；`scope=full`：另算 `atom_feats`（扫全部 client atom，代价高）。重建后失效引擎缓存。非法 scope → 400。 |
+| POST | `/api/v1/trajectories/search` | семантический поиск trajectory/atom |
+| GET | `/api/v1/trajectories/content` | чтение исходного текста trajectory |
+| GET | `/api/v1/trajectories/logs` | журнал обработки trajectory |
+| GET | `/api/v1/trajectories/list` | список trajectory |
+| GET | `/api/v1/registry/dirs` | список зарегистрированных watch dir |
+| POST | `/api/v1/registry/dirs` | регистрация watch dir |
+| POST | `/api/v1/reindex` | перестроение векторного индекса навыков. Query `scope=search` (**по умолчанию**): пишет только embeddings description→`.skill_index.pkl`, не сканирует atom'ы; `scope=full`: дополнительно считает `atom_feats` (сканирует все atom'ы всех клиентов, дорого). После перестроения кэш движка сбрасывается. Неверный scope → 400. |
 
 ---
 
-## 三、Dashboard API（`/api/v1/dashboard/*`）
+## 3. Dashboard API (`/api/v1/dashboard/*`)
 
-需 `dashboard.enabled: true`。只读统计 + skill 详情 + ★ ux 查询。
+Требует `dashboard.enabled: true`. Статистика только для чтения + детали навыков + ★ запросы ux.
 
-### 概览 / 统计
+### Обзор / статистика
 
-| 方法 | 路径 | 说明 |
+| Метод | Путь | Описание |
 |---|---|---|
-| GET | `/api/v1/dashboard/overview` | 总览 |
-| GET | `/api/v1/dashboard/by-domain` | 按领域分组 |
-| GET | `/api/v1/dashboard/rates` | 衍生率（推荐触发率/原子采纳率/canary 晋升率） |
-| GET | `/api/v1/dashboard/cost` | token 成本估算 |
-| GET | `/api/v1/dashboard/models` | 模型分布 |
+| GET | `/api/v1/dashboard/overview` | обзор |
+| GET | `/api/v1/dashboard/by-domain` | группировка по предметным областям |
+| GET | `/api/v1/dashboard/rates` | производные коэффициенты (частота срабатывания рекомендаций / доля принятия atom / частота продвижения canary) |
+| GET | `/api/v1/dashboard/cost` | оценка стоимости токенов |
+| GET | `/api/v1/dashboard/models` | распределение моделей |
 | GET | `/api/v1/dashboard/dirs` | watch dir |
-| GET | `/api/v1/dashboard/canary` | 灰度两侧统计 |
-| GET | `/api/v1/dashboard/users` | ★ team client 列表 + 总数（`{total, users:[{client_id,user_name,label,...}]}`） |
-| GET | `/api/v1/dashboard/tags` | tag 统计 |
-| GET | `/api/v1/dashboard/skills` | skill 列表（含 canary 状态） |
+| GET | `/api/v1/dashboard/canary` | статистика двух сторон canary |
+| GET | `/api/v1/dashboard/users` | ★ список team client + общее число (`{total, users:[{client_id,user_name,label,...}]}`) |
+| GET | `/api/v1/dashboard/tags` | статистика тегов |
+| GET | `/api/v1/dashboard/skills` | список навыков (включая состояние canary) |
 
-### Skill 详情
+### Детали Skill
 
-| 方法 | 路径 | 说明 |
+| Метод | Путь | Описание |
 |---|---|---|
-| GET | `/api/v1/dashboard/skill/{name}/detail` | skill 详情 |
-| GET | `/api/v1/dashboard/skill/{name}/tree` | 文件树 |
-| GET | `/api/v1/dashboard/skill/{name}/file` | 读文件内容 |
+| GET | `/api/v1/dashboard/skill/{name}/detail` | детали навыка |
+| GET | `/api/v1/dashboard/skill/{name}/tree` | дерево файлов |
+| GET | `/api/v1/dashboard/skill/{name}/file` | чтение содержимого файла |
 | GET | `/api/v1/dashboard/skill/{name}/diff` | git diff |
-| GET | `/api/v1/dashboard/skill/{name}/trigger` | 触发优化概览 |
-| GET | `/api/v1/dashboard/skill/{name}/trigger/cases` | 触发 case 列表 |
-| POST | `/api/v1/dashboard/skill/{name}/trigger/rerun` | 重跑触发优化 |
+| GET | `/api/v1/dashboard/skill/{name}/trigger` | обзор оптимизации срабатываний |
+| GET | `/api/v1/dashboard/skill/{name}/trigger/cases` | список кейсов срабатываний |
+| POST | `/api/v1/dashboard/skill/{name}/trigger/rerun` | повторный запуск оптимизации срабатываний |
 
-### ★ UX 得分查询（本 PR 新增）
+### ★ Запросы UX-баллов (новое в этом PR)
 
-#### GET `/api/v1/dashboard/skill/{name}/ux` — 自有 skill ux 按版本聚合
+#### GET `/api/v1/dashboard/skill/{name}/ux` — агрегация ux собственных навыков по версиям
 
 **Query**:
-| 参数 | 类型 | 缺省 | 说明 |
+| Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `side` | `main`\|`staging` | null(两侧合并) | 过滤侧 |
-| `days` | int | 30 | 近 N 天 |
+| `side` | `main`\|`staging` | null (обе стороны вместе) | фильтр стороны |
+| `days` | int | 30 | последние N дней |
 
 **Response 200**:
 ```json
@@ -186,10 +188,10 @@ standalone 与 team server 均可用（无需 team token）。
   "skill": "python-basics",
   "versions": [
     {
-      "commit_sha": "abc123...",          // git commit sha（40 位）
+      "commit_sha": "abc123...",          // git commit sha (40 символов)
       "side": "main",
-      "count": 3,                          // 该版本 ux 分条数
-      "avg": 8.0,                          // 均分
+      "count": 3,                          // число ux-записей этой версии
+      "avg": 8.0,                          // средний балл
       "first_scored_at": "2026-07-07T...",
       "last_scored_at": "2026-07-07T..."
     }
@@ -197,23 +199,23 @@ standalone 与 team server 均可用（无需 team token）。
   "current_version": {"main": "abc123...", "staging": null}
 }
 ```
-- `versions` 按 `commit_sha` 分组，`side=null` 时同 sha 上 main+staging 合到一组（`side` 标 `"mixed"`）。
-- **版本演进**：同名 skill 改了内容 → 新 commit sha → 旧版本分仍保留在 `.ux_scores.jsonl`，各自分组聚合，不混算。
+- `versions` сгруппированы по `commit_sha`; при `side=null` main+staging одного и того же sha объединяются в одну группу (в `side` ставится `"mixed"`).
+- **Эволюция версий**: изменили содержимое skill с тем же именем → новый commit sha → баллы старой версии остаются в `.ux_scores.jsonl`, каждая версия агрегируется отдельно, без смешивания.
 
-#### GET `/api/v1/dashboard/skill/{name}/ux/atoms` — 自有 skill ux 明细 + 关联 atom
+#### GET `/api/v1/dashboard/skill/{name}/ux/atoms` — детализация ux собственных навыков + связанные atom'ы
 
 **Query**:
-| 参数 | 类型 | 缺省 | 说明 |
+| Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `side` | `main`\|`staging` | null | 过滤侧 |
-| `commit_sha` | string | null(全版本) | 指定版本；不传=全历史 |
-| `days` | int | 30 | 近 N 天 |
+| `side` | `main`\|`staging` | null | фильтр стороны |
+| `commit_sha` | string | null (все версии) | указать версию; не передан = вся история |
+| `days` | int | 30 | последние N дней |
 
 **Response 200**:
 ```json
 {
   "skill": "python-basics",
-  "atom_lookup": "ok",                    // "unavailable" = team traj_root 不可达
+  "atom_lookup": "ok",                    // "unavailable" = team traj_root недоступен
   "scores": [
     {
       "atom_id": "atom_traj_xxx_0001",
@@ -223,7 +225,7 @@ standalone 与 team server 均可用（无需 team token）。
       "reasons": "...",
       "scored_at": "2026-07-07T...",
       "user_model": "deepseek-v4-flash",
-      "atom": {                            // 关联的 atom 内容；atom 文件不存在或 traj_root 不可达 → null
+      "atom": {                            // связанный content atom'а; если файл atom не существует или traj_root недоступен → null
         "traj_id": "traj_xxx",
         "summary": "...",
         "intent": "...",
@@ -234,11 +236,11 @@ standalone 与 team server 均可用（无需 team token）。
   ]
 }
 ```
-- `atom` 字段：从 `<traj_root>/clients/*/sessions/*/tasks/<atom_id>.json` 反查。
-- `atom_lookup: "unavailable"`：dashboard 不在 team 模式 / traj_root 不可达 → 所有 `atom: null`（不抛错）。
-- `commit_sha` 不传 → 返回全版本明细，每条带 `commit_sha` 字段，调用方可自行分组。
+- Поле `atom`: обратный поиск по `<traj_root>/clients/*/sessions/*/tasks/<atom_id>.json`.
+- `atom_lookup: "unavailable"`: dashboard не в team-режиме / traj_root недоступен → везде `atom: null` (без ошибок).
+- `commit_sha` не передан → возвращается детализация всех версий; каждая запись содержит поле `commit_sha`, вызывающая сторона может сгруппировать сама.
 
-#### GET `/api/v1/dashboard/skillhub/{name}/ux` — 三方 skillhub skill ux 按版本聚合
+#### GET `/api/v1/dashboard/skillhub/{name}/ux` — агрегация ux сторонних навыков skillhub по версиям
 
 **Response 200**:
 ```json
@@ -246,8 +248,8 @@ standalone 与 team server 均可用（无需 team token）。
   "skill": "pytest-fixtures",
   "versions": [
     {
-      "commit_sha": "e384aa165b1a6488",   // = sha256(SKILL.md 内容)[:16]（无 git → 内容哈希，16 位）
-      "side": "main",                      // 三方 skill 无 staging，恒 main
+      "commit_sha": "e384aa165b1a6488",   // = sha256(содержимое SKILL.md)[:16] (нет git → хэш содержимого, 16 символов)
+      "side": "main",                      // у сторонних навыков нет staging, всегда main
       "count": 3,
       "avg": 8.0,
       "first_scored_at": "...",
@@ -257,52 +259,52 @@ standalone 与 team server 均可用（无需 team token）。
   "current_version": {"content_sha": "e384aa165b1a6488"}
 }
 ```
-- **skillhub 禁用或 skill 不存在 → 404**。
-- 版本号口径与自有 skill 不同：自有=git commit sha（40 位），三方=`sha256(SKILL.md)[:16]`（16 位，仅 SKILL.md 内容）。
+- **skillhub отключён или навык не существует → 404**.
+- Определение номера версии отличается от собственных навыков: собственные = git commit sha (40 символов), сторонние = `sha256(SKILL.md)[:16]` (16 символов, только содержимое SKILL.md).
 
-#### GET `/api/v1/dashboard/skillhub/{name}/ux/atoms` — 三方 skillhub skill ux 明细 + 关联 atom
+#### GET `/api/v1/dashboard/skillhub/{name}/ux/atoms` — детализация ux сторонних навыков skillhub + связанные atom'ы
 
-**Query**: `commit_sha`、`days`（同自有 skill；三方无 `side` 参数，恒 main）
+**Query**: `commit_sha`, `days` (как у собственных навыков; у сторонних нет параметра `side`, всегда main)
 
-**Response 200**: 同 `/skill/{name}/ux/atoms` 结构（`scores[].atom` 关联逻辑相同）。
+**Response 200**: структура та же, что у `/skill/{name}/ux/atoms` (логика связывания `scores[].atom` аналогична).
 
 ---
 
-## 四、版本号（sha）口径说明
+## 4. Пояснение к определению номера версии (sha)
 
-| skill 来源 | sha 算法 | 长度 | 含义 |
+| Источник навыка | Алгоритм sha | Длина | Значение |
 |---|---|---|---|
-| 自有 skill（`skill_dir`，有 git） | `git rev-parse main` / `staging` | 40 位 | 整个 skill 目录的 git commit 快照 |
-| 三方 skillhub skill（`skillhub_dir`，无 git） | `sha256(SKILL.md 文件字节)[:16]` | 16 位 | 仅 SKILL.md 内容版本（不含脚本/辅助文件） |
+| Собственный навык (`skill_dir`, есть git) | `git rev-parse main` / `staging` | 40 символов | git commit-снимок всего каталога навыка |
+| Сторонний навык skillhub (`skillhub_dir`, без git) | `sha256(байты файла SKILL.md)[:16]` | 16 символов | только версия содержимого SKILL.md (без скриптов/вспомогательных файлов) |
 
-**不统一是有意为之**：自有 skill 的 git sha 是 xskill canary 体系（`check_and_decide`、`.ux_scores.jsonl` 的 `commit_sha`）的既有版本键；三方 skill 无 git，用内容哈希作版本号。两者各自闭环，不混用。
+**Отсутствие унификации сделано намеренно**: git sha собственного навыка — это существующий ключ версий системы canary xskill (`check_and_decide`, `commit_sha` в `.ux_scores.jsonl`); у сторонних навыков нет git, поэтому в качестве номера версии используется хэш содержимого. Каждый из них замкнут в себя и не смешивается с другим.
 
 ---
 
-## 五、鉴权与配置速查
+## 5. Краткая справка по аутентификации и конфигурации
 
-| 端点组 | 鉴权 | 配置开关 |
+| Группа эндпоинтов | Аутентификация | Переключатели конфигурации |
 |---|---|---|
-| `/api/v1/team/*` | `X-Xskill-Token` + `X-Xskill-Client`（register 除外） | `xskill serve --server` |
-| `/api/v1/skills/*`、`/canary/*`、`/trajectories/*`、`/registry/*`、`/reindex` | 无（standalone 默认本机） | 默认开 |
-| `/api/v1/dashboard/*` | 可选 `dashboard.password`（HTTP Basic） | `dashboard.enabled: true`；`dashboard.public: true` 放行公网 |
+| `/api/v1/team/*` | `X-Xskill-Token` + `X-Xskill-Client` (кроме register) | `xskill serve --server` |
+| `/api/v1/skills/*`, `/canary/*`, `/trajectories/*`, `/registry/*`, `/reindex` | нет (standalone по умолчанию локальный) | включено по умолчанию |
+| `/api/v1/dashboard/*` | опционально `dashboard.password` (HTTP Basic) | `dashboard.enabled: true`; `dashboard.public: true` — доступ из внешней сети |
 
-**关键 config 段**（本 PR 相关）：
+**Ключевые секции config** (связанные с этим PR):
 ```yaml
 team:
   server:
-    allow_anonymous_user: false   # true=允许匿名 connect；false=强制 --name
-    skill_slots: 100              # manifest 总槽位
-    ranked_slots: 80              # 其中 ux 滑窗占；其余 = recommended(画像相关性)
+    allow_anonymous_user: false   # true=разрешить анонимный connect; false=принудительно --name
+    skill_slots: 100              # общее число слотов manifest
+    ranked_slots: 80              # из них под скользящее окно ux; остальные = recommended (релевантность профиля)
 recommend:
-  quality_ratio: 0.8              # 已废弃：引擎忽略；recommended 纯相关性轮询
-  cluster_centers: 5              # 用户兴趣聚类中心上限
-  last_n_atoms: 5                 # skill.atom_feat 取最近 N atom
-  staging_need: 3                 # 可选；缺省=复用 canary.min_samples
+  quality_ratio: 0.8              # устарело: движок игнорирует; recommended — чистая ротация по релевантности
+  cluster_centers: 5              # предел числа центров кластеризации интересов пользователя
+  last_n_atoms: 5                 # skill.atom_feat берёт последние N atom'ов
+  staging_need: 3                 # опционально; по умолчанию = переиспользуется canary.min_samples
 skillhub:
-  enabled: false                  # 三方 skill 目录扫描开关
+  enabled: false                  # переключатель сканирования каталога сторонних навыков
   dir: ~/.xskill/skillhub_skills
 dashboard:
-  enabled: false                  # dashboard API 开关
-  public: false                   # 公网可达
+  enabled: false                  # переключатель dashboard API
+  public: false                   # доступность из внешней сети
 ```

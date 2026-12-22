@@ -1,118 +1,118 @@
-# ADR-0002: 在 Atom 之上引入 Logical Task 与 Task Attempt
+# ADR-0002: Введение Logical Task и Task Attempt поверх Atom
 
-**状态:** Proposed（本 ADR 合并后即为 Accepted）
+**Статус:** Proposed (этот ADR становится Accepted после мержа)
 
-**日期:** 2026-08-23
+**Дата:** 2026-08-23
 
-**关联 issue:** SkillNerds/xskill#324
+**Связанный issue:** SkillNerds/xskill#324
 
-## 背景
+## Контекст
 
-xskill 当前有两层与轨迹处理有关的数据：
+Сейчас в xskill есть два слоя данных, связанных с обработкой траекторий:
 
-- `Trajectory`（下文称 Session）保留一次 Harness 会话的完整原始轨迹；
-- `AtomTask` 把 Session 拆成按时间连续的单意图片段。
+- `Trajectory` (далее Session) хранит полную сырую траекторию одной сессии Harness;
+- `AtomTask` разбивает Session на хронологически непрерывные фрагменты по одному намерению.
 
-`AtomTask.pre_atom_id` / `post_atom_id` 只表达时间相邻，`used_skills` 表达一个 Atom 实际使用过的多个 Skill。Registry 中的 `status`、`retry_count` 和 `error_msg` 描述 xskill 流水线是否完成处理，不描述用户目标是否完成。
+`AtomTask.pre_atom_id` / `post_atom_id` выражают только временную смежность, а `used_skills` выражает несколько Skill, которые фактически использовал один Atom. `status`, `retry_count` и `error_msg` в Registry описывают, завершила ли свой обработку конвейер xskill, а не достигнута ли пользователем его цель.
 
-因此，现有结构不能稳定表达 A → B → A 的目标恢复、跨 Session 延续、父子任务、同一目标的多次执行，以及成功率、Token、成本和错误的目标级归因。把这些语义继续塞进 Atom 或 Session 会混淆连续证据片段、逻辑目标与执行尝试。
+Поэтому существующая структура не может стабильно выражать восстановление цели A → B → A, продолжение через Session, родительско-дочерние задачи, многократное выполнение одной и той же цели, а также атрибуцию успешности, токенов, стоимости и ошибок на уровне целей. Дальнейшее запихивание этой семантики в Atom или Session приведёт к смешению непрерывных фрагментов-доказательств, логических целей и попыток выполнения.
 
-本 ADR 只定义模型与不变量，不增加生产聚合算法、持久化迁移、历史回填或 Dashboard。#22 的 Trajectory → Skill provenance API 可以消费后续 Task Graph 投影，但不由本 ADR 改变接口范围。
+Этот ADR определяет только модель и инварианты; он не добавляет продакшн-алгоритмы агрегации, миграции персистентности, backfill истории или Dashboard. Trajectory → Skill provenance API из #22 может потреблять последующие проекции Task Graph, но этот ADR не меняет область его интерфейса.
 
-## 决策
+## Решение
 
-在 Session 与 Atom 之上增加 `LogicalTask`，并在 LogicalTask 之下增加 `TaskAttempt`。四层各自回答不同问题：
+Поверх Session и Atom добавляется `LogicalTask`, а под LogicalTask — `TaskAttempt`. Четыре слоя каждый отвечает на свой вопрос:
 
-| 层 | 回答的问题 | 不负责 |
+| Слой | На какой вопрос отвечает | За что не отвечает |
 | --- | --- | --- |
-| Session | Harness 在一次会话中按什么顺序发生了什么？ | 判断一个逻辑目标是否完成 |
-| Atom | 哪段连续轨迹围绕一个用户意图？ | 表达非连续恢复、父子目标和重试次数 |
-| LogicalTask | 哪些 Atom 共同服务于同一个用户目标？ | 表示每一次具体执行 |
-| TaskAttempt | 该目标的一次执行或重试使用了什么，并得到什么结果？ | 取代原始轨迹证据 |
+| Session | Что и в каком порядке происходило в одной сессии Harness? | Оценка того, достигнута ли логическая цель |
+| Atom | Какой непрерывный фрагмент траектории вращается вокруг одного намерения пользователя? | Выражение разрывного восстановления, родительско-дочерних целей и числа повторов |
+| LogicalTask | Какие Atom совместно работают на одну и ту же цель пользователя? | Представление каждого конкретного выполнения |
+| TaskAttempt | Что использовалось при одном выполнении или повторе этой цели и какой получен результат? | Замена исходных доказательств траектории |
 
-Session 和 Atom 仍是证据层；LogicalTask 和 TaskAttempt 是可追溯、可修正的语义层。Skill 路由与 Task 归组是正交关系：一个 Atom 可以继续支撑多个 Skill，但其主 Task 归属遵守下文的唯一性规则。
+Session и Atom остаются слоем доказательств; LogicalTask и TaskAttempt — трассируемый и корректируемый семантический слой. Маршрутизация Skill и группировка в Task ортогональны: один Atom и далее может поддерживать несколько Skill, но принадлежность его основному Task подчиняется правилу уникальности из следующего раздела.
 
-### 对现有 Atom → Skill 流程的影响
+### Влияние на существующий поток Atom → Skill
 
-本 ADR 合并时不改变现有生产数据流，也不为 `AtomTask` 增加 Task 或 Attempt 字段。当前路径仍是 `Session → TaskAgent → AtomTask → TaskClusterAgent → candidate → SkillEditAgent → Skill`；`used_skills`、`ux_score`、每个 `(atom_id, skill)` 关联上的 `weightscore`、candidate 写入和 SkillEdit 触发语义均保持不变。
+Мерж этого ADR не меняет существующий продакшн-поток данных и не добавляет в `AtomTask` поля Task или Attempt. Текущий путь по-прежнему `Session → TaskAgent → AtomTask → TaskClusterAgent → candidate → SkillEditAgent → Skill`; семантика `used_skills`, `ux_score`, `weightscore` на каждой связи `(atom_id, skill)`, записи candidate и триггера SkillEdit остаётся неизменной.
 
-后续 Task Graph 实现会在 Atom 形成后建立一条独立的语义与评测支路，而不是插入或取代现有 Skill 路由：
+Последующая реализация Task Graph после формирования Atom создаст независимую семантическую и оценочную ветвь, а не встроится и не заменит существующую маршрутизацию Skill:
 
 ```text
 Session → Atom ─┬─→ TaskClusterAgent → candidate → SkillEditAgent → Skill
                 └─→ TaskAtomMembership → LogicalTask → TaskAttempt → outcome / usage attribution
 ```
 
-`TaskAtomMembership` 是独立关系，`TaskAttempt` 通过 `EvidenceRange` 引用 Session 或 Atom 中的执行证据；两者都不是 Atom 内嵌属性，也不能作为 candidate 去重键或限制一个 Atom 只能支撑一个 Skill。Task/Attempt 对 `Atom → Skill` 的作用仅是让 Skill 使用、执行结果和成本能够在目标与尝试粒度被观测和归因；若未来希望 Task 上下文参与 Skill 路由，必须由独立算法设计和生产 PR 明确输入、回退及评测，不由本 ADR 隐式引入。
+`TaskAtomMembership` — независимое отношение; `TaskAttempt` ссылается на доказательства выполнения в Session или Atom через `EvidenceRange`; ни то, ни другое не является встроенным атрибутом Atom, и ни то, ни другое не может служить ключом дедупликации candidate или ограничивать Atom поддержкой только одного Skill. Воздействие Task/Attempt на `Atom → Skill` сводится к тому, что использование Skill, результаты выполнения и стоимость становятся наблюдаемыми и атрибутируемыми на уровне целей и попыток. Если в будущем потребуется, чтобы контекст Task участвовал в маршрутизации Skill, входы, откаты и оценка должны быть явно определены отдельным алгоритмическим дизайном и продакшн-PR; этот ADR не вводит такое участие неявно.
 
-### 1. 身份与作用域
+### 1. Идентичность и области действия
 
-所有引用都必须带作用域，不能把裸 `traj_id` 或 `atom_id` 当作全局唯一键，也不能把“有权读取同一批数据”误当成“属于同一个用户任务”：
+Все ссылки обязаны нести область действия: нельзя считать голые `traj_id` или `atom_id` глобально уникальным ключом и нельзя принимать «право читать один и тот же набор данных» за «принадлежность к одной и той же пользовательской задаче»:
 
 ```text
-TenantScope = 权限与隐私边界
-TaskScope   = 可进行 Task 关联的语义所有权边界
-SourceScope = Trajectory / Atom 的摄取命名空间
+TenantScope = граница прав и приватности
+TaskScope   = граница семантического владения, в которой допустима ассоциация Task
+SourceScope = пространство имён ингеста Trajectory / Atom
 SessionRef  = (tenant_id, task_scope_id, source_scope_id, traj_id)
 AtomRef     = (tenant_id, task_scope_id, source_scope_id, traj_id, atom_id)
 TaskRef     = (tenant_id, task_scope_id, task_id)
 AttemptRef  = (tenant_id, task_scope_id, task_id, attempt_id)
 ```
 
-- `tenant_id` 限定权限与隐私边界；算法和查询不得跨 tenant 读取或聚合。
-- `task_scope_id` 默认绑定稳定 actor 与 workspace/project。同一团队中两个成员提出相同需求，仍是两个 LogicalTask；只有带明确协作身份和权限证据的共享任务才允许跨 actor 关联。
-- `source_scope_id` 区分独立 watch dir、客户端或其他摄取命名空间。它可以映射到持久 watch-dir key 或 server 端客户端身份，但不能由可变目录路径或展示标签临时拼接。
-- `task_id` 和 `attempt_id` 使用不含业务语义的稳定 opaque id。标题、摘要、Atom 顺序或模型输出变化不得导致 id 自动变化。
-- `AtomRef` 保留 `traj_id`，即使现有 `atom_id` 通常包含轨迹片段；实现不能依赖这种字符串命名约定。该规则与 #234 / PR #260 的跨成员身份处理兼容。
+- `tenant_id` ограничивает границу прав и приватности; алгоритмы и запросы не должны читать или агрегировать данные между tenant.
+- `task_scope_id` по умолчанию привязан к стабильному actor и workspace/project. Если два участника одной команды заявляют одинаковую потребность — это всё равно два LogicalTask; только общие задачи с явной идентичностью соавторства и доказательствами прав допускают ассоциацию между разными actor.
+- `source_scope_id` различает независимые watch dir, клиенты или иные пространства имён ингеста. Он может сопоставляться с персистентным watch-dir key или серверной клиентской идентичностью, но не должен временно склеиваться из изменяемого пути каталога или отображаемой подписи.
+- `task_id` и `attempt_id` используют стабильные opaque id без бизнес-семантики. Изменение заголовка, сводки, порядка Atom или вывода модели не должно автоматически менять id.
+- `AtomRef` сохраняет `traj_id`, даже если существующий `atom_id` обычно включает фрагмент траектории; реализация не должна полагаться на такое строковое соглашение об именовании. Это правило совместимо с обработкой межучастниковой идентичности из #234 / PR #260.
 
-LogicalTask 可以跨多个 Session，但只能在同一 TaskScope 内。一次 TaskAttempt 只属于一个 LogicalTask；Session 边界本身既不能证明 Attempt 结束，也不能证明执行连续。有稳定 run id、workspace 状态、Harness resume 事件或等价连续性证据时，一个 Attempt 可以引用多个 Session。无法证明连续性时创建新的 Attempt，并把 `continuation_of` 保留为 proposed 关系；没有失败和重新执行证据时不能误标为 `retry_of`。
+LogicalTask может охватывать несколько Session, но только в пределах одного TaskScope. Один TaskAttempt принадлежит ровно одному LogicalTask; сама по себе граница Session ни доказывает завершение Attempt, ни доказывает непрерывность выполнения. При наличии стабильного run id, состояния workspace, события Harness resume или эквивалентных доказательств непрерывности один Attempt может ссылаться на несколько Session. Если непрерывность доказать невозможно, создаётся новый Attempt, а `continuation_of` сохраняется в качестве proposed-отношения; без доказательств сбоя и повторного выполнения нельзя ошибочно проставлять `retry_of`.
 
-### 2. Atom 到 LogicalTask 的归属
+### 2. Принадлежность Atom к LogicalTask
 
-使用显式 `TaskAtomMembership`，至少包含：
+Используется явное `TaskAtomMembership`, содержащее по меньшей мере:
 
 ```text
 task_ref, atom_ref, role, confidence, decision, decided_by, evidence_refs
 ```
 
-- `role` 为 `primary` 或 `context`。`primary` 表示该 Atom 的主要目标归属；`context` 只提供背景证据，不能参与覆盖率、成本或成功率的重复计数。
-- 每个 Atom 最多有一个 `decision=confirmed` 的 primary membership；一个 LogicalTask 必须至少有一个 confirmed primary Atom 才能进入正式统计。
-- 边界不明确时允许存在多个 `proposed` membership，但不得选择最高分后静默合并。它们保持未决，并进入 review/uncertain 集合。
-- 人工确认或拒绝的 membership 优先于后续自动重建；自动算法不能覆盖人工决定。
+- `role` принимает значения `primary` или `context`. `primary` выражает основную целевую принадлежность данного Atom; `context` даёт лишь фоновые доказательства и не должен участвовать в повторном подсчёте покрытия, стоимости или успешности.
+- У каждого Atom не более одного primary membership с `decision=confirmed`; LogicalTask должен иметь хотя бы один подтверждённый primary Atom, чтобы попадать в официальную статистику.
+- При неясных границах допускается наличие нескольких `proposed` membership, но нельзя выбирать вариант с наивысшим баллом и молча объединять. Такие membership остаются нерешёнными и попадают в множество review/uncertain.
+- Membership, подтверждённые или отклонённые вручную, приоритетнее последующей автоматической реконструкции; автоматические алгоритмы не вправе перезаписывать ручные решения.
 
-`pre_atom_id` / `post_atom_id` 继续只表示时间相邻，不推导 membership、父子或继续关系。A → B → A 中的两个 A Atom 通过 membership 指向同一个 LogicalTask，不需要伪造 Atom 邻接关系。
+`pre_atom_id` / `post_atom_id` и далее обозначают только временную смежность и не выводят из себя membership, родительско-дочерние или отношения продолжения. Два A-Atom в схеме A → B → A через membership указывают на один и тот же LogicalTask; искусственно подделывать смежность Atom не требуется.
 
-### 3. 语义关系属于哪一层
+### 3. К какому слою относится семантическая связь
 
-关系按下列规则落层：
+Отношения распределяются по слоям по следующим правилам:
 
-| 关系 | 所属层 | 语义 |
+| Отношение | Слой-владелец | Семантика |
 | --- | --- | --- |
-| 时间前后 | Atom → Atom | 现有 `pre_atom_id` / `post_atom_id` |
-| 非连续继续 | Atom → LogicalTask | 多个 Atom 归入同一 Task |
-| parent / subtask | LogicalTask → LogicalTask | 目标分解；每个 Task 最多一个 primary parent |
-| depends_on / follows_up | LogicalTask → LogicalTask | 不改变两个目标各自的身份 |
-| continuation_of | TaskAttempt → TaskAttempt | 新执行片段继续同一目标，但没有 retry 证据 |
-| retry_of | TaskAttempt → TaskAttempt | 相同目标的再次执行 |
-| correction_of / supersedes | TaskAttempt → TaskAttempt | 新执行修正或取代旧执行结果 |
+| Временная последовательность | Atom → Atom | Существующие `pre_atom_id` / `post_atom_id` |
+| Разрывное продолжение | Atom → LogicalTask | Несколько Atom входят в один Task |
+| parent / subtask | LogicalTask → LogicalTask | Декомпозиция цели; у каждого Task не более одного primary parent |
+| depends_on / follows_up | LogicalTask → LogicalTask | Не меняет идентичность каждой из двух целей |
+| continuation_of | TaskAttempt → TaskAttempt | Новый фрагмент выполнения продолжает ту же цель, но доказательств retry нет |
+| retry_of | TaskAttempt → TaskAttempt | Повторное выполнение той же цели |
+| correction_of / supersedes | TaskAttempt → TaskAttempt | Новое выполнение исправляет или заменяет старый результат |
 
-Task 的 parent/subtask 边必须构成有向无环图。`depends_on` 和 `follows_up` 也不能被用来规避环检测。用户说“继续”而目标和输出契约未改变时，仍是同一个 Task；只有形成可独立执行、可独立判断终态的新目标时才创建 `follows_up` 或子 Task。
+Рёбра parent/subtask между Task обязаны образовывать ациклический ориентированный граф. `depends_on` и `follows_up` также нельзя использовать для обхода проверки на циклы. Когда пользователь говорит «продолжай», а цель и контракт результата не изменились, — это всё ещё тот же Task; `follows_up` или дочерний Task создаются лишь тогда, когда формируется новая цель, которую можно исполнять и оценивать по терминальному состоянию независимо.
 
-### 4. TaskAttempt 与证据范围
+### 4. TaskAttempt и диапазон доказательств
 
-一个 Attempt 至少包含 `task_ref`、`attempt_id`、一个或多个 `EvidenceRange`、开始/结束时间、执行身份和 outcome。`EvidenceRange` 使用稳定定位信息：
+Один Attempt содержит по меньшей мере `task_ref`, `attempt_id`, один или несколько `EvidenceRange`, время начала и окончания, исполнительную идентичность и outcome. `EvidenceRange` использует стабильную позиционную информацию:
 
 ```text
 session_ref, atom_ref?, locator_kind, start, end, content_hash
 ```
 
-范围采用半开区间 `[start, end)`。适配器有稳定事件 id 时优先使用事件范围；否则使用 Atom 内或标准化轨迹内的行范围，并用 `content_hash` 检测来源漂移。
+Диапазон задаётся полуоткрытым интервалом `[start, end)`. Если у адаптера есть стабильные идентификаторы событий, предпочтителен диапазон событий; иначе используется диапазон строк внутри Atom или нормализованной траектории, а дрейф источника детектируется по `content_hash`.
 
-一个 Atom 内出现多次执行或重试时，不复制 Atom，也不把它强行拆成多个 Task；为同一 LogicalTask 创建多个 Attempt，并让每个 Attempt 引用各自事件范围。一个 Attempt 可以覆盖同一 TaskScope 内的多个 Atom 或 Session，但所有 primary Atom 必须属于该 Attempt 的 Task。模型、Harness 和 Skill 版本绑定到具体 EvidenceRange 或执行 segment，再汇总到 Attempt；跨 Session 时不能用一个标量覆盖中途发生的版本变化。
+Когда внутри одного Atom происходит несколько выполнений или повторов, Atom не копируется и не разрезается принудительно на несколько Task; для одного LogicalTask создаётся несколько Attempt, и каждый Attempt ссылается на свой диапазон событий. Один Attempt может покрывать несколько Atom или Session в рамках одного TaskScope, но все primary Atom обязаны принадлежать Task данного Attempt. Версии моделей, Harness и Skill привязываются к конкретным EvidenceRange или сегменту выполнения, а затем суммируются до Attempt; при переходе через Session нельзя одним скалярным значением перекрывать изменившуюся посередине версию.
 
-### 5. Lifecycle、Outcome 与可核验证据
+### 5. Lifecycle, Outcome и проверяемые доказательства
 
-生命周期、任务结果、客观验证和用户反馈是不同维度，不能压缩进一个分数或枚举：
+Жизненный цикл, результат задачи, объективная проверка и отзыв пользователя — разные измерения; сжимать их в один балл или одно перечисление нельзя:
 
 ```text
 TaskLifecycle    = open | blocked | closed
@@ -126,167 +126,167 @@ Verification     = unverified | verified | contradicted | conflicted |
 UserDisposition  = accepted | rejected | corrected | cancelled | unknown
 ```
 
-- `blocked` 是可恢复的 Task 生命周期状态，不是 Task 终态。当前执行因外部条件停止时，Attempt 可以 `finished + blocked`，Task 则保持 `blocked + unknown`；后续恢复不会改写旧 Attempt 的事件范围。
-- `closed` 表示当前观察版本已经形成终态。后续证据重新打开 Task 或修正旧 outcome 时，应追加新的决策记录并保留历史值。
-- `abandoned` 需要用户明确放弃或版本化策略给出的可核验证据；仅仅 Session 结束或用户转向其他目标时，Task 仍为 `open/unknown`。
-- LogicalTask outcome 从 Attempt 和目标要求派生，不是“最后一个 Attempt outcome”的简单复制。Registry `DONE`、Trajectory `meta.success` 和 Harness 会话结束都只能作为 Session/流水线证据，不能单独证明 Task 成功。
+- `blocked` — восстанавливаемое состояние жизненного цикла Task, а не терминальное состояние Task. Когда текущее выполнение остановлено внешними условиями, Attempt может находиться в `finished + blocked`, а Task оставаться в `blocked + unknown`; последующее восстановление не перезаписывает диапазон событий старого Attempt.
+- `closed` означает, что текущая наблюдаемая версия сформировала терминальное состояние. Когда последующие доказательства переоткрывают Task или исправляют старый outcome, следует добавить новую запись решения, сохранив историческое значение.
+- `abandoned` требует либо явного отказа пользователя, либо проверяемых доказательств от версионированной политики; если Session просто завершилась или пользователь переключился на другую цель, Task остаётся в `open/unknown`.
+- Outcome LogicalTask выводится из Attempt и требований цели, а не является простым копированием «outcome последнего Attempt». Registry `DONE`, `meta.success` Trajectory и завершение сессии Harness могут служить только доказательствами уровня Session/конвейера и не могут в одиночку доказывать успех Task.
 
-只有目标要求的输出已经满足，且之后没有相冲突的纠正时，Task 才能判为 `succeeded`。只有部分可独立判断的要求完成时使用 `partially_succeeded`；观察到明确失败但仍有后续 Attempt 在运行时，Task 保持 `open`，而不是提前记为 `failed`。
+Task признаётся `succeeded` лишь тогда, когда требуемый целью результат уже достигнут и после этого нет противоречащих ему исправлений. `partially_succeeded` используется, когда выполнены только те требования, которые можно оценить независимо. Если наблюдано явное неудача, но последующие Attempt ещё выполняются, Task остаётся в `open`, а не фиксируется преждевременно как `failed`.
 
-每次 lifecycle、outcome、verification 或 user disposition 判断都必须分别记录 `evidence_refs`、`confidence`、`decided_by` 和 `observed_at`。证据按其能证明的事实类型使用，而不是采用一条全局优先级链：
+Каждое суждение о lifecycle, outcome, verification или user disposition обязано отдельно фиксировать `evidence_refs`, `confidence`, `decided_by` и `observed_at`. Доказательства используются в зависимости от типа факта, который они способны доказать, а не через единую глобальную цепочку приоритетов:
 
-- 用户明确验收、拒绝、取消或纠正决定 `UserDisposition`，并可作为目标是否满足的证据，但不能覆盖相冲突的结构化执行事实；
-- 与 Attempt 绑定的测试、工具结果、退出码或 Harness 终态决定客观验证状态；
-- 可定位的产物变化提供补充验证证据；
-- Assistant 的自然语言自报只能作为弱证据，不能单独产生 `verified`。
+- Явные приёмка, отказ, отмена или исправление пользователя определяют `UserDisposition` и могут служить доказательством достижения ли цели, но не могут перезаписывать противоречащие структурированные факты выполнения;
+- Тесты, результаты инструментов, коды выхода или терминальные состояния Harness, привязанные к Attempt, определяют состояние объективной проверки;
+- Локализуемые изменения артефактов дают дополнительное проверочное доказательство;
+- Самоотчёт ассистента на естественном языке — лишь слабое доказательство и не может в одиночку порождать `verified`.
 
-证据冲突时使用 `Verification=conflicted` 和 `needs_review`，不得硬选一个成功或失败终态。现有 `ux_score` 衡量 Atom 使用某个 Skill 的体验，`weightscore` 衡量 Atom 对 Skill 的贡献；两者均不能复用为 Task outcome、verification 或关联 confidence。
+При конфликте доказательств используются `Verification=conflicted` и `needs_review`; жёстко выбирать терминальное состояние успеха или неудачи нельзя. Существующий `ux_score` измеряет качество опыта использования Atom некоего Skill, а `weightscore` — вклад Atom в Skill; ни то, ни другое нельзя переиспользовать как Task outcome, verification или confidence связи.
 
-### 6. 不确定性
+### 6. Неопределённость
 
-边界、Task 关联、关系类型、lifecycle、outcome、verification 和 user disposition 分别记录独立的 `confidence`，不能共用一个总分。confidence 为 `[0, 1]` 的概率值，必须同时记录产生它的算法/模型版本；没有经过概率校准的启发式分数不得冒充 confidence。
+Границы, ассоциация с Task, тип связи, lifecycle, outcome, verification и user disposition фиксируют независимый `confidence` каждый отдельно; один общий балл использовать нельзя. Confidence — вероятностное значение в `[0, 1]`; вместе с ним обязательно фиксируется версия алгоритма/модели, его породившая. Эвристический балл, не прошедший вероятностную калибровку, не вправе выдавать себя за confidence.
 
-每个决定使用以下状态之一：
+Каждое решение использует одно из следующих состояний:
 
 ```text
 proposed | confirmed | rejected | needs_review
 ```
 
-生产阈值不在本 ADR 中固定。无论采用什么阈值，低置信关系都必须保留为 proposed，不得自动合并后丢弃备选边界。#325 的离线回放负责检验误合并、误拆分及置信度校准。
+Продакшн-пороги этим ADR не фиксируются. Какими бы пороги ни были выбраны, связи с низкой уверенностью обязаны оставаться proposed; нельзя автоматически объединять их и отбрасывать альтернативные границы. Офлайн-реплей из #325 отвечает за проверку ошибочных слияний, ошибочных разбиений и калибровки уверенности.
 
-### 7. 模型、Harness、Skill 与用量归因
+### 7. Модели, Harness, Skill и атрибуция использования
 
-模型、Harness 和 Skill 的执行版本先绑定到 TaskAttempt 的 EvidenceRange/segment，再从 Attempt 聚合到 LogicalTask：
+Исполнительные версии моделей, Harness и Skill сначала привязываются к EvidenceRange/segment TaskAttempt, а затем агрегируются из Attempt до LogicalTask:
 
-- 用户任务模型记录 provider、model id 和可用的版本/快照；
-- 用户 Harness 记录 name 和可用的版本；
-- Skill 使用记录为多值，每项独立携带 name、version/commit 和使用证据；
-- 缺失版本使用 `unavailable + reason`，不能用空串伪装一个版本。
+- Для модели пользовательской задачи фиксируются provider, model id и доступные версия/снимок;
+- Для Harness пользователя фиксируются name и доступная версия;
+- Использование Skill фиксируется как многзначное: каждый элемент независимо несёт name, version/commit и доказательство использования;
+- Для отсутствующей версии используется `unavailable + reason`; маскировать версию пустой строкой нельзя.
 
-Token/成本必须先区分两个不能互相替代的 usage plane：
+Токены и стоимость сначала необходимо разделить на два неисключающих друг друга usage plane:
 
 ```text
-execution         原 Harness 执行用户 Task 的模型、工具与工作区成本
-xskill_processing xskill 拆 Atom、关联 Task、路由、编辑 Skill 和打分的处理成本
+execution         стоимость моделей, инструментов и рабочей области исходного Harness при выполнении пользовательского Task
+xskill_processing стоимость обработки xskill: разбивка Atom, ассоциация Task, маршрутизация, правка Skill и оценивание
 ```
 
-`execution` usage 才能用于比较模型/Harness/Skill 执行 Task 的效率。当前 `UsageLedger` / Registry `llm_usage` 记录的是 `atom_split`、`skill_route`、`skill_edit`、`ux_score` 等 xskill processing 调用，不能混入用户 Task 的执行 Token。xskill processing 成本可以关联到生成它的 Session、Atom、Task Graph generation 或 Skill 流水线，但必须独立展示和守恒。
+Только usage уровня `execution` пригоден для сравнения эффективности выполнения Task моделями, Harness и Skill. Текущий `UsageLedger` / `llm_usage` Registry фиксирует вызовы xskill processing вроде `atom_split`, `skill_route`, `skill_edit`, `ux_score`, и токены выполнения пользовательских Task не должны в него примешиваться. Стоимость xskill processing может ассоциироваться с породившими её Session, Atom, поколением Task Graph или конвейером Skill, но обязана отображаться отдельно и сохраняться без потерь.
 
-每条原始 Token/成本记录必须带唯一 `usage_event_id`、`usage_plane`，并把测量质量和分摊方式分开记录：
+Каждая первичная запись токенов/стоимости обязана нести уникальный `usage_event_id`, `usage_plane` и раздельно фиксировать качество измерения и способ распределения:
 
 ```text
 measurement_quality = measured | estimated | unavailable
 allocation_mode     = direct | shared | unattributed
 ```
 
-- `measured` 表示上游提供；`estimated` 必须携带估算方法及版本；`unavailable` 表示上游未提供且无法可靠估算；
-- `direct` 表示事件只服务一个对象；`shared` 使用显式方法分摊给多个对象；`unattributed` 保留无法可靠分配的余额。
+- `measured` означает «предоставлено вышестоящим звеном»; `estimated` обязано нести метод оценки и его версию; `unavailable` означает, что вышестоящее звено данных не предоставило и надёжная оценка невозможна;
+- `direct` означает, что событие обслуживает только один объект; `shared` распределяется между несколькими объектами явным методом; `unattributed` сохраняет остаток, который невозможно надёжно распределить.
 
-`price_source` 只描述单价来源，不等同于 Token 测量质量。原始事件记录 Session/source scope 和可用的 Harness event id；Task 归组完成后再产生独立 allocation，不回写原始用量事件。
+`price_source` описывает только источник цены за единицу и не тождествен качеству измерения токенов. Первичное событие фиксирует Session/source scope и доступный идентификатор события Harness; после завершения группировки Task создаётся независимая allocation, при этом первичные события использования не перезаписываются.
 
-归因必须在每个 usage plane 内分别守恒：同一 `usage_event_id` 的 Attempt 或处理步骤分摊之和加未归因余额，等于原始事件用量；不得把 shared 开销完整复制给多个 Task。`unavailable` 使用 `null` 和原因，不记为 0。Session、Task 和 Skill 视图从同一原始 ledger 和 allocation 派生，不能各自维护会漂移的总数，也不能把两个 usage plane 相加后作为模型执行成本。
+Атрибуция обязана сохраняться (консервироваться) внутри каждого usage plane отдельно: сумма распределений между Attempt или шагами обработки одного `usage_event_id` плюс неатрибутованный остаток равны использованию первичного события; нельзя полностью копировать shared-издержки на несколько Task. `unavailable` фиксируется через `null` и причину, а не как 0. Представления Session, Task и Skill выводятся из одного и того же первичного ledger и allocation; каждый не вправе держать собственную расходящуюся сумму, равно как нельзя складывать два usage plane и представлять их как стоимость выполнения моделей.
 
-现有 `llm_usage` 行缺少稳定 event id、Session/Atom 引用和 measurement quality，历史行继续作为 `xskill_processing + legacy_unattributed` 保留；本 ADR 不推测回填这些字段。未来扩展先新增并回填可确定的字段，再建立索引或约束。
+В существующих строках `llm_usage` нет стабильных идентификаторов событий, ссылок на Session/Atom и измерения качества; исторические строки и далее сохраняются как `xskill_processing + legacy_unattributed`; этот ADR не предполагает backfill этих полей «на глаз». Будущие расширения сначала добавляют и заполняют детерминировнно устанавливаемые поля, и лишь затем строят индексы или ограничения.
 
-### 8. 事实源、覆盖与 SQLite 投影
+### 8. Источники фактов, перекрытия и проекции SQLite
 
-存储分为四类：
+Хранилище делится на четыре класса:
 
-1. Session 三件套和 Atom JSON：原始证据与拆分事实源，现状不变；
-2. append-only usage event ledger：原始 execution / xskill processing 用量事实；
-3. versioned Task Graph generation：LogicalTask、membership、relation、Attempt、outcome 与 usage allocation 的可重放版本；
-4. append-only override log：人工确认、拒绝、拆分、合并和终态修正。
+1. Триада Session и Atom JSON: исходные доказательства и источник фактов разбиения; текущее состояние не меняется;
+2. Append-only ledger событий использования: первичные факты использования execution / xskill processing;
+3. Версионируемое поколение Task Graph: воспроизводимые версии LogicalTask, membership, связей, Attempt, outcome и usage allocation;
+4. Append-only override log: ручное подтверждение, отклонение, разбиение, слияние и исправление терминальных состояний.
 
-Registry SQLite 当前同时承担不同角色，不能笼统称为投影：Trajectory 状态和未来的 Task 查询表可以是可重建投影；现有 `llm_usage` 则是已经发生并支付的 xskill processing 用量事实，rebuild 会刻意保留。除非独立迁移把原始 usage event 无损搬到新的权威 ledger，否则删除该表无法从 Session/Atom 重建。历史 `llm_usage` 不在本 ADR 中清洗或推测关联。
+Registry SQLite в настоящее время одновременно несёт разные роли, и называть всё это одним словом «проекция» нельзя: статусы Trajectory и будущие таблицы запросов Task могут быть перестраиваемыми проекциями; существующий `llm_usage` — это уже случившийся и оплаченный факт использования xskill processing, и rebuild намеренно его сохраняет. Пока отдельная миграция без потерь не перенесёт первичные события использования в новый авторитетный ledger, удаление этой таблицы делает невозможным восстановление из Session/Atom. Исторический `llm_usage` этим ADR не чистится и не связывается с задачами предположительно.
 
-Task Graph 的逻辑 manifest 使用 UTF-8 JSON，至少包含 `schema_version`、`generation_id`、`tenant_id`、`task_scope_id`、`source_revision`、`generator`、`base_override_seq`、`tasks`、`memberships`、`relations`、`attempts` 和 `usage_allocations`。小数据集可以使用单一快照；大数据集可以让 manifest 索引不可变 JSON/JSONL shard。发布方必须先完整写入新 generation，再原子切换一个小型 current pointer，并复用未变化的 shard，不能要求每次增量更新都重写整个 TaskScope。具体目录名和分片策略由后续存储 PR 决定，引用中不得写入本机绝对路径。
+Логический манифест Task Graph использует UTF-8 JSON и содержит по меньшей мере `schema_version`, `generation_id`, `tenant_id`, `task_scope_id`, `source_revision`, `generator`, `base_override_seq`, `tasks`, `memberships`, `relations`, `attempts` и `usage_allocations`. Для маленьких наборов данных допустим единый снимок; для больших манифест может индексировать неизменяемые JSON/JSONL-шарды. Публикующая сторона обязана сначала полностью записать новое поколение, затем атомарно переключить компактный current pointer и переиспользовать неизменившиеся шарды; требовать перезаписи всего TaskScope при каждом инкрементальном обновлении нельзя. Конкретные имена каталогов и стратегия шардирования определяются последующим хранилищным PR; в ссылках запрещены абсолютные пути этой машины.
 
-`source_revision` 覆盖所有输入 Session/Atom 的 scoped id 与内容哈希；实现可以使用 Merkle root 增量维护，避免为了计算 revision 重扫全部输入。override log 使用带唯一 `event_id` 和单调 `override_seq` 的 JSONL，保留目标 id、操作、证据和时间；重放顺序明确，人工决定优先于 manifest 中的自动结果。generation 记录已经吸收的 `base_override_seq`，读取时只叠加其后的事件，避免重复应用。
+`source_revision` покрывает scoped id и хэши содержимого всех входных Session/Atom; реализация может поддерживать его инкрементально через Merkle root, чтобы не пересканировать все входы ради вычисления revision. Override log использует JSONL с уникальным `event_id` и монотонным `override_seq`, сохраняя целевой id, операцию, доказательство и время; порядок реплея определён явно, ручные решения приоритетнее автоматических результатов в манифесте. Поколение фиксирует уже усвоенный `base_override_seq`, и при чтении накладываются только события, идущие после него, что исключает повторное применение.
 
-xskill 是 Task Graph generation、current pointer 和 override log 的唯一写入者；Harness 只提供证据事件。写入由 TaskScope 级锁或等价事务串行化，current pointer 同时发布 `generation_id` 和 override watermark。override log 可以做带校验点的压缩，但旧段必须保留可审计摘要和内容哈希，不能为了缩短重放时间丢失人工决定。
+xskill — единственный писатель поколений Task Graph, current pointer и override log; Harness лишь предоставляет события-доказательства. Запись сериализуется блокировкой уровня TaskScope или эквивалентной транзакцией; current pointer публикует одновременно `generation_id` и watermark override. Override log допускается сжимать с контрольными точками, однако старые сегменты обязаны сохранять аудируемые сводки и хэши содержимого; терять ручные решения ради сокращения времени реплея нельзя.
 
-SQLite 中新增的 Task 表只保存 effective graph 的可重建查询投影。删除这些 Task 投影表后，必须能从证据事实源、usage ledger、最新 manifest 和 override log 重建相同结果。任何只写 SQLite、无法重放的 Task 关系都违反本 ADR；该要求不追溯改变现有 `llm_usage` 的权威 telemetry 语义。
+Новые таблицы Task в SQLite хранят только перестраиваемую проекцию запросов effective graph. После удаления этих проекционных таблиц Task идентичный результат обязан быть восстанавливаем из источников фактов-доказательств, usage ledger, последнего манифеста и override log. Любая связь Task, записанная только в SQLite и невоспроизводимая, нарушает этот ADR; это требование не меняет ретроспективно авторитетную семантику телеметрии существующего `llm_usage`.
 
-### 9. 增量更新、重建与删除
+### 9. Инкрементальные обновления, перестроение и удаление
 
-- Session 续写或新增 Atom 只重新分类候选边及受影响的连通分量；未受影响的 Task id 不变。候选检索可以查询全局索引，但不能因此全量重算所有 Atom 对。
-- 自动重建应复用仍含 confirmed primary anchor 的 Task id。Task 拆分时，显式人工 canonical override 优先；否则原 id 留给含最早人工 confirmed primary anchor 的分量，再退化到最早 confirmed anchor，其他分量获得新 id。
-- Task 合并时按“显式人工 canonical override → 最早人工 confirmed anchor → 最早 created task”的顺序选择 canonical id。其他 id 作为 alias/tombstone 保留，避免历史链接失效。自动算法不得合并被人工拒绝的关系。
-- Atom 删除后，自动 membership 可以失效；人工 override 保留但标记 stale。若 Task 失去全部 confirmed primary Atom，则从正式统计移出并保留 tombstone，不得把旧 id 分配给新目标。
-- EvidenceRange 的 `content_hash` 不匹配时，该证据标记 stale；仅依赖 stale 证据的 outcome 降为 `unknown/needs_review`。
-- 历史 Atom 不要求本 ADR 合并时立即回填；未来回填必须生成独立 source revision，可重复运行且不覆盖人工 override。
+- Продолжение записи Session или добавление новых Atom переклассифицирует только кандидатные рёбра и затронутые связные компоненты; незатронутые Task id не меняются. Кандидаты допускается искать через глобальный индекс, но из-за этого запрещено полностью пересчитывать все пары Atom.
+- Автоматическое перестроение должно переиспользовать Task id, всё ещё содержащие подтверждённый primary anchor. При разбиении Task приоритет имеет явный ручной canonical override; иначе исходный id остаётся за компонентом, содержащим самый ранний ручной confirmed primary anchor, при его отсутствии — за компонентом с самым ранним confirmed anchor, а остальные компоненты получают новые id.
+- При слиянии Task canonical id выбирается в порядке «явный ручной canonical override → самый ранний ручной confirmed anchor → самый ранний созданный task». Остальные id сохраняются как alias/tombstone, чтобы исторические ссылки не ломались. Автоматический алгоритм не вправе объединять связи, отклонённые вручную.
+- После удаления Atom автоматический membership может стать недействительным; ручной override сохраняется, но помечается stale. Если Task лишился всех подтверждённых primary Atom, он исключается из официальной статистики с сохранением tombstone; старый id нельзя выдавать новой цели.
+- При несовпадении `content_hash` у EvidenceRange это доказательство помечается stale; outcome, зависящий только от stale-доказательств, понижается до `unknown/needs_review`.
+- От исторических Atom немедленный backfill при мерже этого ADR не требуется; будущий backfill обязан порождать независимую source revision, быть многократно запускаемым и не перезаписывать ручные override.
 
-### 10. 生产算法与查询性能边界
+### 10. Границы производительности продакшн-алгоритма и запросов
 
-若 TaskScope 中有 `n` 个 Atom，生产关联不能对所有 Atom 做全量两两模型判断。候选生成应组合同 Session 邻域、显式 continuation/retry 证据、关键词/向量 Top-K 和已确认 Task anchor，把分类数量限制为 `O(nk)`（`k` 为有上限的候选数）；LLM 只处理规则与检索无法确认的歧义边。实现必须记录候选数、模型判断数和受影响分量大小，以确定性计数测试保护复杂度，不能用墙钟阈值掩盖退化。
+Если в TaskScope `n` Atom, продакшн-ассоциация не вправе выполнять полную попарную оценку моделей для всех Atom. Генерация кандидатов должна комбинировать окрестности того же Session, явные доказательства continuation/retry, Top-K по ключевым словам и векторам, а также подтверждённые Task anchors, ограничивая число классификаций величиной `O(nk)` (где `k` — ограниченное сверху число кандидатов); LLM обрабатывает только те неоднозначные рёбра, которые правила и поиск подтвердить не смогли. Реализация обязана фиксировать число кандидатов, число модельных суждений и размеры затронутых компонентов, защищая сложность детерминированными тестами-подсчётами; маскировать деградацию порогом по настенному времени нельзя.
 
-Task Graph generation 复用未变化 shard，override replay 使用 checkpoint/watermark，内存只保留当前 TaskScope 所需的有界工作集。Dashboard 不得直接连接 Task × Atom × Skill × Attempt 后求和；应先按唯一 relation/usage event 聚合或使用物化投影，防止笛卡尔积造成重复计数。
+Поколение Task Graph переиспользует неизменившиеся шарды, реплей override использует checkpoint/watermark, а в памяти удерживается лишь ограниченный рабочий набор, необходимый текущему TaskScope. Dashboard не должен напрямую соединять Task × Atom × Skill × Attempt и суммировать; сначала необходимо агрегировать по уникальным relation/usage event либо использовать материализованные проекции, чтобы декартово произведение не приводило к повторному подсчёту.
 
-## 必须保持的不变量
+## Инварианты, которые обязательно сохраняются
 
-后续实现与 #325 离线回放至少验证以下不变量：
+Последующие реализации и офлайн-реплей #325 обязаны проверять по меньшей мере следующие инварианты:
 
-1. 裸 `traj_id` / `atom_id` 不跨 source scope 判等，也不跨 tenant 读取。
-2. LogicalTask 不跨 TaskScope 自动聚合；团队共享 Skill 不等于共享 Task。
-3. 每个 Atom 最多一个 confirmed primary Task；proposed 关系不进入正式统计。
-4. Atom 时间链不推导 Task 语义关系。
-5. Task parent/subtask 图无环，TaskAttempt 只属于一个 Task。
-6. Session 边界不自动切 Attempt；跨 Session 连续性必须有证据。
-7. 一个 Atom 可以包含多个 Attempt，一个 Atom 仍可支撑多个 Skill。
-8. Lifecycle、outcome、verification 和 user disposition 分开记录。
-9. Registry 状态和 Trajectory `meta.success` 不能作为 Task 成功的唯一证据。
-10. Task/Attempt outcome 必须可定位到证据；无证据为 `unknown`。
-11. execution 与 xskill processing usage 分账，并在各自 plane 内守恒。
-12. shared usage 不重复计算，unavailable 不伪装为 0。
-13. SQLite Task 投影可由事实源、usage ledger、manifest 和 override log 重建；现有 `llm_usage` 仍按权威 telemetry 处理。
-14. 增量更新不重编号未受影响的 Task，删除不复用旧 id，canonical 选择遵守人工优先。
-15. 人工决定不被自动重建覆盖，失效引用显式标为 stale。
-16. 低置信边界与关系保留未决状态，不静默误合并。
-17. 生产关联使用有界候选集，不做 Atom 全量两两模型判断；查询聚合不重复计数。
+1. Голые `traj_id` / `atom_id` не сравниваются между source scope и не читаются между tenant.
+2. LogicalTask не агрегируется автоматически между TaskScope; общий Skill команды не означает общего Task.
+3. У каждого Atom не более одного подтверждённого primary Task; proposed-связи не попадают в официальную статистику.
+4. Из временной цепочки Atom не выводятся семантические связи Task.
+5. Граф parent/subtask Task ацикличен; TaskAttempt принадлежит только одному Task.
+6. Граница Session не разрезает Attempt автоматически; непрерывность через Session обязана иметь доказательства.
+7. Один Atom может содержать несколько Attempt и по-прежнему может поддерживать несколько Skill.
+8. Lifecycle, outcome, verification и user disposition фиксируются раздельно.
+9. Статусы Registry и `meta.success` Trajectory не могут быть единственным доказательством успеха Task.
+10. Outcome Task/Attempt обязан локализоваться до доказательств; при их отсутствии — `unknown`.
+11. Usage уровней execution и xskill processing ведутся раздельно и сохраняются внутри каждого своего plane.
+12. Shared usage не считается повторно; unavailable не маскируется под 0.
+13. Проекция Task в SQLite восстанавливаема из источников фактов, usage ledger, манифеста и override log; существующий `llm_usage` и далее обрабатывается как авторитетная телеметрия.
+14. Инкрементальное обновление не перенумеровывает незатронутые Task; удаление не переиспользует старые id; выбор canonical подчиняется приоритету ручных решений.
+15. Ручные решения не перезаписываются автоматическим перестроением; недействительные ссылки явно помечаются stale.
+16. Границы и связи с низкой уверенностью сохраняются в нерешённом состоянии; молчаливых ошибочных слияний не допускается.
+17. Продакшн-ассоциация использует ограниченный набор кандидатов и не выполняет полную попарную модельную оценку Atom; агрегация запросов не допускает повторного подсчёта.
 
-## 典型场景
+## Типичные сценарии
 
-1. **单 Session、单目标**：所有 primary Atom 归入一个 LogicalTask；一次执行对应一个 Attempt。
-2. **单 Session、多目标**：不同目标各自成 Task；仅时间相邻不会产生 Task 关系。
-3. **A → B → A**：两个非连续 A Atom 指向同一 Task，B 指向另一个 Task；Atom 时间链保持原顺序。
-4. **纠正与重试**：目标未变，Atom 仍归同一 Task；新 Attempt 以 `retry_of` 或 `correction_of` 指向旧 Attempt，旧结果不被改写。
-5. **父任务与子任务**：可独立验收的子目标创建子 Task，并以 `parent/subtask` 连接；父 Task outcome 不能只复制任一子 Task outcome。
-6. **跨 Session 延续**：同一 TaskScope 内有执行连续性证据时，原 Attempt 增加新的 EvidenceRange；证据不足时创建新 Attempt，并保留 proposed `continuation_of`。
-7. **边界不确定**：Atom 保留多个 proposed membership，无 confirmed primary；execution Token/成本进入未归因余额，直到算法或人工确认。
-8. **团队成员目标相似**：两个 actor 的相似 Atom 可以共同支撑一个 Skill，但默认属于不同 TaskScope 和 LogicalTask，不因向量相似而合并。
-9. **双用量平面**：用户 Harness 执行成本归到 Attempt；xskill 为拆分、关联和蒸馏支付的成本归到 processing step/generation，两者分别展示且分别守恒。
+1. **Одна Session, одна цель**: все primary Atom входят в один LogicalTask; одному выполнению соответствует один Attempt.
+2. **Одна Session, много целей**: разные цели образуют отдельные Task; одна лишь временная смежность не создаёт связей Task.
+3. **A → B → A**: два A-Atom, разделённые B, указывают на один Task, а B — на другой Task; временная цепочка Atom сохраняет исходный порядок.
+4. **Исправление и повтор**: цель не изменилась, Atom по-прежнему относится к тому же Task; новый Attempt указывает на старый через `retry_of` или `correction_of`, старый результат не перезаписывается.
+5. **Родительский и дочерний Task**: для подцели, которая может приниматься отдельно, создаётся дочерний Task и соединяется через `parent/subtask`; outcome родительского Task не может сводиться к простому копированию outcome любого дочернего Task.
+6. **Продолжение через Session**: при наличии доказательств непрерывности выполнения в пределах одного TaskScope исходный Attempt дополняется новым EvidenceRange; при недостатке доказательств создаётся новый Attempt с сохраняемым proposed `continuation_of`.
+7. **Неясная граница**: Atom сохраняет несколько proposed membership без подтверждённого primary; токены и стоимость execution попадают в неатрибутованный остаток — до подтверждения алгоритмом или человеком.
+8. **Схожие цели участников команды**: схожие Atom двух actor могут совместно поддерживать один Skill, но по умолчанию принадлежат разным TaskScope и разным LogicalTask и не объединяются лишь на основании векторной схожести.
+9. **Двойной план использования**: стоимость выполнения Harness пользователя относится к Attempt; стоимость, уплаченная xskill за разбиение, ассоциацию и дистилляцию, относится к шагу обработки/поколению; оба показываются раздельно и сохраняются раздельно.
 
-## 被否决的方案
+## Отклонённые варианты
 
-### 只给 AtomTask 增加字段
+### Добавлять поля только в AtomTask
 
-这会把连续片段、非连续目标和执行尝试混在同一实体中，无法表达一个 Atom 内多次重试，也会让 Atom 的多 Skill 关系与 Task 唯一主归属互相污染。
+Это поместит в одну сущности и непрерывные фрагменты-доказательства, и составные из разрывов цели, и попытки выполнения; невозможно будет выразить несколько повторов внутри одного Atom, а многосkill-связи Atom начнут загрязнять уникальную основную принадлежность к Task.
 
-### 只使用 Session 粒度
+### Использовать только гранулярность Session
 
-一个 Session 可以混合多个目标、重试和用户纠正，成功率、成本、错误与版本效果无法准确归因。
+Одна Session может смешивать несколько целей, повторы и пользовательские исправления; успешность, стоимость, ошибки и эффект версий не смогут атрибутироваться точно.
 
-### 只在 SQLite 中增加 Task 表
+### Добавлять таблицы Task только в SQLite
 
-SQLite 在现有架构中是可重建投影。只把 Task 关系写入 SQLite 会让核心业务语义无法从事实源重放，也无法安全处理重建、迁移和人工修正。
+SQLite в существующей архитектуре — перестраиваемая проекция. Запись связей Task только в SQLite сделает невозможным реплей ключевой бизнес-семантики из источников фактов, а также безопасную обработку перестроения, миграций и ручных исправлений.
 
-### 把 Session 边界直接当成 Attempt 边界
+### Считать границу Session сразу границей Attempt
 
-Harness 的上下文压缩、断线恢复或显式 resume 可能产生新 Session，但执行仍然连续；反过来，一个 Session 内也可能包含多次失败重试。Attempt 必须由执行证据决定，不能由文件或会话边界代替。
+Сжатие контекста Harness, восстановление после обрыва связи или явный resume способны породить новую Session, но выполнение при этом остаётся непрерывным; наоборот, внутри одной Session может оказаться несколько неудавшихся повторов. Attempt обязан определяться доказательствами выполнения, а не границами файлов или сессий.
 
-### 把 execution 与 xskill processing 成本放进同一总账
+### Класть стоимость execution и xskill processing в один общий реестр
 
-两者回答的问题不同：前者衡量模型/Harness/Skill 完成用户目标的效率，后者衡量 xskill 自身分析和蒸馏的开销。直接相加会同时破坏模型比较、Task 归因和成本守恒。
+Они отвечают на разные вопросы: первая величина измеряет эффективность моделей, Harness и Skill в достижении цели пользователя, вторая — издержки собственного анализа и дистилляции xskill. Прямое сложение одновременно сломает сравнение моделей, атрибуцию Task и сохранение стоимости.
 
-### 让 Harness 持有 Task 状态机
+### Поручить Harness машине состояний Task
 
-Harness 可以提供结构化执行事件，但 xskill 必须继续拥有流水线、Task 状态与事务边界；否则不同 Harness 会产生互不兼容、不可重放的任务语义。
+Harness может предоставлять структурированные события выполнения, но xskill обязан и далее владеть конвейером, состояниями Task и границами транзакций; иначе разные Harness породят несовместимую и невоспроизводимую семантику задач.
 
-## 后续顺序
+## Порядок дальнейших шагов
 
-1. #325 增加固定 fixture、gold annotation、TaskScope/Attempt/lifecycle 指标和双平面 attribution 守恒检查；
-2. 在离线基线保护下实现有界候选检索、Task 关联与不确定性输出；
-3. 独立 PR 实现 usage event/Task Graph 事实源、SQLite Task 投影及旧数据兼容；
-4. 最后增加 Session / Atom / LogicalTask 三种 Dashboard 视图。
+1. #325 добавляет фиксированные фикстуры, золотую аннотацию, метрики TaskScope/Attempt/lifecycle и проверку сохранения двойного плана attribution;
+2. Реализовать ограниченный поиск кандидатов, ассоциацию с Task и вывод неопределённости под защитой офлайн-базового покрытия;
+3. Отдельным PR реализовать источники фактов usage event/Task Graph, проекцию Task в SQLite и совместимость со старыми данными;
+4. В конце добавить три представления Dashboard: Session, Atom и LogicalTask.
 
-在第 1 步完成前，不应把自动 Task 合并接入生产流水线。
+До завершения шага 1 не следует подключать автоматическое слияние Task к продакшн-конвейеру.
