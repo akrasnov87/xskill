@@ -26,6 +26,7 @@ from xskill.team.client.edit_worker import _parse_json_object
 from xskill.team.client.active_window import (
     ActiveWindowGate, describe_window, load_active_window,
 )
+from xskill.team.client.worker_stats import WorkerStats
 
 logger = logging.getLogger("xskill.team.client.cluster_worker")
 
@@ -138,6 +139,8 @@ class ClusterWorker:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._released = False
+        # Счётчики для статус-хартбита на дашборд «Конвейер» (см. WorkerStats).
+        self._stats = WorkerStats()
         self._window = load_active_window(self.home)
         self._window_gate = ActiveWindowGate(self._window, "cluster-worker")
 
@@ -163,6 +166,22 @@ class ClusterWorker:
         for t in self._threads:
             t.join(timeout=timeout)
         self._threads = []
+
+    # ── статус для дашборда «Конвейер» ───────────────────────────
+
+    def status_snapshot(self) -> dict:
+        """Снапшот занятости cluster-воркеров для статус-хартбита.
+
+        Только счётчики и id выполняемых задач — без атомов/контента.
+        """
+        snap = {
+            "enabled": True,
+            "workers": self.workers,
+            "window_active": bool(self._window_gate.active()),
+            "running": self._stats.running(),
+        }
+        snap.update(self._stats.counts())
+        return snap
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -215,6 +234,7 @@ class ClusterWorker:
         n_atoms = len(job.get("atoms") or [])
         logger.info("cluster-worker: получена задача %s (атомов: %d)",
                     job_id[:8], n_atoms)
+        self._stats.start(job_id, label=f"{n_atoms} атомов")
         hb_stop = threading.Event()
         hb = threading.Thread(target=self._heartbeat_loop,
                               args=(job_id, hb_stop),
@@ -223,6 +243,7 @@ class ClusterWorker:
         try:
             decisions = self._run_job(job)
             ok = self._complete(job_id, decisions)
+            self._stats.finish(job_id, ok=bool(ok), atoms=n_atoms if ok else 0)
             if ok:
                 logger.info("cluster-worker: задача %s завершена "
                             "(атомов: %d, решений: %d)",
@@ -233,6 +254,7 @@ class ClusterWorker:
         except Exception as err:
             logger.warning("cluster-worker: задача %s не удалась: %s",
                            job_id[:8], err)
+            self._stats.finish(job_id, ok=False)
             try:
                 self._fail(job_id, f"{type(err).__name__}: {err}")
             except Exception:

@@ -1313,6 +1313,20 @@ function pmRenderBubbles() {
     const pool = d.pools[p.key] || {};
     html += `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">${p.title}</span><span class="v">${pmOccupied(pool).length}/${pool.workers || 0}</span></div>`;
   }
+  // Агрегат клиентской обработки (статус-хартбит ActivityReporter): серверные
+  // пулы пусты by design (ai_on_clients), реальная занятость — у клиентов.
+  const ca = d.client_activity || null;
+  if (ca && (ca.clients || []).length) {
+    const clients = ca.clients;
+    const onlineN = clients.filter(c => !c.offline).length;
+    let busyN = 0, doneN = 0;
+    for (const c of clients) {
+      const s = ((c.payload || {}).split) || {};
+      busyN += ((s.running || []).length);
+      doneN += (s.completed_today || 0);
+    }
+    html += `<div class="pm-bubble ${onlineN ? '' : 'bad'} ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">Split на клиентах</span><span class="v">${onlineN} онлайн · ${busyN} в работе · ${doneN} сегодня</span></div>`;
+  }
   el.innerHTML = html;
 }
 
@@ -1454,6 +1468,60 @@ function pmClientClusterLane(d) {
   </div>`;
 }
 
+function pmClientActivityLane(d) {
+  // Статус-хартбит клиентов (ActivityReporter, раз в ~10 c): кто из клиентов
+  // сейчас обрабатывает split/edit/cluster/generate у себя. Только счётчики
+  // и id задач — контент не приходит. Нет данных → явный empty-state.
+  const ca = (d && d.client_activity) || null;
+  const head = (txt) => `<div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+    <div class="text-[10.5px] text-slate-400 font-medium">${esc(txt)}</div>`;
+  if (!ca || !(ca.clients || []).length) {
+    return head('Split на клиентах: нет данных')
+      + `<div class="pm-lane"><div class="text-[11px] text-slate-400">клиенты не отчитываются (демон xskill connect шлёт хартбит раз в 10 с)</div></div></div>`;
+  }
+  const clients = ca.clients || [];
+  const nowTs = ca.generated_at || (Date.now() / 1000);
+  const online = clients.filter(c => !c.offline).length;
+  let busy = 0, queued = 0, doneToday = 0;
+  for (const c of clients) {
+    const s = ((c.payload || {}).split) || {};
+    busy += ((s.running || []).length);
+    queued += (s.queued || 0);
+    doneToday += (s.completed_today || 0);
+  }
+  const OTHER_WORKERS = [
+    { key: 'cluster', title: 'Cluster' },
+    { key: 'edit', title: 'Edit' },
+    { key: 'generate', title: 'Generate' },
+  ];
+  const cards = clients.map(c => {
+    const p = c.payload || {};
+    const s = p.split || {};
+    const running = s.running || [];
+    const lastTxt = s.last_done_ts
+      ? pmAgeText(Math.max(0, nowTs - s.last_done_ts)) + ' назад'
+      : '—';
+    const badge = c.offline
+      ? `<span class="pm-badge">офлайн ${c.age != null ? pmAgeText(c.age) + ' назад' : ''}</span>`
+      : `<span class="pm-badge pm-badge-run">онлайн${c.age != null ? ' · ' + pmAgeText(c.age) + ' назад' : ''}</span>`;
+    const wtxt = OTHER_WORKERS.filter(w => (p[w.key] || {}).enabled)
+      .map(w => {
+        const sec = p[w.key] || {};
+        const rb = ((sec.running || []).length);
+        const win = sec.window_active === false ? ' · вне окна' : '';
+        return `${w.title}: ${rb > 0 ? rb + ' в работе' : 'свободен'}${win}`;
+      }).join(' · ');
+    return `<div class="pm-card"${c.offline ? ' style="opacity:0.55"' : ''}>
+      <div class="nm font-mono">${esc(c.client || c.client_id || '?')}</div>
+      <div class="inf">${badge} · Split: ${running.length} в работе · ${s.queued || 0} в очереди · сегодня ${s.completed_today || 0} трасс / ${s.atoms_today || 0} атомов</div>
+      ${wtxt ? `<div class="inf">${wtxt}</div>` : ''}
+      <div class="inf">последняя готовая: ${lastTxt}${running.length ? ' · сейчас: ' + esc(running[0].job_id || '') : ''}${s.failed_today ? ' · ошибок ' + s.failed_today : ''}</div>
+    </div>`;
+  }).join('');
+  return head(`Split на клиентах: ${online} онлайн · ${busy} в работе · ${queued} в очереди · сегодня ${doneToday} трасс`)
+    + `<div class="pm-lane">${cards}</div></div>`;
+}
+
 function pmRenderStages() {
   const wrap = document.getElementById('pm-stages');
   const d = pmState;
@@ -1515,6 +1583,7 @@ function pmRenderStages() {
       <div class="text-[10.5px] text-slate-400 font-medium">${qlabel}</div>
       <div class="pm-lane">${queueCards || '<div class="text-[11px] text-slate-400">—</div>'}</div>
       <div class="pm-foot"><span>Готово ${pool.completed || 0}</span><span>Ошибок ${pool.failed || 0}</span></div>
+      ${def.key === 'split' ? pmClientActivityLane(d) : ''}
       ${def.key === 'edit' ? pmClientEditLane(d) : ''}
       ${def.key === 'cluster' ? pmClientClusterLane(d) : ''}
     </section>`;

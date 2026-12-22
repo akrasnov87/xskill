@@ -437,6 +437,15 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
             item.pop("skill_name", None)
         for item in edit_jobs.get("recent") or []:
             item.pop("skill_name", None)
+        # Статус-хартбит клиентов: task-level id/метки выполняемых задач
+        # (traj/job) — та же identity-категория; оставляем счётчики, имена
+        # и онлайн-статус.
+        client_activity = live.get("client_activity") or {}
+        for entry in client_activity.get("clients") or []:
+            for section in (entry.get("payload") or {}).values():
+                if isinstance(section, dict) and isinstance(
+                        section.get("running"), list):
+                    section["running"] = []
         reverse_sync = live.get("reverse_sync") or {}
         reverse_sync["failures"] = [
             {

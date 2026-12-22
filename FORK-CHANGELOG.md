@@ -861,6 +861,63 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-22 — Статус-хартбит клиентов → дашборд «Конвейер»
+
+- Файлы:
+  - `src/xskill/team/client/worker_stats.py` (новый): in-memory счётчики
+    воркера (completed/failed/atoms за сегодня, список выполняемых задач,
+    сброс при смене локальных суток);
+  - `src/xskill/team/client/activity_reporter.py` (новый): `ActivityReporter` —
+    тред демона, раз в ~10 c шлёт снапшот занятости воркеров на
+    `POST /api/v1/team/client-activity`; best-effort (сеть упала / старый
+    сервер без эндпоинта → тихий пропуск, debug-лог);
+  - `src/xskill/team/client/splitter.py`, `edit_worker.py`,
+    `cluster_worker.py`, `generate_worker.py`: метод `status_snapshot()` +
+    учёт задач в воркер-циклах/tick (у splitter'а `_split_one` теперь
+    возвращает число атомов);
+  - `src/xskill/team/client/daemon.py`: TeamClient создаёт, запускает и
+    останавливает `ActivityReporter` рядом с воркерами;
+  - `src/xskill/team/shared/protocol.py`: модель `ClientActivityRequest`
+    (+ эндпоинт в списке шапки модуля);
+  - `src/xskill/team/server/client_activity.py` (новый): хранение последнего
+    снапшота на клиента (`client_activity.db`, WAL), sanitize недоверенного
+    payload'а (типы, лимиты, усечение строк, лишние ключи отбрасываются,
+    16 КБ на снапшот);
+  - `src/xskill/team/server/api.py`: эндпоинт `POST /client-activity`
+    (auth `_auth` как у всех клиентских вызовов; 400 на невалидный payload);
+  - `src/xskill/dashboard/pipeline_live.py`: `client_activity_snapshot()` —
+    снапшоты + имена клиентов из ClientRegistry, offline-порог 90 c;
+    ответ `pipeline/live` дополнен полем `client_activity`;
+  - `src/xskill/dashboard/router.py`: публичный инстанс
+    (`expose_sensitive=False`) скрывает id/метки выполняемых задач из
+    снапшота (та же identity-категория, что atom_ids/trajs/skill_name);
+  - `src/xskill/dashboard/static/app.js`: в колонку Split — дорожка «На
+    клиентах» (карточки по клиентам: в работе/очередь/сегодня трасс и атомов,
+    занятость cluster/edit/generate, последняя готовая задача, офлайн гаснет)
+    + агрегат-пузырёк «Split на клиентах» в шапке; явный empty-state
+    «клиенты не отчитываются», без выдуманных данных;
+  - `tests/test_client_activity.py` (новый, 19 тестов): WorkerStats (счётчики,
+    rollover суток, truncate), ActivityReporter (post/best-effort/поток),
+    status_snapshot воркеров, sanitize, эндпоинт (401/403/200),
+    pipeline_live (online/offline/имена), редация публичного инстанса.
+- Суть: после перехода на clients-only (`ai_on_clients=true`, `ai_fallback=false`)
+  серверные пулы Split/Cluster на дашборде «Конвейер» пусты by design и
+  дашборд не показывал, что обработка вообще идёт. Клиентские демоны теперь
+  репортят статус занятости воркеров (только счётчики и id задач, без
+  контента сессий — совместимо с privacy denylist), и «Конвейер» показывает
+  фактическую картину: кто из клиентов чем занят и сколько обработал за
+  сутки. Совместимость в обе стороны: старый клиент на новом сервере →
+  пустое состояние («клиенты не отчитываются»); новый клиент на старом
+  сервере → тихий пропуск 404. Установка/конфиг не меняются (новых ключей
+  `client.yaml` нет) → раздел «Загрузка» дашборда и процедура установки
+  не требуют обновления.
+- Проверка: `PYTHONPATH=src pytest tests/ -q --ignore=tests/live
+  --ignore=tests/docker_e2e --ignore=tests/stress --ignore=tests/bdd` —
+  3322 passed, 13 skipped.
+- Статус: наш патч.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).

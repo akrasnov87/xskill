@@ -9,6 +9,7 @@ C 与 S 之间所有 HTTP body 的单一事实源。端点：
   POST /api/v1/team/push-edit         (multipart)      -> PushEditResponse
   POST /api/v1/team/generate          GenerateRequest  -> {job_id}
   GET  /api/v1/team/generate/{id}/events  SSE 日志流
+  POST /api/v1/team/client-activity   ClientActivityRequest -> {ok}
 
 鉴权（除 register 外所有端点）：HTTP header
   X-Xskill-Token   = server join token
@@ -178,6 +179,19 @@ class GenerateJobCompleteRequest(BaseModel):
 
 class GenerateJobFailRequest(BaseModel):
     reason: str = ""
+
+
+class ClientActivityRequest(BaseModel):
+    """Статус-хартбит клиента для дашборда «Конвейер»: занятость воркеров
+    (split/edit/cluster/generate) — только счётчики и id выполняемых задач,
+    без контента сессий. Неизвестные поля сервер отбрасывает (sanitize в
+    team/server/client_activity.py), поэтому модель терпима к будущим
+    версиям клиентов."""
+    ts: float = 0.0
+    split: dict = Field(default_factory=dict)
+    edit: dict = Field(default_factory=dict)
+    cluster: dict = Field(default_factory=dict)
+    generate: dict = Field(default_factory=dict)
 
 
 class PushEditResponse(BaseModel):

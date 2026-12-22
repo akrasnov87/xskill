@@ -229,6 +229,18 @@ class TeamClient:
         if self.generate_worker is not None:
             logger.info("generate-worker: включён (model=%s)",
                         (self._generate_cfg.get("llm") or {}).get("model"))
+        # --- статус-хартбит на дашборд «Конвейер» (ActivityReporter):
+        # раз в ~10s слать занятость воркеров (только счётчики/id, без контента).
+        from xskill.team.client.activity_reporter import ActivityReporter
+        self.activity_reporter = ActivityReporter(
+            http=self.http, headers_fn=self._hdr,
+            components={
+                "split": self.splitter,
+                "edit": self.edit_worker,
+                "cluster": self.cluster_worker,
+                "generate": self.generate_worker,
+            },
+        )
         self.auto_update = auto_update
         # updater 的 server 方向请求跟随 connect 的 --use-proxy；默认直连内网 server。
         self.use_proxy = use_proxy
@@ -868,6 +880,7 @@ class TeamClient:
             self.cluster_worker.start()
         if self.generate_worker is not None:
             self.generate_worker.start()
+        self.activity_reporter.start()
         # 先同步一次拿最新模式，避免离线期间 server 收紧后首轮按旧模式上传。
         try:
             self.sync()
@@ -887,6 +900,7 @@ class TeamClient:
                 self._tick()
                 self._stop.wait(self.poll_interval)
         finally:
+            self.activity_reporter.stop()
             if self.splitter is not None:
                 self.splitter.stop()
             if self.edit_worker is not None:

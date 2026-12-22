@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -119,6 +120,7 @@ def pipeline_live(db_path: Optional[Path]) -> dict:
         "pools": pools,
         "client_edit_jobs": edit_jobs_snapshot(),
         "client_cluster_jobs": cluster_jobs_snapshot(),
+        "client_activity": client_activity_snapshot(),
     }
 
 
@@ -225,6 +227,52 @@ def edit_jobs_snapshot() -> dict:
 
 def _is_generate_task(task: object) -> bool:
     return isinstance(task, dict) and task.get("kind") == "generate"
+
+
+# Статус-хартбит клиента приходит раз в ~10s (ActivityReporter); если
+# снапшот старше этого порога — клиент считаем офлайн (дашборд гасит карточку).
+CLIENT_ACTIVITY_OFFLINE_AFTER = 90.0
+
+
+def client_activity_snapshot() -> dict:
+    """Снимок статус-хартбитов клиентов для экрана «Конвейер»: кто из клиентов
+    прямо сейчас обрабатывает split/cluster/edit/generate у себя (счётчики
+    занятости из client_activity.db). Пустой список — явный empty-state
+    («клиенты не отчитываются»), никогда не выдумываем активность."""
+    try:
+        from xskill.team.server import client_activity as CA
+        rows = CA.list_activity(limit=200)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.debug("client activity snapshot failed", exc_info=True)
+        return {"clients": [], "offline_after": CLIENT_ACTIVITY_OFFLINE_AFTER}
+    names: dict[str, str] = {}
+    try:
+        from xskill.config import get_team_clients_db_path
+        from xskill.team.server.client_registry import ClientRegistry
+        for r in ClientRegistry(get_team_clients_db_path()).list():
+            cid = str(r.get("client_id") or "")
+            if cid:
+                names[cid] = str(r.get("user_name") or cid)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.debug("client names lookup failed", exc_info=True)
+    now = time.time()
+    clients = []
+    for row in rows:
+        cid = str(row.get("client_id") or "")
+        updated = float(row.get("updated_at") or 0.0)
+        age = max(0.0, round(now - updated, 1)) if updated else None
+        clients.append({
+            "client_id": cid,
+            "client": names.get(cid) or None,
+            "updated_at": updated or None,
+            "age": age,
+            "offline": (updated <= 0.0)
+            or ((now - updated) > CLIENT_ACTIVITY_OFFLINE_AFTER),
+            "payload": row.get("payload") or {},
+        })
+    return {"clients": clients,
+            "offline_after": CLIENT_ACTIVITY_OFFLINE_AFTER,
+            "generated_at": now}
 
 
 def _project_generate_pool(edit: dict, generate_stats: dict) -> dict:

@@ -87,8 +87,14 @@ Claude Code на ноутбуке, Codex на сервере, Cursor в IDE. xsk
 | edit / graduate / jam (SkillEditAgent) | **клиент** (`client.yaml: edit`) | edit-jobs v2 (`/api/v1/team/edit-jobs/*`) |
 | desc_opt + trigger_probe | **клиент** (`skill_opt.enabled: true` по умолчанию) | локально из `skill_catalog` в payload edit-job (decoy-каталог без серверного embedding) |
 | generate (`GenerateAgent`) | **клиент** (`client.yaml: generate`) | generate-jobs (`/api/v1/team/generate-jobs/*`) |
+| статус занятости воркеров (хартбит ~10 c) | **клиент** → сервер | `team/client/activity_reporter.py` → `/api/v1/team/client-activity`; дашборд «Конвейер» показывает занятость клиентов в колонке Split |
 | embeddings (поиск, рекомендации, decoys) | **сервер, локально** | Ollama `embeddinggemma:300m-qat-q4_0`, `127.0.0.1:11434` |
 | очереди / lease / валидация / git / canary / UX | сервер | координатор |
+
+Поскольку серверные LLM-пулы выключены (`ai_on_clients=true`), слоты Split/Cluster
+на дашборде «Конвейер» пусты by design — фактическая обработка видна там по
+статус-хартбиту клиентов (карточки занятости в колонке Split + агрегат-пузырёк):
+только счётчики и id задач, без контента сессий.
 
 Клиентский `~/.xskill/client.yaml` (конфигурация по умолчанию — `deepseek/deepseek-flash`;
 для `qwen4` см. примечание ниже):

@@ -41,6 +41,7 @@ from typing import Any, Optional
 from xskill.team.client.active_window import (
     ActiveWindowGate, describe_window, load_active_window,
 )
+from xskill.team.client.worker_stats import WorkerStats
 
 logger = logging.getLogger("xskill.team.client.splitter")
 
@@ -150,6 +151,8 @@ class ClientSplitter:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._inflight: set[str] = set()
+        # Счётчики для статус-хартбита на дашборд «Конвейер» (см. WorkerStats).
+        self._stats = WorkerStats()
         self._window = load_active_window(self.home)
         self._window_gate = ActiveWindowGate(self._window, "client-split")
 
@@ -452,8 +455,10 @@ class ClientSplitter:
                 self._q.task_done()
                 continue
             traj_id, content_sha, content, model = job
+            self._stats.start(traj_id)
             try:
-                self._split_one(traj_id, content_sha, content, model)
+                n_atoms = self._split_one(traj_id, content_sha, content, model)
+                self._stats.finish(traj_id, ok=True, atoms=n_atoms or 0)
             except Exception as e:
                 logger.exception("client-split: ошибка split'а %s", traj_id)
                 st = self.load_state(traj_id) or SplitState(traj_id=traj_id)
@@ -461,6 +466,7 @@ class ClientSplitter:
                 st.content_sha256 = content_sha
                 st.error = f"{type(e).__name__}: {e}"[:500]
                 self.save_state(st)
+                self._stats.finish(traj_id, ok=False)
             finally:
                 with self._lock:
                     self._inflight.discard(traj_id)
@@ -536,6 +542,7 @@ class ClientSplitter:
         self.save_state(st)
         logger.info("client-split: %s готов — %d атомов за %.1fs (+%d новых)",
                     traj_id, len(all_atoms), dt, len(atoms))
+        return len(all_atoms)
 
     @staticmethod
     def _reset_atoms(store, traj_id: str) -> None:
@@ -594,6 +601,23 @@ class ClientSplitter:
             logger.warning("client-split: не удалось собрать атомы %s",
                            traj_id, exc_info=True)
             return None
+
+    # ── статус для дашборда «Конвейер» ───────────────────────────
+
+    def status_snapshot(self) -> dict:
+        """Снапшот занятости split-воркеров для статус-хартбита.
+
+        Только счётчики и traj_id выполняемых задач — без контента.
+        """
+        snap = {
+            "enabled": True,
+            "workers": max(1, self._max_workers),
+            "window_active": bool(self._window_gate.active()),
+            "queued": self._q.qsize(),
+            "running": self._stats.running(),
+        }
+        snap.update(self._stats.counts())
+        return snap
 
 
 def _parse_proposals_json(raw: str) -> dict:

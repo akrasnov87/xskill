@@ -53,6 +53,7 @@ from xskill.team.shared.protocol import (
     UploadRejection, UploadRequest, UploadResponse,
     ClusterJobCompleteRequest,
     ClusterJobFailRequest,
+    ClientActivityRequest,
     DescOptCatalogRequest,
     GenerateJobCompleteRequest,
     GenerateJobFailRequest,
@@ -2422,6 +2423,29 @@ async def team_cluster_job_fail(
     if not ok:
         raise HTTPException(status_code=409, detail="job not leased by this client")
     return {"ok": True}
+
+
+# ── client-activity: статус-хартбит клиентов для дашборда «Конвейер» ──
+
+@router.post("/client-activity")
+async def team_client_activity(
+    req: ClientActivityRequest,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    """Приём снапшота занятости воркеров клиента (только счётчики/id).
+
+    Хранится последний снапшот на клиента (client_activity.db); читает
+    dashboard/pipeline_live.client_activity_snapshot(). Payload sanitized
+    в client_activity.sanitize_payload (данные недоверенные → дашборд).
+    """
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    from xskill.team.server import client_activity as CA
+    try:
+        return await run_in_threadpool(
+            CA.upsert_activity, client_id, req.model_dump())
+    except CA.ClientActivityError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
 
 
 # ── desc-opt: описание навыка оптимизируется на клиенте, embedding — на сервере ──
