@@ -2,7 +2,7 @@
 
 > Статус: **все этапы 1–6 реализованы**: 1 (cluster-jobs) — 0.7.19,
 > 2 (edit v2) — 0.7.22, 3 (desc_opt на клиенте) — 0.7.23, 5
-> (Ollama-embedding на dev-ws-v-08 + LLM убран из config.yaml) и 6
+> (Ollama-embedding на прод-сервере + LLM убран из config.yaml) и 6
 > (clients-only switch) — 0.7.24, 4 (GenerateAgent на клиенте) — 0.7.25; desc_opt полностью локально (decoy-каталог из snapshota навыков) — 0.7.26.
 > Ветка: `feat/client-side-split` · Дата: 2026-12-21
 > Предыдущие этапы: `docs/dev-plan/client-side-split-design.md`,
@@ -13,7 +13,7 @@
 Вынести с сервера `xskill team server` **все LLM-вычисления** на клиентов
 команды (`xskill connect`). **Embeddings решено оставить на сервере** — но
 перевести их с внешнего LiteLLM на **локальный embedding-сервис на
-dev-ws-v-08** (Ollama; см. этап 5), чтобы сервер не зависел от внешнего
+прод-сервере** (Ollama; см. этап 5), чтобы сервер не зависел от внешнего
 ИИ-API и не гонял трафик эмбеддингов наружу. Сервер оставляет за собой
 детерминированную логику: состояние, очереди задач, аренду/lease, валидацию
 недоверенного результата, git-коммиты, консистентность каталога навыков,
@@ -37,7 +37,7 @@ edit/graduate, desc-opt, generate выполняются на клиентах �
 | Редактирование навыка по кандидатам | `skill_edit_client` / `skill_edit` | клиент (v1) + **серверный fallback/graduate/jam** | `team/client/edit_worker.py`, `team/server/edit_jobs.py`, `pipeline/runner.py` |
 | Оптимизация description + trigger_probe | `desc_opt` | **сервер** | `skill/description_opt.py`, `skill/trigger_probe.py`, `agents/agent_tools.py` |
 | GenerateAgent (генерация навыков по запросу) | `generate` | **сервер** | `agents/generate_agent.py`, `team/server/generate_jobs.py` |
-| Embeddings (навыки, атомы, поиск, рекомендации) | — | **сервер** (остаётся; переводится на локальный Ollama на dev-ws-v-08) | `team/server/engine_factory.py`, `recommend/`, `pipeline/runner.py` (`embed` пул) |
+| Embeddings (навыки, атомы, поиск, рекомендации) | — | **сервер** (остаётся; переводится на локальный Ollama на прод-сервере) | `team/server/engine_factory.py`, `recommend/`, `pipeline/runner.py` (`embed` пул) |
 | Canary A/B, UX-скоринг | — | сервер (без LLM) | `canary.py`, `agents/agent_tools.py` |
 
 Вердикт по переносимости:
@@ -53,7 +53,7 @@ edit/graduate, desc-opt, generate выполняются на клиентах �
   read-roots (навыки/траектории) — передавать через bundle/API.
 - **Embeddings** — **не переносим на клиентов** (решение заказчика).
   Остаются на сервере, но переводятся на локальный embedding-сервис
-  (Ollama на dev-ws-v-08, `127.0.0.1:11434`) — см. этап 5. Внешний
+  (Ollama на прод-сервере, `127.0.0.1:11434`) — см. этап 5. Внешний
   LiteLLM-эмбеддинг отключается.
 - **Split** — уже на клиенте; серверный fallback отключается флагом
   (`split.server_fallback: false`).
@@ -310,14 +310,14 @@ description обновляется, коммит проходит.
 **Приёмка:** generate-запрос пользователя выполняется клиентом; на сервере
 нет LLM-вызова; результат виден в дашборде, права/слоты пина соблюдаются.
 
-### Этап 5. Embedding остаётся на сервере: локальный embedding-сервис на dev-ws-v-08 (Ollama)
+### Этап 5. Embedding остаётся на сервере: локальный embedding-сервис на прод-сервере (Ollama)
 
 **Решение:** embeddings НЕ переносим на клиентов. Сервер по-прежнему считает
 векторы атомов/навыков/запросов (atom_search, рекомендации, desc-opt decoys,
 SkillHub), но **перестаёт использовать для этого внешний LiteLLM**: на
-`dev-ws-v-08` поднимается локальный embedding-сервис.
+На прод-сервере поднимается локальный embedding-сервис.
 
-#### 5.1 Ресурсы dev-ws-v-08 (разведка 2026-12-21)
+#### 5.1 Ресурсы прод-сервера (разведка 2026-12-21)
 
 - **CPU:** 8 vCPU Intel Xeon E5-2699 v4 (AVX2), GPU нет; inference только CPU.
 - **RAM:** 11 GiB всего, доступно ~5.1 GiB (4.9 GiB занимает Pentaho Java; xskill ~0.3 GiB), swap 8 GiB.
@@ -344,7 +344,7 @@ dim 768, 100+ языков) — быстрая на CPU и качественн�
 медленным (~5–10 с/запрос, полная переиндексация ~2 ч) и был удалён.
 `bge-m3` — альтернатива по A/B при необходимости.
 
-#### 5.3 Установка без root (dev-ws-v-08)
+#### 5.3 Установка без root (прод-сервер)
 
 1. Скачать и распаковать user-level бинарник в `~/opt/ollama`:
    ```bash
@@ -395,7 +395,7 @@ dim 768, 100+ языков) — быстрая на CPU и качественн�
    `OLLAMA_MAX_LOADED_MODELS=1`; проверить, что Pentaho Java (4.9 GiB) не
    вызывает OOM; при необходимости — `Nice=5` / `CPUWeight=50` для user-юнита.
 
-#### 5.3.1 Статус выполнения на dev-ws-v-08 (2026-12-21)
+#### 5.3.1 Статус выполнения на прод-сервере (2026-12-21)
 
 - **Установлено (без sudo, user-level):** Ollama `v0.40.25` в
   `~/opt/ollama` (~2.6 GB), симлинк `~/bin/ollama`; юнит
@@ -420,7 +420,7 @@ dim 768, 100+ языков) — быстрая на CPU и качественн�
   `llm` для team server (`llm=off (clients-only)`). Бэкап конфига:
   `~/xskill-backups/config.yaml.pre-clients-only.bak`.
 - **Автозапуск после перезагрузки проверен:**
-  `loginctl show-user a-krasnov -p Linger` → `Linger=yes`;
+  `loginctl show-user <user> -p Linger` → `Linger=yes`;
   `xskill-server.service` — `enabled`/`active` (user-unit с linger);
   `ollama.service` — `enabled`/`active`; `nginx` — `enabled`/`active`;
   `systemd-analyze --user verify` — без ошибок; рестарт обоих сервисов
@@ -649,7 +649,7 @@ CREATE INDEX ix_ai_jobs_claim ON ai_jobs(type, state, created_at);
 3. **Этап 2** — edit v2 (graduate/батчи/jam) — ~2–3 дня.
 4. **Этап 3** — desc_opt/trigger_probe — ~1–2 дня.
 5. **Этап 4** — generate — ~1–2 дня.
-6. **Этап 5** — локальный embedding на dev-ws-v-08 (Ollama +
+6. **Этап 5** — локальный embedding на прод-сервере (Ollama +
    `embeddinggemma:300m-qat-q4_0`, пересчёт индексов, откат) — сделано 0.7.24.
 7. **Этап 6** — `ai_on_clients`/clients-only, документация, e2e — сделано 0.7.24.
 8. **Этап 4** — GenerateAgent на клиентов — сделано 0.7.25.

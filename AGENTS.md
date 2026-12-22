@@ -29,10 +29,9 @@ fast-forward'ем). Журнал отличий от апстрима — `FORK-
    (`src/xskill/dashboard/router.py`) автоматически — версия подтягивается
    из установленного пакета, править не нужно.
 2. **Wiki команды (Confluence, space Mobile):**
-   «Клиент» (<http://wiki.compulink.local:8090/pages/viewpage.action?pageId=62697122>)
-   — пошаговая настройка; «Библиотека скилов»
-   (<http://wiki.compulink.local:8090/pages/viewpage.action?pageId=62696762>)
-   — разделы установки и подключения.
+   «Клиент» (pageId=62697122) — пошаговая настройка; «Библиотека скилов»
+   (pageId=62696762) — разделы установки и подключения. Адрес wiki внутренний
+   (у мейнтейнера; в репозитории не указывается из соображений безопасности).
 3. **README.md** — секция «Форк: client-side all-AI» (и подсекция MCP),
    если изменение меняет состав стадий/архитектуру или способ установки.
 4. **FORK-CHANGELOG.md** — запись об изменении (вместе с пунктами выше).
@@ -60,7 +59,8 @@ PYTHONPATH=src python -m pytest \
   при установке из git); кэш wheel на сервере (`~/.xskill/whls`) ключуется
   по версии — старый wheel удалять. Выкладка сервера/клиентов — по
   инструкции команды (wiki «Библиотека скилов», раздел выкладки).
-* Продакшн-сервер: `dev-ws-v-08` (systemd user `xskill-server.service`,
-  nginx-префикс `/xskill`); клиентский демон — `xskill-connect.service`.
+* Продакшн-сервер: внутренний hostname в репозитории не указывается; systemd
+  user `xskill-server.service`, nginx-префикс `/xskill`; клиентский демон —
+  `xskill-connect.service`.
 * `openspec/` — исторический архив spec-driven-предложений апстрима (все
   чейнджи реализованы); не активный workflow — планирование в `docs/dev-plan/`.

@@ -67,7 +67,7 @@ MCP — **реально и относительно недорого**: пот�
 ```jsonc
 "xskill": {
   "type": "local",
-  "command": ["/home/a-krasnov/venvs/xskill/bin/python", "-m", "xskill", "mcp", "--stdio"],
+  "command": ["~/venvs/xskill/bin/python", "-m", "xskill", "mcp", "--stdio"],
   "disabled": false,
   "timeout": { "startup": 15000 }
 }
