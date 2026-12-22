@@ -1032,6 +1032,168 @@ async def team_skill_bundle(
     )
 
 
+# ── /skill/{name}/document — текст SKILL.md для read-only клиентов ──────
+# Отличается от /bundle (git bundle / zip): отдаёт готовый текст с
+# метаданными и списком файлов — для MCP-адаптера и прочих агентов.
+_SKILL_DOCUMENT_MAX_BYTES = 128 * 1024
+_SKILL_DOCUMENT_MAX_FILES = 100
+# Каталоги, не попадающие в список файлов (как в исключениях аплоада).
+_SKILL_DOCUMENT_SKIP_DIRS = frozenset({
+    ".git", ".canary", ".description_optimization", "__pycache__",
+})
+
+
+def _valid_document_name(name: str) -> bool:
+    """Имя навыка из path-параметра: один безопасный сегмент (без traversal)."""
+    text = str(name or "").strip()
+    if not text or text in {".", ".."} or "\x00" in text:
+        return False
+    return "/" not in text and "\\" not in text
+
+
+def _skill_document_files(skill_dir: Path, *, limit: int) -> list[str]:
+    """Относительные пути файлов навыка (скрытые файлы и skip-каталоги мимо)."""
+    files: list[str] = []
+    try:
+        entries = sorted(skill_dir.rglob("*"), key=lambda p: p.as_posix())
+    except OSError:
+        return files
+    for path in entries:
+        if len(files) >= limit:
+            break
+        try:
+            rel = path.relative_to(skill_dir)
+        except ValueError:
+            continue
+        parts = rel.parts
+        if not parts:
+            continue
+        if any(
+            part in _SKILL_DOCUMENT_SKIP_DIRS or part.startswith(".")
+            for part in parts
+        ):
+            continue
+        if path.is_file():
+            files.append(rel.as_posix())
+    return files
+
+
+def _team_skill_document(name: str, client_id: str) -> dict:
+    """Резолв навыка (repo / repo@search-id / SkillHub) + чтение SKILL.md.
+
+    Для repo читается текущее рабочее дерево — та же семантика, что у
+    /bundle для точного имени репозитория; ``served_from`` это помечает.
+    """
+    from xskill.skill.frontmatter import parse as fm_parse
+
+    if _ctx.skill_dir is None:
+        raise HTTPException(status_code=503, detail="team context not initialized")
+    skill_root = Path(_ctx.skill_dir).resolve()
+
+    source = "repo"
+    content_sha: str | None = None
+    side: str | None = None
+
+    if _is_repo_search_id(name):
+        catalog = manifest_catalog_snapshot(_ctx.skill_dir)
+        skill = catalog.search_by_id.get(name)
+        if skill is None:
+            raise HTTPException(status_code=404, detail=f"skill not found: {name}")
+        repo_dir = skill_root / skill.name
+        refs = catalog.refs.get(skill.name) or (None, None)
+        content_sha, side = refs[0], "main"
+    else:
+        repo_dir = skill_root / name
+        try:
+            repo_dir.resolve().relative_to(skill_root)
+        except (ValueError, OSError):
+            raise HTTPException(
+                status_code=404, detail=f"skill not found: {name}",
+            ) from None
+        if (repo_dir / "SKILL.md").is_file():
+            content_sha = main_sha(repo_dir)
+            side = "main"
+        else:
+            hub = _ctx.skillhub
+            hub_entry = hub.entry(name) if hub is not None else None
+            if hub_entry is None:
+                raise HTTPException(
+                    status_code=404, detail=f"skill not found: {name}",
+                )
+            hub_dir = Path(hub_entry["path"])
+            hub_root = Path(hub.dir).resolve() if getattr(hub, "dir", None) else None
+            try:
+                resolved = hub_dir.resolve()
+                if hub_root is not None:
+                    resolved.relative_to(hub_root)
+            except (ValueError, OSError):
+                raise HTTPException(
+                    status_code=404, detail=f"skill not found: {name}",
+                ) from None
+            if not (resolved / "SKILL.md").is_file():
+                raise HTTPException(
+                    status_code=404, detail=f"skill not found: {name}",
+                )
+            repo_dir = resolved
+            source = "skillhub"
+            content_sha = hub_entry.get("content_sha")
+            side = "main"
+
+    skill_md = repo_dir / "SKILL.md"
+    if not skill_md.is_file():
+        raise HTTPException(status_code=404, detail=f"skill not found: {name}")
+    try:
+        raw = skill_md.read_bytes()
+    except OSError:
+        raise HTTPException(
+            status_code=500, detail="skill document unreadable",
+        ) from None
+    truncated = len(raw) > _SKILL_DOCUMENT_MAX_BYTES
+    head = raw[:_SKILL_DOCUMENT_MAX_BYTES] if truncated else raw
+    content = head.decode("utf-8", errors="replace")
+    frontmatter, _body = fm_parse(content)
+    return {
+        "name": repo_dir.name if source == "repo" else name,
+        "requested": name,
+        "display_name": str(frontmatter.get("name") or repo_dir.name),
+        "description": str(frontmatter.get("description") or ""),
+        "source": source,
+        "content_sha": content_sha,
+        "side": side,
+        "served_from": "working_tree",
+        "content": content,
+        "files": _skill_document_files(
+            repo_dir, limit=_SKILL_DOCUMENT_MAX_FILES,
+        ),
+        "bytes_total": len(raw),
+        "truncated": truncated,
+    }
+
+
+@router.get("/skill/{name}/document")
+async def team_skill_document(
+    name: str,
+    x_xskill_token: str | None = Header(default=None),
+    x_xskill_client: str | None = Header(default=None),
+) -> dict:
+    """Текст SKILL.md навыка (read-only; auth как у остальных team-эндпоинтов).
+
+    Размер ограничен ``_SKILL_DOCUMENT_MAX_BYTES`` (флаг ``truncated``);
+    содержимое в логи не пишется — только имя/источник/размер.
+    """
+    client_id = _auth(x_xskill_token, x_xskill_client)
+    if not _valid_document_name(name):
+        raise HTTPException(status_code=400, detail="invalid skill name")
+    payload = await run_in_threadpool(_team_skill_document, name, client_id)
+    logger.info(
+        "skill document served: client=%s skill_hash=%s source=%s bytes=%s truncated=%s",
+        client_id,
+        hashlib.sha256(name.encode("utf-8")).hexdigest()[:12],
+        payload["source"], payload["bytes_total"], payload["truncated"],
+    )
+    return payload
+
+
 def _repo_search_archive(
     search_id: str, client_id: str, exact_repo: bool,
 ) -> tuple[bytes, str, str] | None:

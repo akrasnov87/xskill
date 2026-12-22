@@ -833,6 +833,20 @@ def cmd_status(args) -> int:
     return 0
 
 
+def cmd_mcp(args) -> int:
+    """`xskill mcp --stdio` — MCP-сервер (JSON-RPC 2.0 поверх stdio).
+
+    Транспорт-специфика: stdout зарезервирован под JSON-RPC-потоки, все логи
+    уходят в stderr (настраивает ``xskill.mcp.server.run_stdio``). Для OpenCode
+    в конфиге сервера указывайте ``"protocol": "legacy"`` — клиент не будет
+    слать зонд ``server/discover`` ревизии 2026-07-28, который этот сервер
+    сознательно не поддерживает.
+    """
+    from xskill.mcp.server import run_stdio
+
+    return run_stdio(debug=args.debug, quiet=args.quiet)
+
+
 def cmd_stats(args) -> int:
     """token/成本统计。直接读 registry(~/.xskill/registry.db)。
 
@@ -3470,6 +3484,15 @@ def build_parser() -> argparse.ArgumentParser:
         help='Напечатать ссылку входа без пароля: клик открывает дашборд сервера от вашего имени',
     )
 
+    p_mcp = sub.add_parser(
+        "mcp",
+        help='MCP-сервер (stdio) для OpenCode и других агентов: навыки и коллективная память команды как инструменты',
+    )
+    p_mcp.add_argument(
+        "--stdio", action="store_true",
+        help='транспорт stdio: JSON-RPC 2.0, по одному сообщению на строку (единственный поддерживаемый)',
+    )
+
     p_stats = sub.add_parser(
         "stats", help="Show token usage & estimated cost (Issue #43)",
     )
@@ -3603,6 +3626,12 @@ def main() -> int:
         return cmd_update(args)
     if args.command == "dashboard":
         return cmd_dashboard(args)
+
+    # MCP-сервер — тонкий клиентский режим: не требует config.yaml / llm.api_key.
+    if args.command == "mcp":
+        if not getattr(args, "stdio", False):
+            parser.error("для mcp требуется флаг --stdio")
+        return cmd_mcp(args)
 
     # skillhub 搜索/下载/上传是瘦客户端侧（走 team server），不碰 config.yaml。
     if args.command == "search":

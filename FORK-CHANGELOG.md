@@ -633,6 +633,58 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-22 — MCP-сервер `xskill mcp --stdio` + серверный endpoint чтения текста навыка (0.7.30)
+
+- Новый пакет `src/xskill/mcp/` — минимальный MCP-сервер (stdio, JSON-RPC 2.0,
+  **ноль новых зависимостей** — свой транспорт, чтобы не ломать автообновление
+  клиентов через прокси):
+  - `server.py` — newline-delimited JSON-RPC; handshake `initialize` (ревизии
+    ≤2025-11-25, legacy), `tools/list`, `tools/call`, `ping`, пустые ветки
+    resources/prompts; `server/discover` ревизии 2026-07-28 сознательно не
+    поддерживается (-32601 → OpenCode откатывается на legacy; в конфиге
+    сервера рекомендуется `"protocol": "legacy"`). stdout — только JSON-RPC,
+    все логи в stderr.
+  - `tools.py` — 10 read-only инструментов: `status`, `search_skills`,
+    `skill_read`, `traj_search`, `traj_cards`, `traj_read`, `atom_search`,
+    `atom_read`, `stats`, `dashboard_link`. Валидация/clamp аргументов, лимиты
+    вывода (60K символов с пометкой обрезки), ошибки — текстом ToolError без
+    traceback и секретов; учтён `allow_read_others=false` (чужие траектории не
+    обходятся, 403 транслируется в понятную ошибку).
+  - `backend.py` — источники данных: `TeamAccess` (учётка из
+    `~/.xskill/team_client.json`, перечитывается при изменении файла —
+    reconnect/смена сервера без рестарта MCP; httpx `trust_env=False`,
+    заголовки `X-Xskill-*` как у CLI), локальный резолв навыков
+    (`~/.xskill/skill`, `downloaded_skills`, `search_skills`, `client_skill`;
+    по имени каталога / `repo@sha256` / display_name из frontmatter), локальный
+    поиск навыков (семантика демона → BM25-fallback через `cli._local_bm25_hits`),
+    локальные траектории/атомы (`traj_browse`/`traj_read`/`traj_search`).
+- `cli.py`: сабкоманда `mcp --stdio` (`cmd_mcp`) — тонкий клиентский режим,
+  не требует `config.yaml`/`llm.api_key`.
+- `team/server/api.py`: новый endpoint `GET /api/v1/team/skill/{name}/document`
+  — текст SKILL.md с метаданными и списком файлов (в отличие от `/bundle`
+  git-bundle/zip — готовый текст для агентов). Принимает имя repo,
+  `repo@search-id`, SkillHub-id; auth как у остальных team-эндпоинтов;
+  защита от path traversal (валидация имени + `resolve().relative_to` корня),
+  лимит 128 KiB с флагом `truncated`, содержимое в логи не пишется.
+- Тесты: `tests/test_mcp_server.py` (framing, handshake, неизвестные методы,
+  subprocess-тест чистоты stdout), `tests/test_mcp_tools.py` (все обработчики
+  с замоканным бэкендом + локальный резолв, 30+ кейсов),
+  `tests/test_team_skill_document.py` (endpoint: auth, резолв по имени/id,
+  404, truncation, traversal) — 55 passed.
+- Конфигурация рабочего окружения (вне репозитория, зафиксирована здесь для
+  воспроизводимости): `~/.config/opencode/opencode.jsonc` — MCP-сервер
+  `xskill` (`type: local`, `protocol: "legacy"`, timeout startup 30s) +
+  `permissions` c правилом `skill * → deny` и точечными `allow` ядра
+  (`xskill-helper`, `tfs`, `passbolt`, `skr-db-operations`,
+  `android-emulator-ui-testing`, `xskill-registry-db-first`): реклама навыков
+  в промпте сжата с ~82 до 6 (~15k токенов/шаг → ~1k), остальные доступны
+  агенту он-деманд через `tools.xskill.*`. `~/.config/opencode/AGENTS.md` —
+  раздел «xskill MCP» с инструкцией пользования.
+- Статус: **наш патч, кандидат в апстрим** (этап 1 read-only из
+  `docs/dev-plan/mcp-integration-roadmap.md`; write-инструменты — этап 2).
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
