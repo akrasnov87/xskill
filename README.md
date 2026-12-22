@@ -73,7 +73,7 @@ Claude Code на ноутбуке, Codex на сервере, Cursor в IDE. xsk
 
 * * *
 
-## ⚙️ Форк: client-side all-AI (ветка `feat/client-side-split`)
+## ⚙️ Форк: client-side all-AI (main)
 
 В нашем форке тяжёлые LLM-стадии вынесены на клиентов команды, а сервер
 работает координатором и **не хранит LLM-ключей**:
@@ -182,9 +182,34 @@ curl -s http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json'
 план и дизайн: [`docs/dev-plan/client-side-all-ai-design.md`](docs/dev-plan/client-side-all-ai-design.md),
 журнал изменений: [`FORK-CHANGELOG.md`](FORK-CHANGELOG.md).
 
+### MCP-сервер и избирательные навыки для OpenCode (0.7.30+)
+
+`xskill mcp --stdio` — локальный MCP-сервер (stdio, JSON-RPC 2.0, без новых
+зависимостей), который даёт агенту навыки библиотеки и коллективную память
+команды как инструменты: `search_skills` / `skill_read`, `traj_search` /
+`traj_cards` / `traj_read`, `atom_search` / `atom_read`, `status` / `stats` /
+`dashboard_link` — всё строго на чтение. Подключение в OpenCode — запись
+`xskill` в `mcp.servers` с `"protocol": "legacy"`; вместе с `permissions`
+(`skill * → deny` + `allow` для ядра навыков) это убирает из промпта рекламу
+всей библиотеки (~15k токенов на каждый шаг) при том, что все навыки
+остаются доступны агенту он-деманд. Инструкция агента — раздел «xskill MCP»
+в `AGENTS.md`.
+
+Серверная часть дополнена endpoint'ом чтения текста навыка
+(`/api/v1/team/skill/{name}/document`). Пошаговая установка клиента
+(Linux/Windows), wheel-скачивание из раздела дашборда **«Загрузка»** (0.7.31)
+и готовые шаблоны `opencode.jsonc` / `AGENTS.md` — на wiki-страницах команды
+«Библиотека скилов» и «Клиент» (приложение А).
+
 * * *
 
 ## 🚀 Начало работы
+
+> **Примечание для форка:** `pip install xskill` с PyPI — оригинальная версия
+> без патчей форка (поддержка OpenCode v2, русский CLI/дашборд, client-side
+> all-AI, MCP-сервер). Команде устанавливайте пакет из ветки **main** форка
+> либо wheel'ом с текущего сервера — раздел дашборда **«Загрузка»** (см.
+> «Форк: client-side all-AI» ниже и [`FORK-CHANGELOG.md`](FORK-CHANGELOG.md)).
 
 ### Путь A — один пользователь, локально
 
@@ -245,7 +270,7 @@ xskill connect <host:port> --token <token> --name <user-id>
 
 По умолчанию загружается всё. Чтобы грузить только отдельные проекты: `xskill privacy mode allowlist`, затем `xskill privacy allow` в каждом проекте; `xskill privacy status` показывает решение по каждому проекту. Администратор сервера может потребовать allowlist для всех через `team.server.privacy_mode: allowlist` (клиентам этой версии или новее).
 
-После успешного connect наберите `/xskill-helper` в Claude Code, Codex, Cursor или другом обнаруженном агенте — увидите команды generate, search и обновления. Если у вас ещё нет адреса и токена —воспользуйтесь командой выше как примером и запросите данные у администратора своего сервера. Не подключайтесь к публичным внешним инстансам.
+После успешного connect наберите `/xskill-helper` в Claude Code, Codex, OpenCode, Cursor или другом обнаруженном агенте — увидите команды generate, search и обновления. Если у вас ещё нет адреса и токена —воспользуйтесь командой выше как примером и запросите данные у администратора своего сервера. Не подключайтесь к публичным внешним инстансам.
 
 - **Тихо дистиллировать лучших** — решение одного человека автоматически доходит до всей команды.
 - **Любой workflow подключается** — Codex, Claude Code, Cursor IDE; все присоединяются к одной библиотеке, синхронизированной между инструментами.
@@ -287,7 +312,7 @@ xskill status                                 # состояние демона 
 xskill stop / xskill start                    # остановить / перезапустить (после первого connect)
 ```
 
-На **macOS / Linux** нативная персистентность (launchd / systemd --user) ещё в работе; пока запускайте foreground-форму `xskill connect --foreground` под своим init-системой.
+На **Linux** `xskill start` устанавливает connect фоновой службой (systemd --user: автозапуск, самовосстановление после сбоев; для WSL требуется `[boot] systemd=true` в `/etc/wsl.conf`). На **macOS** launchd-бэкенд в разработке — пока используйте foreground-форму `xskill connect --foreground`.
 
 #### Поиск и обмен навыками по требованию (SkillHub)
 
@@ -332,7 +357,7 @@ xskill поставляется с встроенным native-ядром (аг�
 | ----- | ------ | ----------------- | ------------- |
 | **Claude Code** | ✅ проверено | `~/.claude/projects/` | symlink → `~/.claude/skills/<name>/` |
 | **Codex CLI** | ✅ проверено | `~/.codex/sessions/` | symlink → `~/.agents/skills/<name>/` |
-| **OpenCode** | ✅ проверено | SQLite `~/.local/share/opencode/opencode.db` | symlink → `~/.agents/skills/<name>/` |
+| **OpenCode** | ✅ проверено | SQLite `~/.local/share/opencode/opencode.db` (форк: схемы v1+v2) | symlink → `~/.agents/skills/<name>/` |
 | **OpenClaw** | 🟡 реализовано | `~/.openclaw/agents/` | copy → `~/.agents/skills/<name>/` |
 | **Cursor** | 🟡 реализовано | `~/.cursor/projects/*/agent-transcripts/` | symlink → `~/.cursor/skills/<name>/` |
 | **Trae** | 🟡 реализовано | IDE `state.vscdb` / CLI `trajectory_*.json` | symlink → `~/.trae-cn/skills/`, `~/.trae/skills/` |
@@ -354,13 +379,16 @@ xskill поставляется с встроенным native-ядром (аг�
 ## 🗺 Дорожная карта
 
 - Больше адаптеров агентов — Goose, OpenHands, Aider
-- Нативный MCP-серверный интерфейс (навыки как инструменты)
-- Web UI для просмотра библиотеки и статистики canary
+- ~~Нативный MCP-серверный интерфейс (навыки как инструменты)~~ — ✅ в форке с 0.7.30: `xskill mcp --stdio`, 10 read-only инструментов (навыки, траектории/атомы, статусы)
+- ~~Web UI для просмотра библиотеки и статистики canary~~ — ✅ дашборд; в форке добавлен раздел «Загрузка» (установка клиента, 0.7.31)
 - Маркетплейс навыков — импорт/экспорт переносимых бандлов
 - Мульти tenant-библиотеки (отдельный `skill_dir` на команду)
 
 ## 📰 Новости
 
+- **2026-12-22** Форк `v0.7.31`: раздел дашборда «Загрузка» — пошаговая установка клиента (Linux/Windows, client.yaml, приватность, синхронизация с OpenCode) и скачивание wheel текущей версии сервера прямо со страницы.
+- **2026-12-22** Форк `v0.7.30`: MCP-сервер `xskill mcp --stdio` (навыки и коллективная память команды как инструменты OpenCode, protocol legacy) + серверный endpoint чтения текста навыка `/api/v1/team/skill/{name}/document`.
+- **2026-12-18…21** Форк `v0.7.19–0.7.28`: client-side all-AI (split/edit/cluster/generate на клиентах, сервер без LLM-ключей), поддержка схемы БД OpenCode v2, русский CLI/дашборд, окно активности ИИ-воркеров (`active_window`).
 - **2026-08-27** `v0.7.0`: Generate читает траектории через traj_search, traj_cards, atom_search и read_traj, умеет инкрементально пополнять wiki; `xskill init` может пропустить подключение к команде и не рвёт существующее соединение клиента.
 - **2026-08-17** `v0.6.32a1`: Свежайшие траектории сплитятся и кластеризуются первыми; админы могут на лету менять места в пулах и веса LLM; generate, ждущий слот LLM, всегда проходит первым; импортированные навыки, уже готовые к SkillEdit, занимают место редактирования раньше дистиллированных.
 - **2026-08-14** `v0.6.31`: `xskill rebuild --force` больше не падает на непустом `.git/objects`; полный rebuild сохраняет навыки, внесённые через `xskill import`, и очищает только дистиллированные.
