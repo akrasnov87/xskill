@@ -62,3 +62,5 @@ PYTHONPATH=src python -m pytest \
   инструкции команды (wiki «Библиотека скилов», раздел выкладки).
 * Продакшн-сервер: `dev-ws-v-08` (systemd user `xskill-server.service`,
   nginx-префикс `/xskill`); клиентский демон — `xskill-connect.service`.
+* `openspec/` — исторический архив spec-driven-предложений апстрима (все
+  чейнджи реализованы); не активный workflow — планирование в `docs/dev-plan/`.
