@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import subprocess
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -268,6 +269,61 @@ def test_users_status_online_by_last_seen(tmp_path):
     assert st["online"] == 1
     assert by["alice"]["trajs"] == 1 and by["alice"]["atoms"] == 3
     assert by["alice"]["harness"][0]["harness"] == "claude_code"
+
+
+def test_users_status_online_by_heartbeat(tmp_path):
+    """Присутствие = хартбит, а не last_seen: остановленный клиент с устаревшим
+    хартбитом — офлайн, даже если last_seen свежий (баг «в сети» у выключенного
+    клиента); свежий хартбит — онлайн; строки хартбита нет — fallback last_seen."""
+    db = tmp_path / "r.db"
+    _seed_traj(tmp_path, db)
+    cdb = tmp_path / "team_clients.db"
+    conn = sqlite3.connect(str(cdb))
+    conn.execute("CREATE TABLE clients (client_id TEXT PRIMARY KEY,"
+                 " label TEXT DEFAULT '', hostname TEXT DEFAULT '',"
+                 " user_name TEXT, joined_at TEXT, last_seen TEXT)")
+    now_dt = datetime.now(timezone.utc)
+    fmt = lambda dt: dt.strftime("%Y-%m-%d %H:%M:%S")
+    # alice: хартбит 30 с назад (онлайн), last_seen 30 мин назад (irrelevant)
+    conn.execute("INSERT INTO clients VALUES(?,?,?,?,?,?)",
+                 ("c-hb", "alice", "h", "alice", "2026-07-01 00:00:00",
+                  fmt(now_dt - timedelta(minutes=30))))
+    # bob: хартбит 200 с назад (> 90 — офлайн), last_seen СВЕЖИЙ (старый баг
+    # показывал его онлайн по last_seen)
+    conn.execute("INSERT INTO clients VALUES(?,?,?,?,?,?)",
+                 ("c-stale", "bob", "h", "bob", "2026-07-01 00:00:00",
+                  fmt(now_dt)))
+    # carol: строки хартбита нет → fallback по свежему last_seen
+    conn.execute("INSERT INTO clients VALUES(?,?,?,?,?,?)",
+                 ("c-none", "carol", "h", "carol", "2026-07-01 00:00:00",
+                  fmt(now_dt)))
+    conn.commit()
+    conn.close()
+    adb = tmp_path / "client_activity.db"
+    conn = sqlite3.connect(str(adb))
+    conn.execute("CREATE TABLE client_activity ("
+                 " client_id TEXT PRIMARY KEY,"
+                 " payload_json TEXT NOT NULL,"
+                 " updated_at REAL NOT NULL)")
+    now_s = time.time()
+    conn.execute("INSERT INTO client_activity VALUES(?,?,?)",
+                 ("c-hb", "{}", now_s - 30))
+    conn.execute("INSERT INTO client_activity VALUES(?,?,?)",
+                 ("c-stale", "{}", now_s - 200))
+    conn.commit()
+    conn.close()
+    st = users_status(db)
+    by = {u["user"]: u for u in st["users"]}
+    assert by["alice"]["online"] is True
+    assert by["alice"]["heartbeat_age_s"] is not None
+    assert by["alice"]["heartbeat_age_s"] <= 40
+    assert by["bob"]["online"] is False        # хартбит устарел — офлайн
+    assert by["bob"]["heartbeat_age_s"] >= 150
+    assert by["carol"]["online"] is True       # fallback: last_seen свежий
+    assert by["carol"]["heartbeat_age_s"] is None
+    assert st["online"] == 2
+    # колонка «последняя активность» берёт хартбит, когда он есть
+    assert by["alice"]["last_activity"] != by["alice"]["last_seen"]
 
 
 def test_users_status_no_clients_db(tmp_path):

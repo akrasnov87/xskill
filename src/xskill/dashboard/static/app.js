@@ -1175,10 +1175,12 @@ async function loadUsersStatus() {
       : topM ? `${esc(topM.model)} <span class="text-slate-400">${topM.pct}%</span>` : '<span class="text-slate-300 dark:text-slate-400">—</span>';
     return `<tr data-uid="${esc(u.user)}" class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
       <td class="py-2.5"><span class="flex items-center gap-2">${avatar(u.user)}<b>${esc(u.user)}</b></span></td>
-      <td>${u.online
+      <td title="${u.heartbeat_age_s != null
+        ? `Хартбит занятости: ${u.heartbeat_age_s} с назад`
+        : 'Клиент не репортит хартбит (старая версия) — статус по последнему sync'}">${u.online
         ? '<span class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-300 font-medium text-xs"><span class="w-2 h-2 rounded-full bg-emerald-500"></span>в сети</span>'
         : '<span class="inline-flex items-center gap-1.5 text-slate-400 text-xs"><span class="w-2 h-2 rounded-full bg-slate-300"></span>не в сети</span>'}</td>
-      <td class="text-slate-500 dark:text-slate-400 text-xs">${fdate(u.last_seen)}</td>
+      <td class="text-slate-500 dark:text-slate-400 text-xs">${fdate(u.last_activity || u.last_seen)}</td>
       <td class="text-xs">${u.client_version
         ? `${esc(u.client_version)}${u.version_stale ? ' <span class="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300 text-[10px]">отстаёт</span>' : ''}`
         : '<span class="text-slate-300 dark:text-slate-400">не сообщалась</span>'}</td>

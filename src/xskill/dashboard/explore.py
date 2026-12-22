@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -298,11 +299,17 @@ def pipeline_progress(db_path: Optional[Path],
 
 def users_status(db_path: Optional[Path], *,
                  online_window_s: int = 600) -> dict:
-    """用户连接状态看板（图⑧，P1 读侧）。
+    """Статус-панель подключений пользователей (макет ⑧, P1 read-side).
 
-    在线 = team_clients.db 的 last_seen 距今 ≤ online_window_s（约 2 个同步
-    周期）。team_clients.db 不存在（非 team server 部署）→ 无连接状态可言，
-    users 为空列表 + reason 显式说明。版本列 P2 版本上报后才渲染。
+    Онлайн = свежесть хартбита активности (client_activity.db, ActivityReporter
+    шлёт раз в ~10 с; порог офлайна CLIENT_ACTIVITY_OFFLINE_AFTER — тот же, что
+    на «Конвейере»). Fallback для клиентов без строки хартбита (версии старше
+    0.7.33 / репортёр выключен): last_seen из team_clients.db в пределах
+    online_window_s (~2 sync-цикла) — last_seen обновляется редко и остаётся
+    «свежим» ещё до online_window_s после остановки клиента, поэтому основным
+    источником присутствия не является (баг: остановленный клиент показывался
+    «в сети»). team_clients.db не существует (не team server) → пустой список +
+    reason с ясным объяснением. Версия рендерится после P2-репорта версий.
     """
     from xskill.config import get_registry_db_path
     db_dir = Path(db_path).parent if db_path else get_registry_db_path().parent
@@ -357,7 +364,25 @@ def users_status(db_path: Optional[Path], *,
     for r in mrows:
         models.setdefault(r["label"], []).append(
             {"model": r["model"] or "unknown", "n": r["n"]})
+    # Присутствие (онлайн): источник правды — хартбит активности
+    # (client_activity.db, ActivityReporter шлёт раз в ~10 с; порог офлайна —
+    # общий с «Конвейером»). last_seen обновляется редко (по sync-итогам) и
+    # «теплеет» после штатной остановки — он только fallback для клиентов без
+    # строки хартбита (старые версии / репортёр выключен).
+    activity_db = db_dir / "client_activity.db"
+    heartbeats: dict[str, float] = {}
+    if activity_db.is_file():
+        aconn = connect_with_lock(sqlite3.connect, str(activity_db))
+        try:
+            for r in aconn.execute(
+                    "SELECT client_id, updated_at FROM client_activity"):
+                heartbeats[str(r[0])] = float(r[1] or 0.0)
+        finally:
+            aconn.close()
+    from xskill.dashboard.pipeline_live import CLIENT_ACTIVITY_OFFLINE_AFTER
+
     now = datetime.now(timezone.utc)
+    now_ts = time.time()
     users = []
     online = 0
     for c in crows:
@@ -368,8 +393,13 @@ def users_status(db_path: Optional[Path], *,
         hs = next((harness[k] for k in keys if k in harness), [])
         ms = next((models[k] for k in keys if k in models), [])
         last_seen = c["last_seen"] or ""
+        hb = heartbeats.get(c["client_id"] or "")
         is_online = False
-        if last_seen:
+        if hb is not None:
+            # Есть хартбит — источник правды; last_seen игнорируется
+            is_online = (now_ts - hb) <= CLIENT_ACTIVITY_OFFLINE_AFTER
+        elif last_seen:
+            # Fallback: клиент без хартбита — окно last_seen
             try:
                 seen = datetime.fromisoformat(last_seen.replace(" ", "T"))
                 if seen.tzinfo is None:
@@ -386,6 +416,12 @@ def users_status(db_path: Optional[Path], *,
             "user": c["user_name"] or c["client_id"],
             "online": is_online,
             "last_seen": last_seen,
+            # Хартбит-возраст (None = строки хартбита нет → fallback по last_seen)
+            # и «последняя активность» для колонки таблицы (хартбит точнее last_seen)
+            "heartbeat_age_s": round(now_ts - hb) if hb is not None else None,
+            "last_activity": (datetime.fromtimestamp(hb, timezone.utc)
+                              .strftime("%Y-%m-%dT%H:%M:%S")
+                              if hb is not None else "") or last_seen,
             # Колонка версий (P2-2.10): пусто = не сообщалось (старый client); ниже версии server — помечаем «отстаёт»
             "client_version": cver,
             "version_stale": bool(cver) and _version_lt(cver, _server_version()),
