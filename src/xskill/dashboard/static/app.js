@@ -1242,6 +1242,8 @@ async function loadCanary() {
 // 数据：pipeline/live（agent-worker 状态文件只读整形，~5s 粒度），3s 轮询；
 // 点选席位/任务后 pipeline/log 轮询日志尾巴。禁止 fallback：状态文件缺失、
 // 日志不存在、席位已腾空一律显式空态，绝不编造。
+// Клиентские задачи (ai_on_clients) показываются в основных лентах колонок
+// с атрибутикой клиента; их drawer показывает атрибуты без журнала (он на клиенте).
 const PM_POOLS = [
   { key: 'split', title: 'Split', subtitle: 'Траектории', weight: true, batch: false },
   { key: 'cluster', title: 'Cluster', subtitle: 'партии атомов', weight: true, batch: true },
@@ -1377,149 +1379,191 @@ function pmTaskCard(task, poolKey, selKey) {
   </div>`;
 }
 
-function pmClientEditLane(d) {
-  // Клиентские edit-jobs внутри колонки SkillEditAgent: у задачи есть
-  // владелец (owner-first) и состояние; слоты серверных воркеров они не занимают.
-  const ej = (d && d.client_edit_jobs) || null;
-  if (!ej) return '';
-  const active = ej.active || [];
-  const leased = active.filter(j => j.state === 'leased');
-  const pending = active.filter(j => j.state === 'pending');
-  const recent = ej.recent || [];
-  const completed = recent.filter(j => j.state === 'completed');
-  const failed = recent.filter(j => j.state === 'failed');
-  const byClient = ej.by_client_completed || {};
-  const bc = Object.keys(byClient).length
-    ? Object.entries(byClient).map(([n, c]) => `${esc(n)}: ${c}`).join(' · ')
-    : '—';
-  const stateRu = { pending: 'ждёт клиента', leased: 'в работе', completed: 'готово', failed: 'ошибка', expired: 'истёк', stale: 'устарел' };
-  const card = j => {
-    const badge = j.state === 'leased' ? 'pm-badge pm-badge-run' : 'pm-badge';
-    return `<div class="pm-card">
-      <div class="nm font-mono">${esc(j.skill_name || '—')}</div>
-      <div class="inf"><span class="${badge}">${esc(stateRu[j.state] || j.state || '')}</span>${j.owner ? ` · владелец <b>${esc(j.owner)}</b>` : ''}${j.client ? ` · клиент <b>${esc(j.client)}</b>` : ''}</div>
-      <div class="inf">${j.attempts ? `попытка ${esc(j.attempts)}` : ''}${j.error ? ` · ${esc(j.error)}` : ''}${j.attempts || j.error ? '' : (j.updated_at != null ? '' : '')}</div>
-    </div>`;
-  };
-  const MAX_PENDING = 8;
-  const laneCards = [
-    ...leased.map(card),
-    ...pending.slice(0, MAX_PENDING).map(card),
-  ];
-  const more = pending.length > MAX_PENDING
-    ? `<div class="text-[10.5px] text-slate-400">… и ещё ${pending.length - MAX_PENDING} ждут клиента</div>`
-    : '';
-  const foot = failed.length
-    ? `Ошибок ${failed.length} · Завершили: ${bc}`
-    : `Завершили: ${bc}`;
-  return `<div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-    <div class="flex items-baseline justify-between gap-2">
-      <div class="text-[10.5px] text-slate-400 font-medium">На клиентах: в работе ${leased.length} · ждут ${pending.length}${completed.length ? ' · готово ' + completed.length : ''}</div>
-      <div class="text-[10.5px] text-slate-400">${foot}</div>
-    </div>
-    <div class="pm-lane">${laneCards.join('') || '<div class="text-[11px] text-slate-400">—</div>'}</div>
-    ${more}
-  </div>`;
+// ═════════ Клиентские задачи в основных лентах (ai_on_clients) ═════════
+// Серверные пулы могут быть пусты by design — реальная работа идёт на
+// клиентах. Задачи клиентов рендерятся в основных лентах «В работе» /
+// «в очереди» с атрибутикой клиента; клик по карточке открывает нижний
+// drawer (выбор ключуется job_id, а не индексом слота — индексы плывут при
+// завершении задач). Журналов клиентских задач на сервере нет (хартбит несёт
+// только счётчики и id) — drawer показывает атрибуты и явную заметку,
+// никаких fallback'ов. Источники: client_edit_jobs / client_cluster_jobs
+// (серверные очереди edit_jobs.db / cluster_jobs.db) и client_activity
+// (статус-хартбиты ActivityReporter — для split).
+const PM_CLIENT_STATE_RU = { pending: 'ждёт клиента', leased: 'в работе', completed: 'готово', failed: 'ошибка', expired: 'истёк', stale: 'устарел' };
+const PM_CLIENT_MAX_PENDING = 8;
+
+function pmClientSel(attr) {
+  return pmSelected && pmSelected.cjob === attr ? ' sel' : '';
 }
 
-function pmClientClusterLane(d) {
-  // Клиентские cluster-jobs (TaskClusterAgent на клиентах) внутри колонки Cluster.
-  const cj = (d && d.client_cluster_jobs) || null;
-  if (!cj) return '';
-  const active = cj.active || [];
-  const leased = active.filter(j => j.state === 'leased');
-  const pending = active.filter(j => j.state === 'pending');
-  const recent = cj.recent || [];
-  const completed = recent.filter(j => j.state === 'completed');
-  const failed = recent.filter(j => j.state === 'failed');
-  const byClient = cj.by_client_completed || {};
-  const bc = Object.keys(byClient).length
-    ? Object.entries(byClient).map(([n, c]) => `${esc(n)}: ${c}`).join(' · ')
-    : '—';
-  const stateRu = { pending: 'ждёт клиента', leased: 'в работе', completed: 'готово', failed: 'ошибка' };
-  const card = j => {
-    const badge = j.state === 'leased' ? 'pm-badge pm-badge-run' : 'pm-badge';
+function pmClientJobCard(j, kind) {
+  const attr = `${kind}:${j.job_id || ''}`;
+  const badge = `<span class="${j.state === 'leased' ? 'pm-badge pm-badge-run' : 'pm-badge'}">${esc(PM_CLIENT_STATE_RU[j.state] || j.state || '')}</span>`;
+  const title = kind === 'edit'
+    ? `<span class="font-mono">${esc(j.skill_name || j.job_id || '—')}</span>`
+    : `${j.atoms_count != null ? esc(j.atoms_count) + ' атом(ов)' : 'атомы'}`;
+  const attrs = [];
+  if (j.client) attrs.push(`клиент <b>${esc(j.client)}</b>`);
+  if (j.owner) attrs.push(`владелец <b>${esc(j.owner)}</b>`);
+  if (j.attempts) attrs.push(`попытка ${esc(j.attempts)}`);
+  const extra = [];
+  if (kind === 'edit' && j.branch) extra.push(`ветка <span class="font-mono">${esc(j.branch)}</span>`);
+  if (kind === 'cluster') {
     const ts = (j.trajs || []).slice(0, 2).join(', ');
-    return `<div class="pm-card">
-      <div class="nm">${esc(j.atoms_count != null ? j.atoms_count + ' атом(ов)' : 'атомы')}</div>
-      <div class="inf"><span class="${badge}">${esc(stateRu[j.state] || j.state || '')}</span>${j.client ? ` · клиент <b>${esc(j.client)}</b>` : ''}${j.attempts ? ` · попытка ${esc(j.attempts)}` : ''}</div>
-      ${ts ? `<div class="inf font-mono">${esc(ts)}</div>` : ''}
-      ${j.error ? `<div class="inf">${esc(j.error)}</div>` : ''}
-    </div>`;
-  };
-  const MAX_PENDING = 8;
-  const laneCards = [
-    ...leased.map(card),
-    ...pending.slice(0, MAX_PENDING).map(card),
-  ];
-  const more = pending.length > MAX_PENDING
-    ? `<div class="text-[10.5px] text-slate-400">… и ещё ${pending.length - MAX_PENDING} ждут клиента</div>`
-    : '';
-  const foot = failed.length
-    ? `Ошибок ${failed.length} · Завершили: ${bc}`
-    : `Завершили: ${bc}`;
-  return `<div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-    <div class="flex items-baseline justify-between gap-2">
-      <div class="text-[10.5px] text-slate-400 font-medium">Cluster на клиентах: в работе ${leased.length} · ждут ${pending.length}${completed.length ? ' · готово ' + completed.length : ''}</div>
-      <div class="text-[10.5px] text-slate-400">${foot}</div>
-    </div>
-    <div class="pm-lane">${laneCards.join('') || '<div class="text-[11px] text-slate-400">—</div>'}</div>
-    ${more}
+    if (ts) extra.push(`<span class="font-mono">${esc(ts)}</span>`);
+  }
+  if (j.error) extra.push(esc(j.error));
+  return `<div class="pm-card${pmClientSel(attr)}" data-pm-cjob="${esc(attr)}">
+    <div class="nm">${title}</div>
+    <div class="inf">${badge}${attrs.length ? ' · ' + attrs.join(' · ') : ''}</div>
+    ${extra.length ? `<div class="inf">${extra.join(' · ')}</div>` : ''}
   </div>`;
 }
 
-function pmClientActivityLane(d) {
-  // Статус-хартбит клиентов (ActivityReporter, раз в ~10 c): кто из клиентов
-  // сейчас обрабатывает split/edit/cluster/generate у себя. Только счётчики
-  // и id задач — контент не приходит. Нет данных → явный empty-state.
-  const ca = (d && d.client_activity) || null;
-  const head = (txt) => `<div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-    <div class="text-[10.5px] text-slate-400 font-medium">${esc(txt)}</div>`;
-  if (!ca || !(ca.clients || []).length) {
-    return head('Split на клиентах: нет данных')
-      + `<div class="pm-lane"><div class="text-[11px] text-slate-400">клиенты не отчитываются (демон xskill connect шлёт хартбит раз в 10 с)</div></div></div>`;
-  }
-  const clients = ca.clients || [];
-  const nowTs = ca.generated_at || (Date.now() / 1000);
-  const online = clients.filter(c => !c.offline).length;
-  let busy = 0, queued = 0, doneToday = 0;
+function pmClientSplitEntries(d) {
+  // Запущенные split-задачи всех онлайн-клиентов (flatten хартбитов).
+  // У офлайн-клиентов список running устарел (хартбит остановлен) — не
+  // показываем; офлайн учтён в сводной строке.
+  const ca = d.client_activity || null;
+  const clients = (ca && ca.clients) || [];
+  const nowTs = (ca && ca.generated_at) || (Date.now() / 1000);
+  const out = [];
   for (const c of clients) {
+    if (c.offline) continue;
     const s = ((c.payload || {}).split) || {};
-    busy += ((s.running || []).length);
-    queued += (s.queued || 0);
-    doneToday += (s.completed_today || 0);
+    for (const r of (s.running || [])) out.push({ c, r, nowTs });
   }
-  const OTHER_WORKERS = [
-    { key: 'cluster', title: 'Cluster' },
-    { key: 'edit', title: 'Edit' },
-    { key: 'generate', title: 'Generate' },
-  ];
-  const cards = clients.map(c => {
-    const p = c.payload || {};
-    const s = p.split || {};
-    const running = s.running || [];
-    const lastTxt = s.last_done_ts
-      ? pmAgeText(Math.max(0, nowTs - s.last_done_ts)) + ' назад'
-      : '—';
-    const badge = c.offline
-      ? `<span class="pm-badge">офлайн ${c.age != null ? pmAgeText(c.age) + ' назад' : ''}</span>`
-      : `<span class="pm-badge pm-badge-run">онлайн${c.age != null ? ' · ' + pmAgeText(c.age) + ' назад' : ''}</span>`;
-    const wtxt = OTHER_WORKERS.filter(w => (p[w.key] || {}).enabled)
-      .map(w => {
-        const sec = p[w.key] || {};
-        const rb = ((sec.running || []).length);
-        const win = sec.window_active === false ? ' · вне окна' : '';
-        return `${w.title}: ${rb > 0 ? rb + ' в работе' : 'свободен'}${win}`;
-      }).join(' · ');
-    return `<div class="pm-card"${c.offline ? ' style="opacity:0.55"' : ''}>
-      <div class="nm font-mono">${esc(c.client || c.client_id || '?')}</div>
-      <div class="inf">${badge} · Split: ${running.length} в работе · ${s.queued || 0} в очереди · сегодня ${s.completed_today || 0} трасс / ${s.atoms_today || 0} атомов</div>
-      ${wtxt ? `<div class="inf">${wtxt}</div>` : ''}
-      <div class="inf">последняя готовая: ${lastTxt}${running.length ? ' · сейчас: ' + esc(running[0].job_id || '') : ''}${s.failed_today ? ' · ошибок ' + s.failed_today : ''}</div>
-    </div>`;
-  }).join('');
-  return head(`Split на клиентах: ${online} онлайн · ${busy} в работе · ${queued} в очереди · сегодня ${doneToday} трасс`)
-    + `<div class="pm-lane">${cards}</div></div>`;
+  return out;
+}
+
+function pmClientSplitCard(e) {
+  const cid = e.c.client_id || e.c.client || '';
+  const cname = e.c.client || e.c.client_id || '?';
+  const attr = `split:${cid}:${e.r.job_id || ''}`;
+  const age = e.r.started_ts != null ? pmAgeText(Math.max(0, e.nowTs - e.r.started_ts)) : '';
+  return `<div class="pm-card${pmClientSel(attr)}" data-pm-cjob="${esc(attr)}">
+    <div class="nm font-mono">${esc(e.r.label || e.r.job_id || '?')}</div>
+    <div class="inf"><span class="pm-badge pm-badge-run">в работе</span> · клиент <b>${esc(cname)}</b></div>
+    <div class="inf">${age ? age + ' · ' : ''}<span class="font-mono">${esc(e.r.job_id || '')}</span></div>
+  </div>`;
+}
+
+function pmClientLaneData(kind, d) {
+  // Клиентская часть колонки: карточки для основных лент «В работе» /
+  // «в очереди» + компактная сводная строка под футером.
+  const empty = { active: '', activeN: 0, queue: '', queueN: 0, summary: '' };
+  if (kind === 'split') {
+    const ca = d.client_activity || null;
+    const clients = (ca && ca.clients) || [];
+    if (!clients.length) {
+      return { ...empty, summary: 'Split на клиентах: нет данных — клиенты не отчитываются (демон xskill connect шлёт хартбит раз в 10 с)' };
+    }
+    const entries = pmClientSplitEntries(d);
+    let online = 0, offline = 0, queued = 0, done = 0, atoms = 0;
+    for (const c of clients) {
+      if (c.offline) { offline++; continue; }
+      online++;
+      const s = ((c.payload || {}).split) || {};
+      queued += (s.queued || 0);
+      done += (s.completed_today || 0);
+      atoms += (s.atoms_today || 0);
+    }
+    const summary = `На клиентах: ${online} онлайн${offline ? ` · ${offline} офлайн` : ''}`
+      + ` · ${entries.length} в работе · ${queued} в очереди · сегодня ${done} трасс / ${atoms} атомов`;
+    return { active: entries.map(pmClientSplitCard).join(''), activeN: entries.length, queue: '', queueN: 0, summary };
+  }
+  const src = kind === 'edit' ? (d.client_edit_jobs || null) : (d.client_cluster_jobs || null);
+  if (!src) return empty;
+  const activeList = src.active || [];
+  const leased = activeList.filter(j => j.state === 'leased');
+  const pending = activeList.filter(j => j.state === 'pending');
+  const recent = src.recent || [];
+  const completed = recent.filter(j => j.state === 'completed').length;
+  const failed = recent.filter(j => j.state === 'failed').length;
+  const cap = list => list.slice(0, PM_CLIENT_MAX_PENDING).map(j => pmClientJobCard(j, kind)).join('');
+  const more = n => (n > PM_CLIENT_MAX_PENDING
+    ? `<div class="text-[10.5px] text-slate-400">… и ещё ${n - PM_CLIENT_MAX_PENDING} ждут клиента</div>`
+    : '');
+  const summary = `На клиентах: в работе ${leased.length} · ждут ${pending.length}`
+    + ` · сегодня готово ${completed} · ошибок ${failed}`;
+  return {
+    active: cap(leased), activeN: leased.length,
+    queue: cap(pending) + more(pending.length), queueN: pending.length,
+    summary,
+  };
+}
+
+function pmFindClientJob(attr) {
+  // Поиск задачи по ключу карточки для drawer'а: "edit:<job_id>" /
+  // "cluster:<job_id>" / "split:<client_id>:<job_id>".
+  const d = pmState;
+  if (!d) return null;
+  const parts = String(attr).split(':');
+  const kind = parts[0];
+  if (kind === 'edit' || kind === 'cluster') {
+    const src = (kind === 'edit' ? d.client_edit_jobs : d.client_cluster_jobs) || {};
+    const id = parts.slice(1).join(':');
+    const all = [...(src.active || []), ...(src.recent || [])];
+    const j = all.find(x => x && String(x.job_id || '') === id);
+    return j ? { kind, j } : null;
+  }
+  if (kind === 'split') {
+    const ca = d.client_activity || {};
+    const cid = parts[1] || '';
+    const jid = parts.slice(2).join(':');
+    const c = (ca.clients || []).find(x => x && String(x.client_id || '') === cid);
+    if (!c) return null;
+    const s = ((c.payload || {}).split) || {};
+    const r = (s.running || []).find(x => x && String(x.job_id || '') === jid);
+    if (!r) return null;
+    const nowTs = ca.generated_at || (Date.now() / 1000);
+    return { kind, j: r, clientName: c.client || c.client_id || '?',
+             age: r.started_ts != null ? pmAgeText(Math.max(0, nowTs - r.started_ts)) : '' };
+  }
+  return null;
+}
+
+function pmRenderClientJobDrawer(dr) {
+  const found = pmFindClientJob(pmSelected.cjob);
+  if (!found) {
+    pmStopLog();
+    dr.className = 'pm-drawer empty ring-1 ring-slate-200 dark:ring-slate-700';
+    dr.innerHTML = 'Клиентская задача завершена или уже не в снапшоте <button type="button" class="pm-btn ghost" data-pm-close>Закрыть</button>';
+    pmSelected = null;
+    return;
+  }
+  const { kind, j } = found;
+  const poolTitle = kind === 'edit' ? 'SkillEditAgent' : kind === 'cluster' ? 'Cluster' : 'Split';
+  const running = kind === 'split' || j.state === 'leased';
+  let name, stateTxt;
+  if (kind === 'split') {
+    name = j.label || j.job_id || '?';
+    stateTxt = 'в работе';
+  } else {
+    name = kind === 'edit' ? (j.skill_name || j.job_id || '?')
+      : (j.atoms_count != null ? j.atoms_count + ' атом(ов)' : 'атомы');
+    stateTxt = PM_CLIENT_STATE_RU[j.state] || j.state || '';
+  }
+  const attrs = [];
+  const clientName = found.clientName || j.client;
+  if (clientName) attrs.push(`клиент <b>${esc(clientName)}</b>`);
+  if (j.owner) attrs.push(`владелец <b>${esc(j.owner)}</b>`);
+  if (j.attempts) attrs.push(`попытка <b>${esc(j.attempts)}</b>`);
+  if (found.age) attrs.push(`в работе ${esc(found.age)}`);
+  if (j.branch) attrs.push(`ветка <span class="font-mono">${esc(j.branch)}</span>`);
+  const nowTs = Date.now() / 1000;
+  if (j.updated_at) attrs.push(`обновлена ${esc(pmAgeText(Math.max(0, nowTs - j.updated_at)))} назад`);
+  if (j.created_at) attrs.push(`создана ${esc(pmAgeText(Math.max(0, nowTs - j.created_at)))} назад`);
+  const paneInner = (j.error ? `<div class="err">${esc(j.error)}</div>` : '')
+    + '<div class="dim">Задача выполняется на клиенте: её журнал остаётся на машине клиента и на сервер не передаётся — здесь показаны атрибуты очереди.</div>';
+  dr.className = 'pm-drawer ring-1 ring-slate-200 dark:ring-slate-700';
+  dr.innerHTML = `<div class="flex items-start justify-between gap-2"><div class="min-w-0">
+    <h2 class="font-mono text-sm font-semibold break-all">${esc(name)}</h2>
+    <div class="text-[11px] text-slate-400 mt-0.5">${esc(poolTitle)} · <span class="${running ? 'pm-badge pm-badge-run' : 'pm-badge'}">${esc(stateTxt)}</span></div>
+    ${attrs.length ? `<div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">${attrs.join(' · ')}</div>` : ''}
+  </div>
+  <button type="button" class="pm-btn ghost shrink-0" data-pm-close>Закрыть</button></div>
+  <div class="pm-log" style="min-height:60px">${paneInner}</div>`;
 }
 
 function pmRenderStages() {
@@ -1568,6 +1612,7 @@ function pmRenderStages() {
       .filter(Boolean).map(t => pmTaskCard(t, def.key,
         pmSelected && pmSelected.pool === def.key && pmSelected.seat === t._seat)).join('');
     const queueCards = queue.map((t, i) => pmTaskCard({ ...t, _seat: 'q' + i, _age: null, _owner: ownerBySkill[(t || {}).skill_name] }, def.key, false)).join('');
+    const cd = pmClientLaneData(def.key, d);
     const qlabel = def.key === 'cluster'
       ? `без кластера ${d.pending_atoms || 0} · в очереди ${pool.queued || queue.length}`
       : `в очереди ${pool.queued || queue.length}`;
@@ -1578,14 +1623,12 @@ function pmRenderStages() {
         <div class="flex flex-wrap gap-1 justify-end">${chips.join('')}</div>
       </div>
       <div class="pm-seats">${seatHtml}</div>
-      <div class="text-[10.5px] text-slate-400 font-medium">В работе ${pmOccupied(pool).length}</div>
-      <div class="pm-lane">${activeCards || '<div class="text-[11px] text-slate-400">—</div>'}</div>
-      <div class="text-[10.5px] text-slate-400 font-medium">${qlabel}</div>
-      <div class="pm-lane">${queueCards || '<div class="text-[11px] text-slate-400">—</div>'}</div>
+      <div class="text-[10.5px] text-slate-400 font-medium">В работе ${pmOccupied(pool).length}${cd.activeN ? ` · на клиентах ${cd.activeN}` : ''}</div>
+      <div class="pm-lane">${(activeCards + cd.active) || '<div class="text-[11px] text-slate-400">—</div>'}</div>
+      <div class="text-[10.5px] text-slate-400 font-medium">${qlabel}${cd.queueN ? ` · ждут клиента ${cd.queueN}` : ''}</div>
+      <div class="pm-lane">${(queueCards + cd.queue) || '<div class="text-[11px] text-slate-400">—</div>'}</div>
       <div class="pm-foot"><span>Готово ${pool.completed || 0}</span><span>Ошибок ${pool.failed || 0}</span></div>
-      ${def.key === 'split' ? pmClientActivityLane(d) : ''}
-      ${def.key === 'edit' ? pmClientEditLane(d) : ''}
-      ${def.key === 'cluster' ? pmClientClusterLane(d) : ''}
+      ${cd.summary ? `<div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10.5px] text-slate-400">${cd.summary}</div>` : ''}
     </section>`;
   }).join('');
 }
@@ -1605,6 +1648,7 @@ function pmLogNearBottom(el, pad) {
 
 function pmRenderDrawer() {
   const dr = document.getElementById('pm-drawer');
+  if (pmSelected && pmSelected.cjob) { pmRenderClientJobDrawer(dr); return; }
   const seat = pmSelectedSeat();
   if (!pmSelected || !seat) {
     pmStopLog();
@@ -1906,6 +1950,18 @@ document.addEventListener('click', e => {
   if (pmChipEdit && !pmChipEdit.saving) {
     pmCloseChipPop();
     pmRenderStages();
+  }
+  const cjob = e.target.closest('[data-pm-cjob]');
+  if (cjob) {
+    // Клиентская задача: выбор ключуется job_id (стабильнее индекса слота);
+    // журнал у клиентских задач на сервере — в drawer'е только атрибуты.
+    const attr = cjob.dataset.pmCjob;
+    const same = pmSelected && pmSelected.cjob === attr;
+    pmSelected = same ? null : { cjob: attr };
+    pmStopLog();
+    pmRenderStages();
+    pmRenderDrawer();
+    return;
   }
   const open = e.target.closest('[data-pm-open]');
   if (open) {

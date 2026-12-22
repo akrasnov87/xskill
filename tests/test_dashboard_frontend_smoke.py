@@ -228,3 +228,113 @@ def test_download_section_wired():
     assert "download:" in js                                       # запись NAMES
     assert "_fix('/api/v1/dashboard/download/wheel')" in js        # кнопка wheel
     assert "EXT_LINKS" in js                                       # внешние ссылки
+
+
+def test_pipeline_client_tasks_merged_into_main_lanes():
+    """Клиентские задачи слиты в основные ленты: отдельные рейки убраны,
+    карточки кликабельны по job_id, drawer клиентской задачи — без журнала."""
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    # старых отдельных рейек больше нет
+    for gone in ("pmClientActivityLane", "pmClientEditLane", "pmClientClusterLane"):
+        assert gone not in js, f"{gone} должна быть удалена"
+    # новый механизм: кликабельные карточки, drawer по job_id, явная заметка
+    # о том, что журнал клиентской задачи на сервере отсутствует
+    assert "data-pm-cjob" in js
+    assert "function pmRenderClientJobDrawer(" in js
+    assert "журнал остаётся на машине клиента" in js
+    # клиентские задачи входят в основные ленты и счётчики колонок
+    assert "на клиентах ${cd.activeN}" in js
+    assert "ждут клиента ${cd.queueN}" in js
+
+
+def test_pipeline_client_lane_data_behavior():
+    """pmClientLaneData / pmFindClientJob / pmRenderClientJobDrawer: карточки,
+    атрибутика клиента, выделение выбранной, поиск и drawer-ветка."""
+    script = """
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync(__APPJS__, 'utf8');
+const start = source.indexOf('const PM_CLIENT_STATE_RU');
+const end = source.indexOf('function pmRenderStages(');
+if (start < 0 || end < 0) throw new Error('client-lane markers missing');
+const context = vm.createContext({
+  esc: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+  pmAgeText: sec => Math.round(sec) + 's',
+  pmStopLog() {},
+  console: { error() {} },
+});
+vm.runInContext(
+  'let pmSelected = null; let pmState = null;\\n'
+  + source.slice(start, end)
+  + '\\nthis.api = {'
+  + ' pmClientLaneData, pmClientJobCard, pmFindClientJob, pmRenderClientJobDrawer,'
+  + ' setSel(v) { pmSelected = v; },'
+  + ' setState(v) { pmState = v; },'
+  + ' getSel() { return pmSelected; } };',
+  context,
+);
+const api = context.api;
+const now = 1000000;
+const state = {
+  client_edit_jobs: {
+    active: [
+      { job_id: 'j1', skill_name: 'my_skill', state: 'leased', client: 'Ivan', owner: 'Maria', attempts: 1, branch: 'main' },
+      { job_id: 'j2', skill_name: 'other', state: 'pending', client: null },
+    ],
+    recent: [{ job_id: 'j0', skill_name: 'done_skill', state: 'completed' }],
+    by_client_completed: {},
+  },
+  client_cluster_jobs: { active: [], recent: [], by_client_completed: {} },
+  client_activity: {
+    generated_at: now,
+    clients: [{
+      client_id: 'c1', client: 'Ivan', offline: false, age: 1,
+      payload: { split: { running: [{ job_id: 't1', started_ts: now - 60, label: 'traj-abc' }], queued: 2, completed_today: 5, atoms_today: 9 } },
+    }],
+  },
+};
+api.setState(state);
+const out = {};
+const edit = api.pmClientLaneData('edit', state);
+out.editActive = edit.active.includes('data-pm-cjob="edit:j1"')
+  && edit.active.includes('Ivan') && edit.active.includes('Maria')
+  && edit.active.includes('в работе') && edit.active.includes('my_skill');
+out.editActiveN = edit.activeN;
+out.editQueue = edit.queue.includes('data-pm-cjob="edit:j2"') && edit.queue.includes('ждёт клиента');
+out.editQueueN = edit.queueN;
+out.editSummary = edit.summary.includes('в работе 1') && edit.summary.includes('ждут 1') && edit.summary.includes('готово 1');
+const split = api.pmClientLaneData('split', state);
+out.splitActiveN = split.activeN;
+out.splitCard = split.active.includes('data-pm-cjob="split:c1:t1"')
+  && split.active.includes('traj-abc') && split.active.includes('Ivan') && split.active.includes('60s');
+out.splitSummary = split.summary.includes('1 онлайн') && split.summary.includes('2 в очереди') && split.summary.includes('5 трасс');
+out.findEdit = api.pmFindClientJob('edit:j1') !== null;
+out.findSplit = api.pmFindClientJob('split:c1:t1') !== null;
+out.findMissing = api.pmFindClientJob('edit:nope') === null;
+api.setSel({ cjob: 'edit:j1' });
+out.selCard = api.pmClientJobCard(state.client_edit_jobs.active[0], 'edit').includes(' sel');
+const dr = { className: '', innerHTML: '' };
+api.pmRenderClientJobDrawer(dr);
+out.drawer = dr.innerHTML.includes('my_skill') && dr.innerHTML.includes('Ivan')
+  && dr.innerHTML.includes('журнал остаётся на машине клиента') && dr.innerHTML.includes('владелец');
+api.setSel({ cjob: 'edit:gone' });
+api.pmRenderClientJobDrawer(dr);
+out.drawerGone = dr.innerHTML.includes('завершена') && api.getSel() === null;
+process.stdout.write(JSON.stringify(out));
+"""
+    script = script.replace('__APPJS__', json.dumps(str(STATIC / "app.js")))
+    result = subprocess.run(
+        ["node", "-e", script],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert json.loads(result.stdout) == {
+        "editActive": True, "editActiveN": 1,
+        "editQueue": True, "editQueueN": 1, "editSummary": True,
+        "splitActiveN": 1, "splitCard": True, "splitSummary": True,
+        "findEdit": True, "findSplit": True, "findMissing": True,
+        "selCard": True, "drawer": True, "drawerGone": True,
+    }
