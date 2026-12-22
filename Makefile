@@ -12,7 +12,6 @@ help:
 # 交付前必须跑通。规则本体在 .semgrep/xskill.yml（CLAUDE.md code 规范的固化），
 # ruff/pylint 的规则选择与命名正则全部走命令行 flag，不占 pyproject.toml。
 # 范围限 src/ + tests/：paper/scripts 是一次性研究脚本，不进门禁。
-# 存量违规基线（待清零）见 docs/lint-baseline.md，清零完成前 make lint 为红。
 lint:
 	semgrep scan --config p/default --config p/python --config p/ai-best-practices \
 		--config .semgrep/xskill.yml --error --quiet src tests

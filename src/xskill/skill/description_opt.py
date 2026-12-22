@@ -75,7 +75,7 @@ def optimize_description(
     """优化 skill_dir/SKILL.md 的 frontmatter.description 触发准确率。
 
     触发判定走真跑代理的闭环探针（trigger_probe），诱饵清单 = 与 query 语义
-    最近的 main 分支 skill（见 docs/plans/2026-06-11-trigger-probe-...）。
+    最近的 main 分支 skill。
 
     参数
     ----

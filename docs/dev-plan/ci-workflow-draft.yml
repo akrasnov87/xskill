@@ -1,7 +1,0 @@
-# Archived CI draft.
-#
-# The workflow has shipped and continues to evolve in
-# ``.github/workflows/ci.yml``. Keep that file as the executable source of
-# truth and ``docs/dev-plan/testing-strategy.md`` as its maintained design
-# description. This placeholder intentionally contains no duplicate workflow:
-# duplicating the job matrix here previously allowed the draft and CI to drift.

@@ -1,5 +1,5 @@
 """
-opencode-fixture-generator.py — 生成符合 OpenCode schema 的真实 SQLite fixture
+generate.py — 生成符合 OpenCode schema 的真实 SQLite fixture
 
 来源：1:1 复现 ``~/learn/opencode/packages/opencode/src/session/session.sql.ts``
 里 drizzle ORM 定义的 ``session`` / ``message`` / ``part`` / ``project`` 四表

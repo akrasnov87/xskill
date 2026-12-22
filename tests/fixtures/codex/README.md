@@ -18,8 +18,7 @@
 
 ## 为什么不用真实 codex 跑
 
-主 agent 已实地确认（2026-05-13，见 `docs/dev-plan/cross-platform-multi-agent-design.md`
-§9.1）codex-cli 0.130 的 `wire_api` 枚举只剩 `Responses`，意味着 DeepSeek / 任何 OpenAI
+主 agent 已实地确认（2026-05-13）codex-cli 0.130 的 `wire_api` 枚举只剩 `Responses`，意味着 DeepSeek / 任何 OpenAI
 chat-completions API 都不能驱动它跑出 rollout。本机无 OpenAI key / 无 ollama / 无 OAuth
 ChatGPT 账号，无法生成"真跑"的 rollout 文件。
 
@@ -37,7 +36,7 @@ mv sessions/*/*/*/rollout-*.jsonl ./sample_rollout.jsonl
 rm -rf sessions
 ```
 
-`generate.py` 是 `docs/dev-plan/codex-fixture-generator.py` 的副本（保留作 reference）。
+`generate.py` 是 codex-rs 单测移植版，本仓的权威版本。
 deterministic：固定 timestamp `2026-01-15T10:00:00 UTC` + 固定 UUID
 `11111111-...-555555555555`，便于单测 hash-stable 断言。
 

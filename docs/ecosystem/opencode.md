@@ -182,7 +182,7 @@ src/xskill/adapters.py
 **watcher 改 polling**：不能再用 inotify。两个可选策略：
 
 1. **Cursor-based polling**：定期 `SELECT id, time_updated FROM session WHERE time_updated > :last_seen ORDER BY time_updated`，扫到的逐个桥接。`last_seen` 持久化到 xskill 自己的 state 文件。
-2. **Plugin hook**：写一个 opencode plugin（`@opencode-ai/plugin`）订阅 `chat.message` 事件，让 OpenCode 主动通知 xskill。`docs/research/ecosystem-integration-survey.md` 提到 15+ hook 点。**侵入式，但实时性好**。
+2. **Plugin hook**：写一个 opencode plugin（`@opencode-ai/plugin`）订阅 `chat.message` 事件，让 OpenCode 主动通知 xskill。早期横向调研提到 15+ hook 点。**侵入式，但实时性好**。
 
 **推荐 1**（cursor polling），无侵入；OpenCode 用 WAL mode（看到的 `opencode.db-wal` 文件），并发读取安全。轮询间隔可以宽（如 30s），因为 skill 蒸馏不需要秒级实时。
 

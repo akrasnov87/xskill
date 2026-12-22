@@ -7,8 +7,6 @@ skill + 一批语义相关的真实 skill 各注册成一个工具（工具说�
 用户 query，代理一旦 call 了"本 skill 的工具"——记一笔、当场终止本轮
 （``StopAgentRun``）。这是真实工具调用循环里的一次真实决策。
 
-设计见 docs/plans/2026-06-11-trigger-probe-real-agent-and-dashboard.md。
-
 保真度天花板：探针代理是 agno + 用户自配模型（DeepSeek/GLM），**不是 Claude
 Code 本体**。它给的不是绝对真值，而是"A、B 两版描述哪个在真实竞争环境里更易被
 真实代理选中"的相对信号——比元问题可信。

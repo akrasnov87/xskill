@@ -1,12 +1,11 @@
 """
-codex-fixture-generator.py — 生成符合 codex-rs schema 的真实 rollout fixture
+generate.py — 生成符合 codex-rs schema 的真实 rollout fixture
 
 来源：完整 1:1 移植 ``~/learn/codex/codex-rs/rollout/src/tests.rs::write_session_file_with_provider``
 逻辑（main agent 已读完源码确认）。Schema 100% 真实——来自 codex 项目自己的
 单测，他们用同一份 JSON 写文件、读取、断言 round-trip。
 
-P2 subagent 用法：
-    cp docs/dev-plan/codex-fixture-generator.py tests/fixtures/codex/generate.py
+用法：
     cd tests/fixtures/codex && python3 generate.py
     # 产出 sample_rollout.jsonl 入仓
 """
@@ -152,7 +151,7 @@ def write_sample_fixture(out_dir: Path) -> Path:
 
 
 if __name__ == "__main__":
-    # Usage: python codex-fixture-generator.py [output_dir]
+    # Usage: python generate.py [output_dir]
     out = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
     path = write_sample_fixture(out)
     print(f"wrote: {path}")

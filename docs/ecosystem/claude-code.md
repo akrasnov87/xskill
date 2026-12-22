@@ -2,7 +2,7 @@
 
 > 这份文档总结 xskill 与 Claude Code（CC）之间两条接口：xskill 写出去的 SKILL.md 怎么被 CC 发现 / 加载；CC 写下的会话轨迹怎么被 xskill 摄取。
 >
-> 数据来源：xskill 自身代码（已在生产用）、`docs/research/ecosystem-integration-survey.md`、本机 `~/.claude/` 实测。
+> 数据来源：xskill 自身代码（已在生产用）、本机 `~/.claude/` 实测。
 
 ## 1. 背景：CC 的 Skill 设计哲学
 

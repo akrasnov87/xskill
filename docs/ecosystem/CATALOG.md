@@ -107,4 +107,3 @@
 - [OpenClaw 接入面](./openclaw.md)
 - [Hermes 接入面](./hermes.md)
 - [Trae 接入面](./trae.md)
-- 横向对比（更深入但按生态而非 OS 切）：[`docs/research/ecosystem-integration-survey.md`](../research/ecosystem-integration-survey.md)

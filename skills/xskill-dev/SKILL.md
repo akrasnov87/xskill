@@ -52,7 +52,5 @@ Agno-фреймворк напрямую использует docstring'и Pytho
 
 ## Смежные материалы
 
-- Дизайн и компромиссы поверхности инструментов:
-  `docs/plans/2026-08-27-generate-tool-surface.md`;
-- Бюджет контекста и spill/compact: `src/xskill/agents/context_budget.py` и
-  `docs/plans/2026-07-08-skilledit-context-spill-compact-plan.md`.
+- Бюджет контекста и spill/compact: `src/xskill/agents/context_budget.py`
+  (дизайн-доки удалены как реализованные; оригиналы — в истории git).

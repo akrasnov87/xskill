@@ -1009,6 +1009,43 @@ Dogfood (21.12): сервер и локальный клиент переуст�
 
 ---
 
+## 2026-12-22 — docs/: чистка устаревшей документации (−47 файлов)
+
+- Удалены разовые исторические записи о завершённой работе (всё восстанавливается
+  из истории git): аудит старой ветки `8780-mock-vs-branch-diff.md`,
+  `release-review-v0.6.25.md` (релиз давно позади — сейчас 0.7.33),
+  `task-agent-splitting-redesign.md` (предложение заменено реализованным
+  редизайном), `lint-baseline.md` (июльский снапшот; гейт не в CI),
+  `acceptance/` (4 файла) + скриншоты `assets/dashboard-p1/` (7 png),
+  `reports/` (5 отчётов прогонов), `research/related-work-survey.md`
+  (майский обзор с отсутствующими входными отчётами).
+- Удалены реализованные апстрим-планы/спеки: `plans/` (12) и `superpowers/` (8) —
+  тот же статус, что у `openspec/` (архив, планирование в `docs/dev-plan/`).
+- Из `dev-plan/` удалены заменённые артефакты: `ci-workflow-draft.yml`
+  (живой CI — `.github/workflows/ci.yml`), `cross-platform-multi-agent-design.md`
+  (матрица 3×3 реализована; поддерживаемый документ — `testing-strategy.md`,
+  на него ссылается ci.yml), дубли генераторов фикстур
+  (`codex-/opencode-fixture-generator.py`; авторитетные версии живут в
+  `tests/fixtures/*/generate.py`, opencode-версия новее).
+- Удалены неиспользуемые ассеты: `demo.gif` (README использует demo-v5),
+  `architecture.svg` (README использует xs_architecture.svg).
+- Починены ссылки на удалённое: докстринги `src/xskill/skill/{trigger_probe,
+  description_opt}.py`, `skills/xskill-dev/SKILL.md`,
+  `docs/{targeted-distillation,openearth-kernel}.md` и их ru-переводы,
+  `docs/ecosystem/{CATALOG,codex,claude-code,opencode}.md` (ссылка на survey,
+  которого нет в репозитории), README и docstring'и `tests/fixtures/*`,
+  Makefile (комментарий про baseline).
+- Сохранены: живые справочные доки (agent, deployment-mode,
+  runtime-data-structure, thresholds, northbound-api, dashboard-metrics,
+  task-graph-runtime, targeted-distillation, openearth-kernel, диаграммы
+  классов/UML), `adr/`, `ecosystem/`, `auto-update-audit.md` (на него ссылается
+  регрессионный тест `tests/test_team_client_updater.py`), актуальные
+  dev-plan'ы форка + adapter-research/testing-strategy, переводы `ru/`.
+- Проверка: битых md-ссылок по репозиторию — 0; py_compile правленых модулей OK.
+- Статус: наш патч.
+
+---
+
 ## Как вести журнал
 
 1. Любая правка → отдельный подробный коммит + запись выше (до или после коммита).
