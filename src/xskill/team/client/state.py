@@ -16,10 +16,10 @@ from pathlib import Path
 
 @dataclass
 class ClientState:
-    server_url: str          # 形如 http://1.2.3.4:8000
+    server_url: str          # вида http://1.2.3.4:8000
     client_id: str
     join_token: str
-    # server 下发的上传模式（allowlist / denylist）；旧 server 不下发为 None。
+    # Режим загрузки траекторий от сервера (allowlist / denylist); старый сервер не передаёт — None.
     server_privacy_mode: str | None = None
 
 

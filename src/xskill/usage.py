@@ -29,8 +29,8 @@ from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger("xskill.usage")
 
-# 当前流水线步骤(atom_split / skill_route / skill_edit / ux_score …)。
-# 收口点记账时用它归因;pipeline 用 `with use_step("atom_split"):` 包住即可。
+# Текущий шаг пайплайна (atom_split / skill_route / skill_edit / ux_score …).
+# Точка учёта использует его для атрибуции; в pipeline достаточно обернуть `with use_step("atom_split"):`.
 _STEP = threading.local()
 _ATTRIBUTION = threading.local()
 
@@ -65,7 +65,7 @@ def use_processing_scope(**scope):
     finally:
         _ATTRIBUTION.value = previous
 
-# 出厂兜底单价(USD / 1M token)。config.pricing.default 可覆盖。
+# Цена по умолчанию из коробки (USD / 1M token). Переопределяется через config.pricing.default.
 _FALLBACK_DEFAULT = {"input_per_1m": 1.0, "output_per_1m": 3.0, "embed_per_1m": 0.05}
 
 
@@ -138,8 +138,8 @@ def extract_usage(resp: Any) -> Usage:
             and prompt + completion > 0
             else raw_total
         )
-        # cost_usd 按 hit+miss=prompt 分档计费,miss 须补未命中余量,
-        # 否则配了 cache 价时 prompt 非命中段会漏计。
+        # cost_usd тарифицируется по ступеням hit+miss=prompt, miss должен добавлять остаток непопаданий,
+        # иначе при настроенной cache-цене не-hit часть prompt будет недосчитана.
         hit = g(agno_metrics, "cache_read_tokens") or 0
         miss = max(0, prompt - hit) if prompt is not None else None
         missing_fields = [
@@ -251,7 +251,7 @@ def cost_usd(
         return usage.total / M * per
     if usage.prompt is None or usage.completion is None:
         return None
-    # prompt 段:有 cache 拆分且配了 cache 价 → 分档计;否则整段 input 价
+    # Сегмент prompt: есть разбивка на cache и настроена cache-цена → считать по ступеням; иначе весь сегмент по цене input
     if (usage.cache_hit or usage.cache_miss) and price.cache_hit_per_1m is not None:
         hit_p = price.cache_hit_per_1m
         miss_p = price.cache_miss_per_1m if price.cache_miss_per_1m is not None else price.input_per_1m
@@ -265,7 +265,7 @@ def cost_usd(
 
 
 # ─────────────────────────────────────────────────────────────────
-# Ledger —— 唯一有状态的部分:进程内热计数 + 落 registry 持久化
+# Ledger — единственная часть с состоянием: горячие счётчики в процессе + персистентность в registry
 # ─────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -287,9 +287,9 @@ class UsageLedger:
         self._by_step: Dict[str, _Bucket] = {}
         self._by_model: Dict[str, _Bucket] = {}
         self._total = _Bucket()
-        self._estimated = False   # 只要命中过 default/static 即标估算
+        self._estimated = False   # Как только сработал default/static — помечаем как оценку
 
-    # -- 记账 --------------------------------------------------------
+    # -- Учёт --------------------------------------------------------
     def record_llm(self, step: str, model: str, resp: Any) -> None:
         self._record(step, model, extract_usage(resp), is_embed=False)
 
@@ -325,7 +325,7 @@ class UsageLedger:
         except Exception:  # pylint: disable=broad-exception-caught
             logger.warning("usage ledger record failed (non-fatal)", exc_info=True)
 
-    # -- 快照 --------------------------------------------------------
+    # -- Снимки --------------------------------------------------------
     def snapshot(self) -> dict:
         with self._lock:
             return {
@@ -343,7 +343,7 @@ def _b(b: _Bucket) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────────
-# 加载 / 全局单例
+# Загрузка / глобальный синглтон
 # ─────────────────────────────────────────────────────────────────
 
 def _vendored_path() -> Path:
@@ -458,7 +458,7 @@ def render_stats(summary: dict, *, status: Optional[dict] = None,
             price_health = None
     warn = _price_warn_line(price_health)
 
-    # ── 进程 + 处理模型 ──
+    # ── Процесс + обрабатывающая модель ──
     if status.get("running"):
         lines.append(f"  ● serve запущен   pid {status.get('pid')} · :{status.get('port')}")
     else:
@@ -469,7 +469,7 @@ def render_stats(summary: dict, *, status: Optional[dict] = None,
         lines.append(f"  Модель       {status['llm_model']} @ {prov}{em}")
     lines.append(bar_line)
 
-    # ── 成本/用量 ──
+    # ── Затраты/использование ──
     est = " · оценка" if summary.get("estimated") else ""
     lines.append(f"  💰 Расходы{est}   Сегодня ${summary.get('today_usd', 0):.4f}"
                  f"  ·  Всего ${summary.get('total_usd', 0):.4f}")
@@ -513,7 +513,7 @@ def render_stats(summary: dict, *, status: Optional[dict] = None,
                      f"${c_cost:.4f} · {c_calls} вызовов")
     lines.append(bar_line)
 
-    # ── 用户 agent 模型占比(轨迹来源)──
+    # ── Доля моделей агент-моделей пользователей (источник траекторий) ──
     models = models or []
     if models:
         lines.append("  🧩 Модели ваших агентов (доля траекторий)")
@@ -525,7 +525,7 @@ def render_stats(summary: dict, *, status: Optional[dict] = None,
     return "\n".join(lines)
 
 
-# 进程级单例。首次 access 时用 config.pricing 构建;config 不可用则纯默认表。
+# Синглтон уровня процесса. При первом access строится из config.pricing; если config недоступен — чистая таблица по умолчанию.
 _LEDGER: Optional[UsageLedger] = None
 _LEDGER_LOCK = threading.Lock()
 
@@ -535,7 +535,7 @@ def get_ledger() -> UsageLedger:
     if _LEDGER is None:
         with _LEDGER_LOCK:
             if _LEDGER is None:
-                # 后台 best-effort 刷新价格缓存:无网/报错都不阻塞、不抛错。
+                # Фоновое best-effort обновление кэша цен: без сети/ошибок не блокирует и не бросает ошибок.
                 try:
                     from xskill import prices
                     prices.maybe_refresh()

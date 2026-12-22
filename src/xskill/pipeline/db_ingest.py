@@ -97,7 +97,7 @@ def read_db_files(
         bridged.extend(results)
 
     if register:
-        # 函数内 import 避免 registry↔config↔ecosystems 成环
+        # import внутри функции, чтобы не замкнуть цикл registry↔config↔ecosystems
         from xskill.pipeline.registry import register_dir
         register_dir(str(out_dir), label=register_label or eco, ecosystem=eco)
     target_dir = out_dir

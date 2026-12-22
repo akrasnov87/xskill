@@ -24,7 +24,7 @@ import tempfile
 import time
 from pathlib import Path
 
-# 让 stub 能记录每次 cluster 调用的输入规模
+# позволяем стабу записывать размер входа каждого вызова cluster
 _REC = {"sessions": 0, "input_chars": 0}
 
 
@@ -53,12 +53,12 @@ def _make_stub():
 
             if "TaskClusterAgent" in head:
                 _REC["sessions"] += 1
-                # 真实输入 = system prompt（含 skill 路由表）+ user 消息
+                # реальный ввод = system prompt (с таблицей маршрутизации навыков) + сообщение user
                 _REC["input_chars"] += len(self.instructions[0]) + len(user_msg)
                 atom_ids = re.findall(r"atom_id:\s*(\S+)", user_msg)
                 grouped: dict[str, list[str]] = {}
                 for aid in atom_ids:
-                    # round-robin 路由到 8 个 skill，形成一个真实（小）的 catalog
+                    # round-robin по 8 навыкам — получается реальный (маленький) catalog
                     sk = f"skill-{abs(hash(aid)) % 8}"
                     grouped.setdefault(sk, []).append(aid)
                 for sk, grouped_atom_ids in grouped.items():
@@ -76,7 +76,7 @@ def _make_stub():
                             ],
                         )
                 return _R()
-            # split / edit / 其它：noop
+            # split / edit / прочие: noop
             return _R()
 
     return _Stub
@@ -155,8 +155,8 @@ def _run(traj_atoms: dict[str, int], batch_size: int):
 
 def main():
     ann = json.load(open(Path(__file__).parent / "real" / "annotations.json"))
-    # 取 atom 数最多的 10 条真实轨迹（= 有实质多意图的工作 session；1-atom 的琐碎
-    # session 不进表）。同分按 traj_id 排序保证确定性。
+    # берём 10 реальных траекторий с максимумом атомов (= рабочие сессии с существенным
+    # мультинтентом; тривиальные 1-atom сессии не берём); при равенстве — сортировка по traj_id.
     ranked = sorted(ann.items(),
                     key=lambda kv: (-int(kv[1].get("atom_count", 0)), kv[0]))
     picked = {tid: int(v["atom_count"]) for tid, v in ranked
@@ -172,7 +172,7 @@ def main():
     print("\n=== 10 条真实轨迹（来自 annotations.json 人工标注 atom_count）===")
     print(f"{'traj':44s} {'atoms':>6s} {'sess.before':>12s} {'sess.after(全局)':>16s}")
     for tid, n in picked.items():
-        # before: 每 atom 一次；after 是跨轨迹全局 ceil，单条不可分摊，留空标注
+        # before: по одному на атом; after — глобальный ceil по траекториям, на одну нельзя разделить, ставим прочерк
         print(f"{tid:44s} {n:6d} {n:12d} {'—':>16s}")
     print(f"{'TOTAL':44s} {total_atoms:6d} {before['sessions']:12d} "
           f"{after['sessions']:16d}")

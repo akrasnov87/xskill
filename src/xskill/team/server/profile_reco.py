@@ -47,7 +47,7 @@ class _ProfileCacheEntry:
     def __init__(self, fingerprint: tuple, centroid: np.ndarray | None,
                  used_skills: frozenset[str]):
         self.fingerprint = fingerprint
-        self.centroid = centroid          # None = 冷启动（该 client 无画像）
+        self.centroid = centroid          # None = холодный старт (у этого клиента нет профиля)
         self.used_skills = used_skills
 
 
@@ -61,7 +61,7 @@ class ClientProfileRecommender:
     def __init__(self) -> None:
         self._cache: dict[str, _ProfileCacheEntry] = {}
 
-    # ── 公开 API ───────────────────────────────────────────────────
+    # ── Публичный API ───────────────────────────────────────────────────
 
     def used_skills_for(self, *, client_id: str, traj_root: Path) -> frozenset[str]:
         """该 client 用过的 skill 集合（其名下所有 atom 的 used_skills 并集）。
@@ -94,7 +94,7 @@ class ClientProfileRecommender:
         entry = self._entry(client_id=client_id, traj_root=traj_root,
                             skill_index=skill_index)
         if entry.centroid is None:
-            return None  # 冷启动：无画像
+            return None  # Холодный старт: нет профиля
 
         names = skill_index["skill_names"]
         embeddings = skill_index["embeddings"]
@@ -103,17 +103,17 @@ class ClientProfileRecommender:
         scored: list[tuple[float, str]] = []
         for name in candidate_names:
             if name in entry.used_skills:
-                continue  # client 已用过的不推荐
+                continue  # То, что клиент уже использовал, не рекомендуем
             row = name_to_row.get(name)
             if row is None:
-                continue  # 该 skill 不在向量索引里，无法算相似度
+                continue  # этого навыка нет в векторном индексе, сходство не вычислить
             sim = float(embeddings[row] @ entry.centroid)
             scored.append((sim, name))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return [name for _sim, name in scored[:limit]]
 
-    # ── 内部 ───────────────────────────────────────────────────────
+    # ── Внутреннее ───────────────────────────────────────────────────────
 
     def _entry(
         self,
@@ -133,7 +133,7 @@ class ClientProfileRecommender:
         if cached is not None and cached.fingerprint == fp:
             if skill_index is None or cached.centroid is not None \
                     or not cached.used_skills:
-                # 缓存有效：质心已算 / 无需质心 / 冷启动（used_skills 空）
+                # Кэш валиден: центроид посчитан / центроид не нужен / холодный старт (used_skills пуст)
                 return cached
 
         used = _collect_used_skills(store_root)
@@ -156,7 +156,7 @@ class ClientProfileRecommender:
         return traj_root / "clients" / client_id / "sessions"
 
 
-# ── 模块级工具函数 ──────────────────────────────────────────────────
+# ── Утилиты уровня модуля ──────────────────────────────────────────────────
 
 
 def _fingerprint(store_root: Path) -> tuple:
@@ -219,5 +219,5 @@ def _load_skill_index(skill_index_path: Path) -> dict:
         return pickle.load(f)
 
 
-# server 进程级单例：build_manifest 用它做画像推荐 + 跨 sync 复用缓存。
+# Process-level синглтон сервера: build_manifest использует его для рекомендаций по профилю + переиспользования кэша между sync.
 RECOMMENDER = ClientProfileRecommender()

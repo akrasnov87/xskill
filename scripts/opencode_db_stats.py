@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-# ---------- 定位 opencode.db ----------
+# ---------- поиск opencode.db ----------
 
 def candidate_paths() -> list[Path]:
     """按平台返回 opencode.db 的候选位置（不保证存在）。
@@ -38,17 +38,17 @@ def candidate_paths() -> list[Path]:
     home = Path.home()
     cands: list[Path] = []
 
-    # 1) XDG_DATA_HOME（所有平台优先）
+    # 1) XDG_DATA_HOME (приоритет на всех платформах)
     xdg = os.environ.get("XDG_DATA_HOME")
     if xdg:
         cands.append(Path(xdg) / "opencode" / "opencode.db")
 
-    # 2) 平台默认
+    # 2) пути платформы по умолчанию
     cands.append(home / ".local" / "share" / "opencode" / "opencode.db")
 
-    # 3) 兜底
+    # 3) запасные варианты
     if sys.platform.startswith("win"):
-        # 极少数情况下可能走原生 Windows 目录，作为兜底
+        # в исключительных случаях может быть нативный каталог Windows — как запасной вариант
         for env in ("LOCALAPPDATA", "APPDATA"):
             v = os.environ.get(env)
             if v:
@@ -58,7 +58,7 @@ def candidate_paths() -> list[Path]:
 
     cands.append(home / ".opencode" / "opencode.db")
 
-    # 去重保序
+    # дедупликация с сохранением порядка
     seen: set[str] = set()
     uniq: list[Path] = []
     for p in cands:
@@ -83,7 +83,7 @@ def locate_db(explicit: str | None) -> Path:
     )
 
 
-# ---------- 工具 ----------
+# ---------- утилиты ----------
 
 def open_ro(path: Path) -> sqlite3.Connection:
     """只读打开 SQLite 数据库（避免影响在跑的 opencode）。"""
@@ -137,7 +137,7 @@ def col_exists(conn: sqlite3.Connection, table: str, col: str) -> bool:
     return False
 
 
-# ---------- 统计 ----------
+# ---------- статистика ----------
 
 def collect_stats(db_path: Path, top: int) -> dict:
     size = db_path.stat().st_size
@@ -150,7 +150,7 @@ def collect_stats(db_path: Path, top: int) -> dict:
     with open_ro(db_path) as conn:
         conn.row_factory = sqlite3.Row
 
-        # 总行数
+        # общее число строк
         counts = {}
         for t in ("session", "message", "part", "project", "workspace", "todo",
                   "event", "session_message", "session_share", "permission"):
@@ -162,7 +162,7 @@ def collect_stats(db_path: Path, top: int) -> dict:
             info["warning"] = "session 表不存在，无法统计轨迹"
             return info
 
-        # 时间范围
+        # диапазон времени
         row = conn.execute(
             "SELECT min(time_created) AS first, max(time_created) AS last,"
             "       max(time_updated) AS last_update FROM session"
@@ -173,7 +173,7 @@ def collect_stats(db_path: Path, top: int) -> dict:
             "last_updated": fmt_ts(row["last_update"]),
         }
 
-        # 聚合: token / cost
+        # агрегация: token / cost
         agg_cols = []
         for c in ("cost", "tokens_input", "tokens_output", "tokens_reasoning",
                   "tokens_cache_read", "tokens_cache_write"):
@@ -184,7 +184,7 @@ def collect_stats(db_path: Path, top: int) -> dict:
             row = conn.execute(f"SELECT {select} FROM session").fetchone()
             info["totals"] = {c: row[c] for c in agg_cols}
 
-        # 每个 project 的 session 数
+        # число session на каждый project
         if table_exists(conn, "project"):
             rows = conn.execute(
                 "SELECT p.id, p.name, p.worktree, count(s.id) AS n_sessions "
@@ -201,7 +201,7 @@ def collect_stats(db_path: Path, top: int) -> dict:
                 for r in rows
             ]
 
-        # agent / model 分布
+        # распределение agent / model
         if col_exists(conn, "session", "agent"):
             rows = conn.execute(
                 "SELECT COALESCE(agent,'(none)') AS k, count(*) AS n "
@@ -216,7 +216,7 @@ def collect_stats(db_path: Path, top: int) -> dict:
                 {"model": _pretty_model(r["model"]), "sessions": r["n"]} for r in rows
             ]
 
-        # 每条 session 的 message 数 (平均/中位/最大)
+        # число message в каждой session (среднее/медиана/максимум)
         if table_exists(conn, "message"):
             rows = conn.execute(
                 "SELECT session_id, count(*) AS n FROM message GROUP BY session_id"
@@ -232,7 +232,7 @@ def collect_stats(db_path: Path, top: int) -> dict:
                     "empty_sessions": counts.get("session", 0) - len(ns),
                 }
 
-        # 最近 N 条 session
+        # последние N session
         if top > 0:
             extra_cols = [c for c in ("agent", "model", "cost",
                                        "tokens_input", "tokens_output")
@@ -255,7 +255,7 @@ def collect_stats(db_path: Path, top: int) -> dict:
     return info
 
 
-# ---------- 输出 ----------
+# ---------- вывод ----------
 
 def print_human(info: dict) -> None:
     print(f"opencode DB : {info['db_path']}")

@@ -165,7 +165,7 @@ def _by_id() -> dict[str, Path]:
     return {path.stem: path for path in _traj_files()}
 
 
-# ── 卡片渲染 ──────────────────────────────────────────────────────────
+# ── Рендеринг карточек ────────────────────────────────────────────────
 
 @dataclass
 class _Section:
@@ -264,7 +264,7 @@ def render_card(path: Path) -> str:
     if folded:
         rows.append(f"（另有 {folded} 条重复问句已折叠）")
 
-    # 收尾取最后一段有实义的回答；已经作为答句列过就不重复。
+    # Для заключения берём последний содержательный ответ; если он уже был показан как ответ — не дублируем.
     tail = ""
     for section in reversed(assistants):
         if section.start in seen_answers:
@@ -288,7 +288,7 @@ def render_card(path: Path) -> str:
         parts.append(footer)
         return "\n".join(parts)
 
-    # 超预算时从中间删问答行；头、尾、精读指引必须保住。
+    # При превышении бюджета удаляем Q&A-строки из середины; шапку, хвост и подсказку deep-read сохраняем обязательно.
     kept_rows = list(rows)
     dropped = 0
     while len(assemble(kept_rows)) > CARD_CHAR_CAP and len(kept_rows) > 4:
@@ -392,7 +392,7 @@ def _search_by_query(query: str, take: int, context: int = 0) -> str:
     roots = _traj_roots()
     if not shutil.which("rg"):
         return _search_by_query_python(query, take, roots, context)
-    # 一遍 rg -c 同时拿命中文件与每文件命中处数
+    # Одним прогоном rg -c получаем файлы с совпадениями и число совпадений в каждом
     counts: dict[Path, int] = {}
     for root in roots:
         if not root.is_dir():
@@ -485,7 +485,7 @@ def _search_by_query_python(
     return head + "\n" + "\n".join(rows)
 
 
-# ── 工具 ─────────────────────────────────────────────────────────────
+# ── Инструменты ───────────────────────────────────────────────────────
 
 @tool(name="traj_search")
 def traj_search(
@@ -619,7 +619,7 @@ def atom_search(query: str, top_k: int = 8) -> str:
         store = _atom_store_for(root)
         try:
             hits = store.vector_search(text, cached, top_k=take)
-        except Exception as exc:  # noqa: BLE001 — 工具必须返回文本
+        except Exception as exc:  # noqa: BLE001 — инструмент обязан возвращать текст
             return f"error: 语义检索失败: {exc}"
         for hit in hits:
             merged.append((float(hit.get("similarity", 0.0)), hit["atom_id"], store))
@@ -639,11 +639,11 @@ def atom_search(query: str, top_k: int = 8) -> str:
         seen_atoms.add(atom_id)
         try:
             atom = store.load(atom_id)
-        except Exception:  # noqa: BLE001, S112 — 单条坏原子不拖垮整次检索
+        except Exception:  # noqa: BLE001, S112 — один плохой atom не топит весь поиск
             continue
         path = lookup.get(atom.traj_id)
         if path is None:
-            continue  # 轨迹不在可读根里（比如 on hold），不外泄
+            continue  # Траектория не в читаемых корнях (например on hold) — не раскрываем
         total = _line_count(path)
         if _atom_offsets_ok(atom, total):
             where = f"L{atom.offset_start}-{atom.offset_end}"
@@ -756,7 +756,7 @@ def read_traj(traj_id: str, offset: int = 1, limit: int = 120) -> str:
     footer = f"\n\n已精读不同轨迹 {read_count} 条。"
     if end < total:
         footer += f"本条还剩 {total - end} 行，续读 offset={end + 1}。"
-    # 只在新读到一条轨迹时催，续读同一条不重复催。
+    # Напоминаем только при первом прочтении новой траектории; при дочитывании той же — не повторяем.
     if first_time and read_count % WIKI_NUDGE_EVERY == 0:
         footer += (
             "现在用 wiki_edit（old_string 留空）把这一批轨迹的要点追加进 "

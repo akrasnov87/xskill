@@ -44,12 +44,12 @@ logger = logging.getLogger("xskill.skill_edit_agent")
 
 _PROMPTS_DIR = Path(__file__).resolve().parent.parent / "agents" / "prompts"
 
-# description 硬限制（Claude 截断阈值）
+# Жёсткий лимит description (порог усечения в Claude)
 DESC_HARD_LIMIT = 1024
 
 
 # ═══════════════════════════════════════════════════════════════════
-# prompt 装载
+# Загрузка промптов
 # ═══════════════════════════════════════════════════════════════════
 
 def _load_prompt(name: str) -> str:
@@ -58,7 +58,7 @@ def _load_prompt(name: str) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 公共入口
+# Публичные точки входа
 # ═══════════════════════════════════════════════════════════════════
 
 def optimize_description(
@@ -117,7 +117,7 @@ def optimize_description(
     seed = int(opt_cfg.get("seed", 42))
     catalog_max_skills = int(opt_cfg.get("catalog_max_skills", 12))
     catalog_desc_cap = int(opt_cfg.get("catalog_desc_cap", 256))
-    # 探针单 case 墙钟兜底（秒）；0/负数=关闭。见 trigger_probe.probe_trigger。
+    # Wall-clock предохранитель на один case пробника (сек); 0/отрицательное = выключено. См. trigger_probe.probe_trigger.
     probe_case_timeout = float(opt_cfg.get("probe_case_timeout", 60.0) or 0.0)
 
     skill_md = skill_dir / "SKILL.md"
@@ -132,28 +132,28 @@ def optimize_description(
     if not current_description:
         raise ValueError(f"SKILL.md 没有 description，无法优化: {skill_md}")
 
-    # LLM 调用计数器（闭包共享，命中 max_llm_calls 抛 _LLMBudgetExhausted）。
-    # case 生成/improve/shorten 走 budget.chat；探针每跑一轮走 budget.consume。
+    # Счётчик вызовов LLM (общий через замыкание; при max_llm_calls бросает _LLMBudgetExhausted).
+    # Генерация case/improve/shorten идут через budget.chat; каждый прогон пробника — через budget.consume.
     budget = _Budget(max_calls=max_llm_calls)
 
     opt_root = skill_dir / ".description_optimization"
     safe_mkdir(opt_root)
 
-    # ── 1. case 生成（缓存复用）─────────────────────────────────
+    # ── 1. Генерация case (кэш переиспользуется) ────────────────────
     cases = _load_or_generate_cases(
         opt_root, llm, budget, skill_name, current_description,
         skill_content, n_cases,
     )
 
-    # ── 2. train/test split（分层 + 确定性）────────────────────
+    # ── 2. train/test split (стратификация + детерминизм) ───────────
     train, test = stratified_split(cases, train_frac=train_frac, seed=seed)
     logger.info(
         "description_opt[%s]: %d cases → %d train / %d test",
         skill_name, len(cases), len(train), len(test),
     )
 
-    # 诱饵清单按 query 预算一次（同 query 跨候选/跨轮复用，省 embedding）。
-    # 每个 query 的竞争对手可不同——这正是"不同技能列表触发率不同"的来源。
+    # Decoy-каталог строится один раз на query (одинаковые query переиспользуются между кандидатами и раундами — экономия embedding).
+    # У каждого query конкуренты могут отличаться — именно из этого растёт «разная частота триггеров при разных списках навыков».
     if catalog_provider is not None:
         # Клиентский desc_opt: embedding остаётся на сервере, клиент получает
         # готовый decoy-каталог через callback (REST /desc-opt/catalog).
@@ -170,9 +170,9 @@ def optimize_description(
             for c in cases
         }
 
-    # 无竞争模式显式标记：诱饵清单全空（索引缺失重建失败 / 全库只有本 skill）
-    # 时分数没有竞争区分度——绝不许悄悄当正常分。catalog_size 随结果/registry/
-    # summary 一路带出去，看板与复盘据此降权。
+    # Режим без конкуренции помечается явно: когда decoy-каталог пуст (нет индекса и перестроение
+    # не удалось / в базе только этот навык), оценка лишена конкурентной различимости — тихо выдавать
+    # её за обычную нельзя. catalog_size проносится через результат/registry/summary — дашборд и разбор снижают его вес.
     avg_catalog = 0
     if cases:
         avg_catalog = round(
@@ -187,7 +187,7 @@ def optimize_description(
             skill_name,
         )
 
-    # 实验目录
+    # Каталог экспериментов
     exp_id = _next_exp_id(opt_root)
     ts = time.strftime("%Y%m%d-%H%M%S")
     exp_dir = opt_root / f"{exp_id}_{ts}"
@@ -195,9 +195,9 @@ def optimize_description(
 
     attempts_path = exp_dir / "attempts.jsonl"
 
-    # ── 3+4. 进化（improve loop）─────────────────────────────────
-    # 候选 = 原始 desc + 每轮 improve 产出。每个候选先在 train 上评（拿失败
-    # 喂下一轮），最后统一在 test 上评选优。
+    # ── 3+4. Эволюция (improve loop) ────────────────────────────────
+    # Кандидаты = исходный desc + результат каждого раунда improve. Каждый кандидат сначала
+    # оценивается на train (неудачи уходят в следующий раунд), затем все выбираются по test.
     candidates: list[dict] = []
 
     def _record_candidate(iteration: int, desc: str) -> dict:
@@ -227,7 +227,7 @@ def optimize_description(
         return entry
 
     try:
-        # 原始 desc 作为 iter 0 候选
+        # Исходный desc как кандидат iter 0
         _record_candidate(0, current_description)
 
         improve_tmpl = _load_prompt("improve_description.txt")
@@ -263,7 +263,7 @@ def optimize_description(
             "用已有候选选优", skill_name, max_llm_calls,
         )
 
-    # ── 5. 筛选（test 选优；D3/D4）──────────────────────────────
+    # ── 5. Отбор (выбор лучшего по test; D3/D4) ─────────────────────
     best = _select_best_on_test(
         candidates, test, budget, skill_name, catalog_by_query,
         runs_per_case, exp_dir, current_description, attempts_path,
@@ -271,7 +271,7 @@ def optimize_description(
         case_timeout=probe_case_timeout,
     )
 
-    # ── 6. 写回 frontmatter ─────────────────────────────────────
+    # ── 6. Запись обратно в frontmatter ────────────────────────────
     best_desc = best["description"]
     if best_desc != current_description:
         fm_dict["description"] = best_desc
@@ -292,8 +292,8 @@ def optimize_description(
         no_competition=no_competition,
     )
 
-    # 持久化离线探针触发率（看板用）。version_sha = 当前 main（本次写回将由随后
-    # 的 commit 产新 sha，故此处记的是父版本/首版可空）。失败只 log 不阻断。
+    # Персистентность частоты триггеров офлайн-пробника (для дашборда). version_sha = текущий main
+    # (эту запись обновит следующий commit, поэтому здесь — родительская версия; у первого может быть пустой). Сбой — только лог, без блокировки.
     if record_eval:
         try:
             from xskill.canary import main_sha as _main_sha
@@ -324,7 +324,7 @@ def optimize_description(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# LLM 预算
+# Бюджет LLM
 # ═══════════════════════════════════════════════════════════════════
 
 class _LLMBudgetExhausted(Exception):
@@ -350,7 +350,7 @@ class _Budget:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# case 生成 / 缓存
+# Генерация case / кэш
 # ═══════════════════════════════════════════════════════════════════
 
 def _load_or_generate_cases(
@@ -368,8 +368,8 @@ def _load_or_generate_cases(
         except (json.JSONDecodeError, OSError):
             logger.warning("cases.json 损坏，重新生成: %s", cache)
 
-    # case_gen.txt 含一段字面 JSON 示例（带花括号），不能用 str.format（会被
-    # 当占位符解析）。这里用显式 replace 注入三个占位符，prompt 文本保持原文。
+    # В case_gen.txt есть буквальный JSON-пример (с фигурными скобками), поэтому str.format
+    # неприменим (скобки сочли бы плейсхолдерами). Три подстановки делаются явным replace, текст промпта не меняется.
     tmpl = _load_prompt("case_gen.txt")
     prompt = (
         tmpl.replace("{skill_name}", skill_name)
@@ -393,10 +393,10 @@ def _load_or_generate_cases(
 def _parse_cases_json(raw: str) -> list[dict]:
     """从 LLM 回复里抠出 JSON 数组。"""
     text = raw.strip()
-    # 去掉 ```json ... ``` 围栏
+    # Снять огораживание ```json ... ```
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
-    # 找第一个 [ 到最后一个 ]
+    # От первой [ до последней ]
     start = text.find("[")
     end = text.rfind("]")
     if start == -1 or end == -1 or end < start:
@@ -427,7 +427,7 @@ def _normalize_cases(data: list[dict]) -> list[dict]:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# train/test split（分层 + 确定性）
+# train/test split (стратификация + детерминизм)
 # ═══════════════════════════════════════════════════════════════════
 
 def stratified_split(
@@ -445,7 +445,7 @@ def stratified_split(
         g = list(group)
         rng.shuffle(g)
         n_train = int(round(len(g) * train_frac))
-        # 至少各留一个（只要 group ≥ 2）
+        # Оставить минимум по одному с каждой стороны (пока группа ≥ 2)
         if len(g) >= 2:
             n_train = max(1, min(len(g) - 1, n_train))
         return g[:n_train], g[n_train:]
@@ -456,7 +456,7 @@ def stratified_split(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 触发判定（真跑代理闭环探针，见 trigger_probe.py）
+# Определение триггера (замкнутый пробник с реальным прогоном агента, см. trigger_probe.py)
 # ═══════════════════════════════════════════════════════════════════
 
 def _score_description(
@@ -485,7 +485,7 @@ def _score_description(
         runs: list[dict] = []
         n_hit = 0
         for _ in range(runs_per_case):
-            budget.consume()  # 每跑一轮探针计一次预算（命中上限抛 _LLMBudgetExhausted）
+            budget.consume()  # каждый прогон пробника тратит единицу бюджета (при лимите бросает _LLMBudgetExhausted)
             chosen = probe_trigger(
                 query, skill_name, desc, catalog,
                 agno_agent_factory=agno_agent_factory, desc_cap=desc_cap,
@@ -574,12 +574,12 @@ def _enforce_limit(desc: str, llm: Any, budget: _Budget) -> str:
     shortened = _parse_new_description(raw)
     if shortened and len(shortened) <= DESC_HARD_LIMIT:
         return shortened
-    # 兜底硬截断（绝不放过 >1024 的 desc 进 frontmatter）
+    # Страховочное жёсткое усечение (никогда не пропускать desc >1024 в frontmatter)
     return (shortened or desc)[:DESC_HARD_LIMIT]
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 选优（test 集；D3/D4）
+# Выбор лучшего (набор test; D3/D4)
 # ═══════════════════════════════════════════════════════════════════
 
 def _select_best_on_test(
@@ -598,7 +598,7 @@ def _select_best_on_test(
                 tag=f"iter{c['iter']}_test", case_timeout=case_timeout,
             )
         except _LLMBudgetExhausted:
-            # 预算耗尽：未评的候选 test_score 留 None，不参与选优
+            # Бюджет исчерпан: не оценённые кандидаты получают test_score = None и в отборе не участвуют
             logger.warning(
                 "description_opt[%s]: test 评估命中预算上限，候选 iter %d 起未评",
                 skill_name, c["iter"],
@@ -613,7 +613,7 @@ def _select_best_on_test(
 
     evaluated = [c for c in candidates if c["test_score"] is not None]
     if not evaluated:
-        # 一个都没评上（极端预算耗尽）→ 守住原始 desc
+        # Не оценён ни один (крайний расход бюджета) → держим исходный desc
         original = next(
             (c for c in candidates if c["description"] == current_description),
             candidates[0],
@@ -623,11 +623,11 @@ def _select_best_on_test(
 
     best_score = max(c["test_score"] for c in evaluated)
     tied = [c for c in evaluated if c["test_score"] == best_score]
-    # 平手偏好原始 desc（稳定性）
+    # При ничьей приоритет у исходного desc (стабильность)
     for c in tied:
         if c["description"] == current_description:
             return c
-    # 否则取最早产生的（iter 最小）
+    # Иначе берём самого раннего (минимальный iter)
     return min(tied, key=lambda c: c["iter"])
 
 
@@ -701,7 +701,7 @@ def _write_summary(
             "test_score": best["test_score"],
         },
         "chosen_reason": reason,
-        # 无竞争模式标记：catalog_size=0 时分数无竞争区分度，复盘/看板降权
+        # Метка режима без конкуренции: при catalog_size=0 оценка лишена конкурентной различимости — разбор/дашборд снижают вес
         "catalog_size": int(catalog_size),
         "no_competition": bool(no_competition),
     }

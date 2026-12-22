@@ -65,9 +65,9 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
     端点**物理不注册**（404），只保留聚合数字类 GET 端点。这是给独立只读部署
     （dashboard_standalone）用的闸，不是中间件式拦截——路由根本不存在。
     serve 内置挂载保持默认 True。"""
-    # 看板归类口径：缺 source_harness/source_model 的历史轨迹归到哪个桶。
-    # 显式传入优先（serve 挂载从 dashboard_config 传）；否则直接读 config.yaml 的
-    # dashboard 段（独立只读实例走这条，不需要 api_key）。留空均退 'unknown'。
+    # Критерий классификации на дашборде: в какую корзину попадают исторические траектории без source_harness/source_model.
+    # Явно переданные значения приоритетны (при монтировании serve передаются из dashboard_config); иначе читаем напрямую
+    # секцию dashboard в config.yaml (по этому пути идёт самостоятельный read-only инстанс, api_key не нужен). Пустое — везде откат к 'unknown'.
     if default_harness is None or default_model is None:
         from xskill.config import dashboard_attribution_defaults
         attr = dashboard_attribution_defaults()
@@ -355,7 +355,7 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
             }
         return page
 
-    # 单 skill 详情含用户名、commit 主题和贡献原子；只挂到内置看板。
+    # Детали одного навыка содержат имена пользователей, темы commit и атомы вкладов; монтируем только на встроенный дашборд.
 
     @sensitive_router.get("/api/v1/dashboard/skill/{name}/detail")
     def skill_detail(name: str) -> dict:
@@ -466,7 +466,7 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
 
-    # 文件名、文件正文和 diff 都属于 skill 内容；只挂到内置看板。
+    # Имена файлов, содержимое файлов и diff относятся к содержимому навыка; монтируем только на встроенный дашборд.
     @sensitive_router.get("/api/v1/dashboard/skill/{name}/tree")
     def skill_tree(name: str) -> dict:
         """skill 目录的文件树（相对路径 + 类型 + 大小）。"""
@@ -491,9 +491,9 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
         """某版本相对其父提交的 unified diff（前端渲染红绿）。"""
         return {"sha": sha, "diff": _git_show(_skill_path(skill_dir, name), sha)}
 
-    # ── UX 分查询：版本聚合 + atom 关联（自有 skill / 三方 skill 分端点）──
+    # ── Запросы UX-оценок: агрегация по версиям + связь с атомами (собственные / сторонние навыки — отдельные эндпоинты) ──
 
-    # 版本级 UX 聚合可公开；逐条评分及关联原子只挂到内置看板。
+    # Агрегированные UX по версиям могут быть публичными; поштучные оценки и связанные атомы — только на встроенном дашборде.
     @router.get("/api/v1/dashboard/skill/{name}/ux")
     def skill_ux(name: str, side: Optional[str] = None,
                  days: int = 30) -> dict:
@@ -549,7 +549,7 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
         hub = _build_skillhub()
         if hub is None:
             raise HTTPException(status_code=404, detail="skillhub disabled")
-        _skillhub_path(hub, name)  # 越权校验 + 存在校验
+        _skillhub_path(hub, name)  # Проверка на превышение полномочий + проверка существования
         versions = hub.ux_scores_by_version(name, days=days)
         return {
             "skill": name,
@@ -575,13 +575,13 @@ def build_dashboard_router(db_path: Optional[Path] = None, *,
             "scores": scores,
         }
 
-    # ── 离线探针触发率（Phase 2）：历史 / 逐 case / 重跑 action ──────
+    # ── Срабатываемость офлайн-проб (Phase 2): история / по case / action перезапуска ──────
 
-    # 评测历史是分数聚合；逐 case query 和重跑操作只挂到内置看板。
+    # История оценок — агрегация баллов; запросы по case и операции перезапуска монтируем только на встроенный дашборд.
     @router.get("/api/v1/dashboard/skill/{name}/trigger")
     def skill_trigger(name: str) -> dict:
         """该 skill 的离线探针触发率历史(按 skill/版本)——区别于线上真实使用率。"""
-        _skill_path(skill_dir, name)  # 越权校验
+        _skill_path(skill_dir, name)  # Проверка на превышение полномочий
         return {"name": name, "history": trigger_eval_for_skill(name, db_path=db_path)}
 
     @sensitive_router.get("/api/v1/dashboard/skill/{name}/trigger/cases")
@@ -660,7 +660,7 @@ def _trigger_cases(root: Path, exp: Optional[str]) -> dict:
     return {"exp": chosen, "exps": exps, "cases": cases, "summary": summary}
 
 
-# ── skill 目录读取 + git 只读助手（自包含，不依赖主 app）─────────────
+# ── Чтение каталога навыка + read-only git-помощники (самодостаточно, без зависимости от главного app) ──────────────
 
 def _skill_path(skill_dir: Path, name: str) -> Path:
     """解析并校验 skill 子目录，防 name 里塞 ``../`` 越权。"""
@@ -734,7 +734,7 @@ def _price_health() -> Optional[dict]:
         return None
 
 
-# ── UX 分查询端点用的 helpers ──────────────────────────────────────
+# ── Helpers для эндпоинтов запросов UX-оценок ──────────────────────────────────────
 
 def _resolve_traj_root() -> Optional[Path]:
     """best-effort 解析 team server 的 traj_root（供 ux/atoms 端点反查 atom）。
@@ -839,8 +839,8 @@ def _register_explorer_endpoints(router: APIRouter, db_path: Optional[Path],
         profile_viz = ProfileViz(pdb, skill_dir=skill_dir, db_path=db_path,
                                  skillhub_index=skillhub_index_for(db_path))
 
-        # 廉价内容指纹:输入不变则命中,不做投影。画像按 client_id 存,看板行的 uid
-        # 对命名用户是 user_name(#97)——首次拿不到指纹时按名反查 client_id 重试。
+        # Дешёвый отпечаток содержимого: при неизменном входе — попадание, без проекций. Профили хранятся по client_id, uid в строках дашборда
+        # для именованных пользователей — это user_name (#97) — если отпечаток в первый раз не получен, находим client_id по имени и повторяем.
         effective_key = user_key
         fingerprint = profile_viz.scatter_input_fingerprint(user_key)
         if fingerprint is None:
@@ -879,7 +879,7 @@ def _register_explorer_endpoints(router: APIRouter, db_path: Optional[Path],
             return {"status": "pending", "user": effective_key, "method": method,
                     "note": "画像散点计算中，请稍候…"}
 
-        # 独立只读实例(无常驻服务)或服务不收:直算并物化,下次即命中。
+        # Самостоятельный read-only инстанс (без фоновой службы) или сервис не принимает: считаем напрямую и материализуем, следующий запрос — попадание.
         payload = profile_viz.user_scatter(effective_key, method=method)
         write_scatter_cache(effective_key, method, fingerprint, payload,
                             db_path=db_path)

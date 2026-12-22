@@ -53,19 +53,19 @@ class LLMClient:
     base_url: str
     model: str
     api_key: str
-    # max_tokens 是模型 thinking + content 的总预算。对 deepseek-v4-flash
-    # 这类 thinking model，reasoning 会先吃掉一部分 budget，剩下的才落到
-    # XML/JSON content；之前默认 1500 偏紧，复杂 traj 上经常出现"返回 0
-    # chars"或"截断在某个标签中段"导致 meta validate 失败 fallback rule。
-    # 10000 给 thinking + 实际输出留足空间。``llm.max_tokens`` 在 config
-    # 里可覆盖；缩小可省 token 费但要承担更高 fallback 率。
+    # max_tokens — общий бюджет модели на thinking + content. Для thinking-моделей
+    # типа deepseek-v4-flash reasoning сначала съедает часть бюджета, и только остаток
+    # достаётся XML/JSON content; прежний дефолт 1500 был тесноват: на сложных traj часто
+    # возникало «вернулось 0 chars» или «обрыв на середине тега» → meta validate падал, срабатывал fallback rule.
+    # 10000 оставляет достаточно места для thinking + фактического вывода. ``llm.max_tokens`` в config
+    # можно переопределить; уменьшение экономит расходы на токены, но повышает долю fallback.
     max_tokens: int = 10000
     temperature: float = 0.0
     # Таймаут одного запроса (сек). qwen4 reasoning на больших промптах
     # (client-side edit/роутер) может думать минуты — 60с мало.
     request_timeout: float = 60.0
-    # 限流配置；None = 不限流(快路径)。
-    # 详见 src/xskill/utils/rate_limit.py 与 docs/adr/0001。
+    # Конфигурация ограничения частоты; None = без ограничения (быстрый путь).
+    # Подробнее: src/xskill/utils/rate_limit.py и docs/adr/0001.
     rate_limit_cfg: "Optional[dict]" = field(default=None)
     usage_ledger: Any = field(default=None, repr=False)
     _client: Any = field(default=None, repr=False)
@@ -90,8 +90,8 @@ class LLMClient:
             api_key=api_key,
             usage_ledger=usage_ledger,
         )
-        # 允许 config 覆盖 max_tokens / temperature（缺省则用 dataclass 默认）。
-        # 之前这里不读 max_tokens，导致 yaml 配了也不生效。
+        # Разрешаем config переопределять max_tokens / temperature (по умолчанию — дефолты dataclass).
+        # Раньше здесь не читали max_tokens — настроенное в yaml не действовало.
         if "max_tokens" in cfg:
             kwargs["max_tokens"] = int(cfg["max_tokens"])
         if "temperature" in cfg:
@@ -116,7 +116,7 @@ class LLMClient:
     def chat(self, prompt: str, system: str = "") -> str:
         """单轮对话，返回文本"""
         if self.rate_limit_cfg:
-            # 走限流 wrapper —— 共享按 base_url 注册的桶
+            # Идём через wrapper ограничения частоты — общий бакет, зарегистрированный по base_url
             from xskill.utils.rate_limit import (
                 RateLimitedLLM, get_or_create_request_limiter,
             )
@@ -230,7 +230,7 @@ class EmbedClient:
     base_url: str
     model: str
     api_key: str
-    dim: int = 0  # 0 = 未探测
+    dim: int = 0  # 0 = ещё не исследовано
     api_style: EmbedApiStyle = "openai"
     rate_limit_cfg: "Optional[dict]" = field(default=None, repr=False)
     usage_ledger: Any = field(default=None, repr=False)
@@ -296,7 +296,7 @@ class EmbedClient:
             "/embeddings",
             {"model": self.model, "input": text},
         )
-        # 旁路记账(Issue #43);embeddings response 自带 usage.total_tokens。
+        # Учёт в обход (Issue #43); в embeddings response уже есть usage.total_tokens.
         from xskill.usage import get_ledger
         ledger = (
             self.usage_ledger
@@ -384,7 +384,7 @@ class EmbedClient:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 工厂函数
+# Фабричные функции
 # ═══════════════════════════════════════════════════════════════════
 
 def create_embed_client(

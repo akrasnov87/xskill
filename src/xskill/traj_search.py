@@ -113,7 +113,7 @@ def _as_line_offset(value: Any) -> int | None:
 
 
 def _hit_sort_key(hit: dict[str, Any]) -> tuple:
-    # 优先排序包含语义向量分的结果，同档次按综合得分及轨迹 ID 降序排列
+    # Приоритетная сортировка результатов, содержащих семантический векторный балл; в рамках одного уровня — по убыванию совокупного балла и ID траектории
     has_vector = 0 if hit.get("vector_similarity") is None else 1
     return (
         -has_vector,

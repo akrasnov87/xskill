@@ -775,7 +775,7 @@ async def _wait_profile_idle(
             last_status = await _profile_metrics(client)
         except StatusContractError:
             raise
-        except Exception as exc:  # noqa: BLE001 — 轮询边界,记录后继续到有界超时
+        except Exception as exc:  # noqa: BLE001 — граница опроса: пишем и продолжаем до ограниченного таймаута
             poll_error_type = type(exc).__name__
             if poll_error_type != last_poll_error_type:
                 logger.warning(
@@ -897,7 +897,7 @@ async def _wait_watcher_target(
             last_status = await _watcher_status(client)
         except StatusContractError:
             raise
-        except Exception as exc:  # noqa: BLE001 — 轮询边界,记录后继续到有界超时
+        except Exception as exc:  # noqa: BLE001 — граница опроса: пишем и продолжаем до ограниченного таймаута
             poll_error_type = type(exc).__name__
             if poll_error_type != last_poll_error_type:
                 logger.warning("watcher status poll failed: %s", poll_error_type)
@@ -1335,8 +1335,8 @@ async def run_scenario(
             delta_status_before = await _profile_metrics(client)
             delta_ended_at_before = _profile_round_ended_at(delta_status_before)
             delta_wave["profile_ended_at_before"] = delta_ended_at_before
-            # 先关 embedding gate 再写增量，避免 1s 周期恰好在基线与写入之间
-            # 启动并完成，导致本波变化被上一轮提前消费。
+            # сначала закрываем embedding gate, потом пишем инкремент, чтобы 1-секундный цикл
+            # не успел стартовать и завершиться между базой и записью, съев изменения этой волны раньше времени.
             state.set_embed_phase("one_new_atom", released=False)
             _seed_delta_atoms(
                 prepared["clients"],
@@ -1370,8 +1370,8 @@ async def run_scenario(
                 description="all SkillEdit tasks to graduate",
                 interval=0.5,
             )
-            # /watcher/status 只保存最近一轮。成功证据已在 cold 波期间按 ended_at
-            # 捕获并累计，最终空轮不得覆盖；这里仅保留最新状态供诊断。
+            # /watcher/status хранит только последний раунд. Доказательства успеха уже собраны и
+            # накоплены по ended_at во время cold-волны; финальный пустой раунд их не перетирает; здесь — только свежий статус для диагностики.
             latest_watcher_status = await _watcher_status(client)
             if latest_watcher_status is None or not latest_watcher_status["ok"]:
                 safe_status = _safe_watcher_status(latest_watcher_status, None)
@@ -1388,8 +1388,8 @@ async def run_scenario(
                     "X-Xskill-Client": prepared["clients"][0]["client_id"],
                 },
             )
-            # delta 已等待到一个严格校验的新空闲轮；此后没有画像业务写入。
-            # 不为“最终态”人为再等一轮空任务，避免慢子进程清理造成假失败。
+            # delta уже дождался строго проверенного нового idle-раунда; после этого записей в профили нет.
+            # Искусственно ждать ещё один пустой раунд ради «финального состояния» не будем — медленная очистка подпроцессов дала бы ложный провал.
             result["profile_metrics"]["final_idle"] = delta_metrics
             result["skill_convergence"] = _skill_convergence(skill_root, args.skills)
             result["profile_convergence"] = _profile_convergence(
@@ -1448,7 +1448,7 @@ async def run_scenario(
                     result["watcher_final_state"] = _safe_watcher_status(
                         latest_watcher_status, None,
                     )
-                except Exception as exc:  # noqa: BLE001 — 诊断边界,记录安全类型
+                except Exception as exc:  # noqa: BLE001 — граница диагностики: фиксируем безопасный тип
                     error_type = type(exc).__name__
                     logger.warning(
                         "final watcher status poll failed: %s", error_type,
@@ -1529,9 +1529,9 @@ def validate_result(result: dict[str, Any]) -> list[str]:
         ):
             failures.append(f"{phase}: sync slot counts={slot_counts}")
         latency = sync["latency"]
-        # 300 个请求同刻到达且 watcher 正在落 300 个 Git 仓时，实测尾延迟
-        # 会包含单进程事件循环调度；6 秒 p95 / 7 秒最大值仍能区分正常
-        # 退化与基线中的超时、连接失败和线程池饥饿。
+        # когда 300 запросов приходят одновременно, а watcher в этот момент коммитит 300 Git-репозиториев,
+        # хвостовая задержка в замере включает планировщик одного event loop; p95 = 6 s / max = 7 s всё ещё
+        # отличают нормальную деградацию от таймаутов, обрывов соединений и голодания пула потоков базовой линии.
         if latency["p95_s"] is None or float(latency["p95_s"]) >= 6:
             failures.append(f"{phase}: sync p95={latency['p95_s']}")
         if latency["max_s"] is None or float(latency["max_s"]) >= 7:

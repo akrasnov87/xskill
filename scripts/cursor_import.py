@@ -52,7 +52,7 @@ def main() -> int:
         sid = jsonl.stem
         result = submit_trajectory(
             content=content,
-            format="cursor_transcripts_jsonl",  # 复用 adapter，跟 daemon 出的 md 一致
+            format="cursor_transcripts_jsonl",  # переиспользуем adapter, md будет как у daemon
             metadata={"session_id": sid, "source_jsonl": str(jsonl)},
             traj_id=f"traj_cursor_unknown_{sid[:8]}",
             traj_dir=out,

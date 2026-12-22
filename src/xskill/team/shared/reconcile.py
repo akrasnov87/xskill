@@ -41,20 +41,20 @@ def reconcile_skill_side(
     返回四种结果之一；只有 "checked_out" 会调 on_changed（用于 install）。
     """
     repo_dir = Path(repo_dir)
-    # 整段持 skill repo 锁——避免 has_pending_user_edit / rev-parse / checkout
-    # 三个 git 步骤之间被别的线程（cluster pool 的 init_skill_repo_on_baby、
-    # 同 watcher 的 canary 合并等）插队改 .git 状态。
+    # Весь блок держим под блокировкой skill repo — чтобы между тремя git-шагами has_pending_user_edit / rev-parse / checkout
+    # другие потоки (init_skill_repo_on_baby из cluster pool, canary-merge того же watcher и т.п.) не вклинивались
+    # и не меняли состояние .git.
     with skill_repo_lock(repo_dir):
-        # 步骤 2：用户正在手改 → 不碰，让路给 absorb / push-edit 链路
+        # Шаг 2: пользователь правит вручную → не трогаем, уступаем дорогу цепочке absorb / push-edit
         if has_pending_user_edit(repo_dir):
             logger.info("reconcile skip (pending user edit): %s", repo_dir.name)
             return "skipped_user_edit"
 
-        # 步骤 3：已对齐 → 不 checkout，但**仍记一条 install_history**。
-        # install_history 是"此刻盘上是哪 side"的时间序列——CS 归因 /
-        # CCSessionIngester 靠 lookup(t) 反查 session 当时用的哪 side。只在
-        # 真 checkout 时记会让"首次 reconcile 恰好已对齐"的场景留不下任何
-        # 记录，下游 lookup 全 None。"不动"指不动工作区，不指不记账。
+        # Шаг 3: уже выровнено → не делаем checkout, но **всё равно пишем одну запись install_history**.
+        # install_history — временной ряд «какая side сейчас на диске» — атрибуция CS /
+        # CCSessionIngester через lookup(t) задним числом определяет, какая side использовалась в сессии. Запись только при
+        # реальном checkout оставила бы сценарий «первая реконсиляция застала уже выровненным» без единой записи,
+        # и все downstream lookup были бы None. «Не трогаем» значит не трогаем рабочую область, а не «не пишем в журнал».
         code, cur, _ = run_git(["rev-parse", "HEAD"], cwd=str(repo_dir))
         if code == 0 and cur.strip() == target_sha:
             if record_history:
@@ -65,7 +65,7 @@ def reconcile_skill_side(
                 )
             return "already_aligned"
 
-        # 步骤 4：checkout 到 target + 记账
+        # Шаг 4: checkout на target + запись в журнал
         code, _, err = run_git(["checkout", "-B", "_active", target_sha], cwd=str(repo_dir))
         if code != 0:
             logger.warning("reconcile checkout failed: %s -> %s: %s",

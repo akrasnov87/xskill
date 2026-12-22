@@ -23,7 +23,7 @@ XS = HOME / ".xskill"
 CLAUDE_PROJ = HOME / ".claude" / "projects"
 OPENCODE_DB = HOME / ".local" / "share" / "opencode" / "opencode.db"
 REGISTRY_DB = XS / "registry.db"
-# 只处理活动 bridge 目录,跳过 .backup-* / .wiped-* 备份
+# обрабатываем только активные каталоги bridge, пропускаем бэкапы .backup-* / .wiped-*
 LIVE_DIRS = ["cc_sessions", "codex_sessions", "opencode_sessions", "ngagent_sessions"]
 
 
@@ -82,7 +82,7 @@ def main() -> int:
         try:
             reg.execute("ALTER TABLE trajectories ADD COLUMN source_model TEXT")
         except sqlite3.OperationalError:
-            pass   # 列已存在(get_connection 迁移过 / 本脚本重跑)
+            pass   # колонка уже существует (get_connection уже мигрировал / повторный запуск скрипта)
     stats: dict[str, list[int]] = {}   # eco -> [filled, already, unknown]
 
     for eco in LIVE_DIRS:

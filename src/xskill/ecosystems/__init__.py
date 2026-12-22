@@ -154,8 +154,8 @@ from xskill.ecosystems.install_ledger import (
     remove_owned_dest,
 )
 
-# sqlite-back 生态 id → spec 映射（`xskill read` / 上传入库按 --eco 选 spec）。
-# 只含 source_kind="sqlite" 的生态；JSONL 生态（cc/codex/...）不在此表。
+# sqlite-back: маппинг id экосистемы → spec (``xskill read`` / ингест при загрузке выбирают spec по --eco).
+# Только экосистемы с source_kind="sqlite"; JSONL-экосистемы (cc/codex/...) — не в этой таблице.
 SQLITE_SPEC_BY_ECO: dict = {
     "opencode": OPENCODE_SPEC,
     "ngagent": NGAGENT_SPEC,

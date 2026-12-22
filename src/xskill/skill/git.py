@@ -50,12 +50,12 @@ logger = logging.getLogger("xskill.git_lock")
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 默认 author/committer 身份
+# Идентичность author/committer по умолчанию
 # ═══════════════════════════════════════════════════════════════════
-# 系统 git 仓库可以从 .git/config 的 user.email/user.name 读身份；dulwich
-# 走 porcelain.commit 默认也读 config（在没有就会抛错）。为保持原有
-# init_skill_repo_on_baby 设的 ``xskill@local`` / ``xskill`` 身份，每次
-# commit 我们显式传 author/committer bytes，且仓库初始化时直接写 .git/config。
+# Системный git может брать идентичность из user.email/user.name в .git/config; dulwich
+# через porcelain.commit по умолчанию тоже читает config (а если нет — бросает исключение).
+# Чтобы сохранить идентичность ``xskill@local`` / ``xskill``, выставленную init_skill_repo_on_baby,
+# в каждом commit явно передаём author/committer bytes и при инициализации пишем .git/config.
 XSKILL_AUTHOR = b"xskill <xskill@local>"
 
 
@@ -70,15 +70,15 @@ def _write_repo_identity(repo: Repo) -> None:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Per-skill-repo 串行化 + 全进程写并发上限
+# Серилизация per-skill-repo + глобальный лимит конкурентных записей процесса
 # ═══════════════════════════════════════════════════════════════════
-# watcher 线程（SkillEditAgent）与线程池（cluster → init_skill_repo_on_baby）
-# 会并发对同一个 skill 的 .git 跑 git 操作，撞坏 .git/index 和 refs。
-# 这里用 per-repo RLock 串行化：
-#   - run_git 对每个 cwd 取该 repo 的 RLock——任意两个 git 操作不会同时
-#     操作同一个 repo；不同 repo 仍可并行。
-#   - skill_repo_lock(repo_dir) 给"必须原子的复合操作"（add+commit+branch）
-#     用，RLock 让其内部的 run_git 调用可重入不死锁。
+# Поток watcher (SkillEditAgent) и пул потоков (cluster → init_skill_repo_on_baby) могут
+# параллельно выполнять git-операции над .git одного навыка, ломая .git/index и refs.
+# Здесь серилизация per-repo RLock:
+#   - run_git для каждого cwd берёт RLock этого repo — любые две git-операции не трогают
+#     один repo одновременно; разные repo по-прежнему работают параллельно.
+#   - skill_repo_lock(repo_dir) — для «обязательно атомарных составных операций» (add+commit+branch);
+#     RLock позволяет вложенным вызовам run_git быть переповторяемыми без deadlock.
 _repo_locks: dict[str, threading.RLock] = {}
 _repo_locks_meta = threading.Lock()
 _repo_file_lock_state = threading.local()
@@ -303,10 +303,10 @@ def skill_repo_lock(
     与 ``run_git`` 用同一把 per-repo RLock 和跨进程文件锁。复合操作持锁
     期间内部的 ``run_git`` 调用可重入，不会自死锁。
     """
-    # 锁顺序固定为“全局写许可 -> 仓库锁”。若反过来，一个等待
-    # 全局许可的写任务会先占住仓库锁，连同仓的只读请求也会被堵住。
-    # limiter 和 RLock 都按线程可重入，复合写操作内嵌 run_git 不会重复
-    # 占用许可或自死锁。
+    # Порядок блокировок зафиксирован: «глобальный write-допуск -> lock репозитория». Иначе задача
+    # записи, ждущая глобального допуска, сначала займёт lock репозитория и заблокирует даже
+    # read-запросы к тому же repo. И limiter, и RLock переповторяемы на уровне потока: вложенный
+    # run_git внутри составной записи не займёт допуск повторно и не уйдёт в self-deadlock.
     with skill_repo_locks(
         (repo_dir,),
         use_git_write_limit=use_git_write_limit,
@@ -315,7 +315,7 @@ def skill_repo_lock(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 模板常量
+# Константы шаблонов
 # ═══════════════════════════════════════════════════════════════════
 
 SKILL_GITIGNORE = """# xskill v2 skill 仓库的 ignore 规则
@@ -362,7 +362,7 @@ def _resolve_rev(repo: Repo, rev: str) -> bytes | None:
     """
     rev_b = rev.encode("utf-8") if isinstance(rev, str) else rev
 
-    # 形如 HEAD~N 走单独路径
+    # Формы вида HEAD~N обрабатываются отдельной веткой
     if b"~" in rev_b:
         base, _, n_str = rev_b.partition(b"~")
         n = int(n_str or b"1")
@@ -382,9 +382,9 @@ def _resolve_rev(repo: Repo, rev: str) -> bytes | None:
                 return None
         return cur
 
-    # 显式 ref（不带 HEAD 兜底——HEAD 应该是 caller 显式传的，不能拿来当
-    # "啥都解析不到的 fallback"，否则 rev-parse <不存在的 ref> 会错误地
-    # 返回 HEAD 的 sha）
+    # Явный ref (без отката на HEAD — HEAD должен приходить от вызывающего явно и не может быть
+    # «fallback'ом для всего, что не разрешилось», иначе rev-parse <несуществующий ref>
+    # ошибочно вернул бы sha HEAD)
     if rev_b == b"HEAD":
         try:
             return repo.refs[b"HEAD"]
@@ -397,7 +397,7 @@ def _resolve_rev(repo: Repo, rev: str) -> bytes | None:
         except KeyError:
             continue
 
-    # 直接当 sha 试
+    # Пробуем как чистый sha
     try:
         obj = repo[rev_b]
         if isinstance(obj, Commit):
@@ -411,7 +411,7 @@ def _current_branch_name(repo: Repo) -> str:
     """当前 HEAD 指向的分支名。detached HEAD 时返回空字符串。"""
     try:
         head_target, _ = repo.refs.follow(b"HEAD")
-        # head_target 是 ref chain，最后一个不是 HEAD 才是分支
+        # head_target — цепочка ref; если последний не HEAD, то это ветка
         last = head_target[-1]
         if last == b"HEAD":
             return ""
@@ -597,10 +597,10 @@ def _stage_all(repo: Repo, root: Path) -> bool:
         parts = rel.parts
         if not parts or parts[0] in {".git", ".repo_locks"}:
             continue
-        # description 触发优化的实验留档 NEVER staged。新建仓库的 .gitignore
-        # 模板已含 .description_optimization/，但对**预先存在**的 skill 仓
-        # （.gitignore 可能没这条）这里硬编码兜底跳过，绝不版本化高频写入的
-        # 优化实验数据。
+        # Артефакты экспериментов оптимизации description НИКОГДА не stage'им. В шаблон .gitignore
+        # новых репозиториев .description_optimization/ уже входит, но для **уже существующих**
+        # репозиториев навыков (этой строки в .gitignore может не быть) здесь жёстко пропускаем:
+        # часто пишущиеся данные экспериментов оптимизации версиями быть не должны.
         if ".description_optimization" in parts:
             continue
         if rel.name in {".scripting_requested", ".distillation-run.json"} or parts[0] == ".scripting_requested":
@@ -613,7 +613,7 @@ def _stage_all(repo: Repo, root: Path) -> bool:
     if rel_paths:
         porcelain.add(repo=repo, paths=rel_paths)
 
-    # 处理 deletion: 看 index 里有但工作区没有的，从 index 删
+    # Обработка удалений: то, что есть в index, но отсутствует в рабочей копии, удаляем из index
     index = repo.open_index()
     deleted_any = False
     workdir_set = set(rel_paths)
@@ -657,12 +657,12 @@ def _is_ignored(rel_path: str, patterns: list[str]) -> bool:
     for pat in patterns:
         p = pat.rstrip("/")
         is_dir_pat = pat.endswith("/")
-        # 目录模式：匹配任何前缀
+        # Режим каталога: совпадение любого префикса
         if is_dir_pat:
             if parts and parts[0] == p:
                 return True
             continue
-        # 普通模式：对每段做 fnmatch
+        # Обычный режим: fnmatch по каждому сегменту
         for seg in parts:
             if fnmatch.fnmatchcase(seg, p):
                 return True
@@ -678,7 +678,7 @@ def _do_commit(repo: Repo, message: str, *, allow_empty: bool = False) -> tuple[
       git CLI 退出码非零 + stderr 'nothing to commit'。
     """
     require_skill_write(repo.path, operation='git_mutation')
-    # 检测是否有改动：比较 index 树和 HEAD 树
+    # Проверка изменений: сравниваем дерево index с деревом HEAD
     try:
         head_sha = repo.refs[b"HEAD"]
     except KeyError:
@@ -750,29 +750,29 @@ def _checkout_branch(
 
     if create or force_reset:
         if from_sha is None:
-            # 空仓（还没任何 commit）→ 把 HEAD 设成指向新 branch 的 symbolic ref
-            # 即可；分支 ref 在首次 commit 时由 porcelain.commit 自动创建。
+            # Пустой репозиторий (ещё ни одного commit) → достаточно сделать HEAD symbolic
+            # ref на новую ветку; ref ветки создаст porcelain.commit при первом commit.
             repo.refs.set_symbolic_ref(b"HEAD", ref)
             return 0, ""
         repo.refs[ref] = from_sha
     elif not exists:
         return 1, f"error: pathspec '{branch}' did not match any file(s) known to git"
 
-    # 设 HEAD 指向该 branch（symbolic ref）
+    # Ставим HEAD на эту ветку (symbolic ref)
     repo.refs.set_symbolic_ref(b"HEAD", ref)
-    # 工作区策略，对齐 git CLI：
-    #   - 显式给了 from_sha（``checkout -B branch <sha>``）→ reset 到该 sha
-    #   - ``checkout -b/-B branch`` 无 sha（create 路径）→ 保留 worktree
-    #     （git 行为：分支 ref 从 HEAD 派生，worktree 不动）
-    #   - 普通 ``checkout <branch>`` 切到已存在分支 → 切换 worktree 内容到该
-    #     分支的 tree（git 行为：worktree 内容更新到目标分支）
+    # Стратегия рабочей копии, как в git CLI:
+    #   - задан явный from_sha (``checkout -B branch <sha>``) → reset на этот sha
+    #   - ``checkout -b/-B branch`` без sha (путь создания) → worktree сохраняем
+    #     (поведение git: ref ветки происходит от HEAD, worktree не трогаем)
+    #   - обычный ``checkout <branch>`` на существующую ветку → переключаем worktree
+    #     на дерево этой ветки (git обновляет содержимое worktree под целевую ветку)
     if explicit_from:
         try:
             porcelain.reset(repo=repo, mode="hard", treeish=ref)
         except Exception as e:
             return 1, f"reset failed: {e}"
     elif not create:
-        # 普通 switch：切换工作区到目标分支内容
+        # Обычный switch: переключаем рабочую копию на содержимое целевой ветки
         try:
             porcelain.reset(repo=repo, mode="hard", treeish=ref)
         except Exception as e:
@@ -834,13 +834,13 @@ def _checkout_paths_from_ref(repo: Repo, ref: str, paths: list[str]) -> tuple[in
     any_changed = False
     for spec, blobs in changes:
         if not blobs:
-            # 路径在 ref 上不存在 → 工作区里要删
+            # Пути нет в ref → в рабочей копии надо удалить
             target_dir = root / spec
             if target_dir.is_dir():
                 import shutil
                 shutil.rmtree(target_dir)
                 any_changed = True
-            # index 里删
+            # Удаляем из index
             for entry_path in list(index):
                 p_str = (
                     entry_path.decode("utf-8", errors="strict")
@@ -883,7 +883,7 @@ def _collect_blobs_under_path(
 ) -> list[tuple[str, bytes, int]]:
     """返回 [(relpath, blob_sha, mode)] 列表，path 可以是文件或目录。"""
     parts = path.strip("/").split("/") if path.strip("/") else []
-    # 走到 path 对应的 tree/blob
+    # Спускаемся к tree/blob, соответствующему пути
     cur_sha = tree_sha
     cur_path = ""
     for i, part in enumerate(parts):
@@ -913,7 +913,7 @@ def _collect_blobs_under_path(
     if not parts:
         cur_path = ""
 
-    # cur_sha 是个目录 tree → 递归列出所有 blob
+    # cur_sha — дерево каталога → рекурсивно перечисляем все blob
     out: list[tuple[str, bytes, int]] = []
 
     def _walk(tree_sha_: bytes, prefix: str) -> None:
@@ -949,7 +949,7 @@ def _status_porcelain(repo: Repo, root: Path) -> str:
     status = porcelain.status(repo=repo, untracked_files="all")
     lines: list[str] = []
 
-    # status 是 GitStatus(staged={'add'/'modify'/'delete': [...]}, unstaged=[...], untracked=[...])
+    # status — это GitStatus(staged={'add'/'modify'/'delete': [...]}, unstaged=[...], untracked=[...])
     staged = status.staged or {}
     for key, sym in (("add", "A"), ("modify", "M"), ("delete", "D")):
         for path in staged.get(key, []):
@@ -966,7 +966,7 @@ def _status_porcelain(repo: Repo, root: Path) -> str:
             if isinstance(path, bytes)
             else path
         )
-        # 区分 modify vs delete
+        # Различаем modify и delete
         full = root / p
         if not full.exists():
             lines.append(f" D {p}")
@@ -979,7 +979,7 @@ def _status_porcelain(repo: Repo, root: Path) -> str:
             if isinstance(path, bytes)
             else path
         )
-        # 忽略 .gitignore 已忽略的（porcelain.status 默认会 filter，但保险起见跳过）
+        # Игнорируем уже проигнорированное .gitignore (porcelain.status фильтрует сам, но на всякий случай пропускаем)
         lines.append(f"?? {p}")
 
     return "\n".join(lines)
@@ -1002,9 +1002,9 @@ def _diff_head(repo: Repo) -> str:
     except KeyError:
         head_tree_sha = None
 
-    # 构造 worktree 当前的 tree（不修改 .git/index 文件）。先把改动 stage 到
-    # 一份独立 index——dulwich.index 没暴露 in-memory index，权宜方案：
-    # 先 stage_all → 取 index_tree → 然后跑 diff_tree
+    # Строим текущее дерево worktree (не мутируя файл .git/index). Сначала stage'им изменения
+    # в отдельный index — dulwich.index не отдаёт in-memory index, поэтому хитрость:
+    # stage_all → берём index_tree → затем diff_tree
     root = Path(repo.path)
     _stage_all(repo, root)
     index = repo.open_index()
@@ -1012,11 +1012,11 @@ def _diff_head(repo: Repo) -> str:
 
     buf = io.BytesIO()
     if head_tree_sha is None:
-        # 没 HEAD：把所有 blob 当 added
+        # Нет HEAD: все blob считаем added
         try:
             porcelain.diff_tree(repo, b"", new_tree_sha, outstream=buf)
         except TypeError:
-            # 老版 API
+            # Старый API
             porcelain.diff_tree(repo.path, b"", new_tree_sha, outstream=buf)
     else:
         try:
@@ -1027,7 +1027,7 @@ def _diff_head(repo: Repo) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# run_git shim：按 args[0] dispatch
+# Shim run_git: диспетчеризация по args[0]
 # ═══════════════════════════════════════════════════════════════════
 
 _WRITE_SUBCOMMANDS = frozenset({
@@ -1046,9 +1046,9 @@ def _command_writes(args: list[str]) -> bool:
         return bool(rest) and rest[0] not in ("--list", "--show-current")
     if sub == "diff":
         rest = args[1:]
-        # diff HEAD 会调 _diff_head，其中 _stage_all 会写 index/object
-        # store；--cached --name-only 会用 index.commit 构造 tree object。
-        # 两个 commit/ref 之间的 diff 只读 object store，不应占写许可。
+        # diff HEAD вызывает _diff_head, а он через _stage_all пишет index/object
+        # store; --cached --name-only строит tree object через index.commit.
+        # Diff между двумя commit/ref только читает object store — допуск на запись не нужен.
         return rest == ["HEAD"] or (
             "--cached" in rest and "--name-only" in rest
         )
@@ -1151,15 +1151,15 @@ def run_git(args: list[str], cwd: str) -> tuple[int, str, str]:
         return 128, "", f"{type(e).__name__}: {e}"
 
 
-# ── handler 列表 ──────────────────────────────────────────────────
+# ── Список обработчиков ──────────────────────────────────────────
 
 def _h_init(_args: list[str], cwd: str) -> tuple[int, str, str]:
     """``git init``。"""
     require_skill_write(cwd, operation='git_mutation')
     Path(cwd).mkdir(parents=True, exist_ok=True)
     repo = porcelain.init(cwd, bare=False)
-    # 默认 HEAD 指向 refs/heads/master——project 用 main，但 init 后下个
-    # 操作通常是 checkout -b baby / main，会覆盖 HEAD。这里不强行改默认。
+    # По умолчанию HEAD указывает на refs/heads/master — проект использует main, но следующий
+    # шаг после init обычно checkout -b baby / main и перезапишет HEAD. Дефолт принудительно не меняем.
     repo.close()
     return 0, f"Initialized empty Git repository in {cwd}/.git/", ""
 
@@ -1210,7 +1210,7 @@ def _h_log(args: list[str], cwd: str) -> tuple[int, str, str]:
       - log -1 --format=%H  [<ref>]   full sha
       - log --oneline --follow -<N> -- <path>    （skill_log 用）
     """
-    # 解析 -1 / --format=... / --oneline / --follow / -N / -- / path
+    # Разбор -1 / --format=... / --oneline / --follow / -N / -- / path
     n_limit: int | None = None
     fmt: str | None = None
     oneline = False
@@ -1249,7 +1249,7 @@ def _h_log(args: list[str], cwd: str) -> tuple[int, str, str]:
         if target is None:
             return 128, "", f"fatal: bad revision {ref or 'HEAD'}"
 
-        # 单条 log -1 --format=...
+        # Одиночный log -1 --format=...
         if n_limit == 1 and fmt is not None and not paths:
             if fmt == "%cI":
                 return 0, _commit_iso(repo, target), ""
@@ -1261,7 +1261,7 @@ def _h_log(args: list[str], cwd: str) -> tuple[int, str, str]:
                 return 0, target.decode("ascii", errors="strict"), ""
             return 0, "", f"unsupported format: {fmt}"
 
-        # log --oneline --follow -N -- <path>: 列出 N 条 commit
+        # log --oneline --follow -N -- <path>: перечислить N commit
         if oneline:
             count_limit = n_limit or 20
             shas = _walk_history(repo, target, count_limit, paths if paths else None)
@@ -1306,7 +1306,7 @@ def _walk_history(
 def _commit_touches_paths(repo: Repo, commit: Commit, paths: list[str]) -> bool:
     """该 commit 与父 commit 的 tree diff 中是否有任一 path（prefix 匹配）。"""
     if not commit.parents:
-        return True  # 初始 commit
+        return True  # начальный commit
     parent = repo[commit.parents[0]]
     if not isinstance(parent, Commit):
         return True
@@ -1347,7 +1347,7 @@ def _h_rev_list(args: list[str], cwd: str) -> tuple[int, str, str]:
         head_sha = _resolve_rev(repo, head)
         if head_sha is None:
             return 128, "", f"fatal: bad revision {head}"
-        # 收集从 head_sha 出发的所有 reachable commit，剔除 base_sha 可达的
+        # Собираем все reachable commit от head_sha, исключая достижимые из base_sha
         base_reachable: set[bytes] = set()
         if base_sha is not None:
             stack = [base_sha]
@@ -1378,7 +1378,7 @@ def _h_rev_list(args: list[str], cwd: str) -> tuple[int, str, str]:
                 continue
             out.append(cur)
             stack.extend(c.parents)
-        # 默认 newest first；--reverse → oldest first，按 commit_time 排
+        # По умолчанию свежие первыми; --reverse → старые первыми, сортировка по commit_time
         out.sort(key=lambda s: repo[s].commit_time)
         if not reverse:
             out.reverse()
@@ -1436,7 +1436,7 @@ def _h_branch(args: list[str], cwd: str) -> tuple[int, str, str]:
       - <name> <sha>                      → create (no force)
     """
     if not args:
-        # 等同 --list
+        # Эквивалент --list
         with _open_repo(cwd) as repo:
             lines = []
             cur = _current_branch_name(repo)
@@ -1472,7 +1472,7 @@ def _h_branch(args: list[str], cwd: str) -> tuple[int, str, str]:
             sha = repo.refs[old_ref]
             repo.refs[new_ref] = sha
             del repo.refs[old_ref]
-            # 如果 HEAD 指向 old，更新 HEAD 指向 new
+            # Если HEAD указывает на old — переводим HEAD на new
             try:
                 head_target, _ = repo.refs.follow(b"HEAD")
                 if head_target and head_target[-1] == old_ref:
@@ -1524,12 +1524,12 @@ def _h_checkout(args: list[str], cwd: str) -> tuple[int, str, str]:
       - checkout <ref> -- <pathspec>
     """
     policy = require_skill_write(cwd, operation='git_mutation')
-    # checkout -- . / checkout -- <path>: 用 ref（默认 HEAD）的内容覆盖 working
+    # checkout -- . / checkout -- <path>: перекрываем рабочую копию содержимым ref (по умолчанию HEAD)
     if "--" in args:
         ddi = args.index("--")
         head = args[:ddi]
         paths = args[ddi + 1:]
-        # 若 head 为空，等价于 ``checkout -- <paths>``，用 HEAD 内容
+        # Если head пуст — эквивалент ``checkout -- <paths>``: берём содержимое HEAD
         if not head:
             ref = "HEAD"
         elif len(head) == 1 and not head[0].startswith("-"):
@@ -1539,7 +1539,7 @@ def _h_checkout(args: list[str], cwd: str) -> tuple[int, str, str]:
         if paths == ["."]:
             if policy.mode != "auto":
                 raise SkillWriteDenied("whole-tree path checkout is unavailable during restricted distillation")
-            # 等价 reset --hard
+            # Эквивалент reset --hard
             with _open_repo(cwd) as repo:
                 try:
                     porcelain.reset(repo=repo, mode="hard", treeish=ref.encode("utf-8"))
@@ -1584,7 +1584,7 @@ def _h_checkout(args: list[str], cwd: str) -> tuple[int, str, str]:
                 repo, target, create=True, force_reset=force, from_sha=from_sha,
             )
         else:
-            # 已存在 → switch；不存在 → fail
+            # Существует → switch; не существует → fail
             if not _has_branch(repo, target):
                 return 1, "", f"error: pathspec '{target}' did not match any file(s) known to git"
             code, err = _checkout_branch(repo, target, create=False)
@@ -1613,7 +1613,7 @@ def _h_reset(args: list[str], cwd: str) -> tuple[int, str, str]:
         sha = _resolve_rev(repo, target)
         if sha is None:
             return 128, "", f"fatal: bad revision {target}"
-        # 先更新当前 branch 指向 sha
+        # Сначала переводим текущую ветку на sha
         cur = _current_branch_name(repo)
         if cur:
             repo.refs[_ref_for_branch(cur)] = sha
@@ -1692,7 +1692,7 @@ def _h_diff(args: list[str], cwd: str) -> tuple[int, str, str]:
                 head_tree_sha = None
             index_tree_sha = index.commit(repo.object_store)
             if head_tree_sha is None:
-                # 全部 staged 算 added
+                # Всё из staged считаем added
                 paths = sorted(
                     p.decode("utf-8", errors="strict")
                     if isinstance(p, bytes)
@@ -1717,7 +1717,7 @@ def _h_diff(args: list[str], cwd: str) -> tuple[int, str, str]:
             return 0, text, ""
 
     # diff <a> <b> [-- <path>]
-    # 解析
+    # Разбор
     paths: list[str] = []
     revs: list[str] = []
     if "--" in args:
@@ -1742,8 +1742,8 @@ def _h_diff(args: list[str], cwd: str) -> tuple[int, str, str]:
                 porcelain.diff_tree(repo.path, ta, tb, outstream=buf)
             text = buf.getvalue().decode("utf-8", errors="replace")
             if paths:
-                # 粗糙过滤：只保留 affecting paths 的 hunk header 段
-                # 简化：保留全部输出（下游 skill_diff 用作展示，不算严格契约）
+                # Грубый фильтр: оставить только hunk-header'ы затронутых путей.
+                # Упрощение: сохраняем весь вывод (skill_diff ниже использует это для показа, не строгий контракт)
                 pass
             return 0, text, ""
 
@@ -1753,7 +1753,7 @@ def _h_diff(args: list[str], cwd: str) -> tuple[int, str, str]:
 def _h_clean(_args: list[str], cwd: str) -> tuple[int, str, str]:
     """``git clean -fd``——删未追踪文件 + 目录。"""
     require_skill_write(cwd, operation='git_mutation')
-    # 简化实现：把 status untracked 的全删
+    # Упрощённая реализация: удаляем всё из untracked в status
     with _open_repo(cwd) as repo:
         status = porcelain.status(repo=repo, untracked_files="all")
         for p in status.untracked or []:
@@ -1816,7 +1816,7 @@ def _h_merge(args: list[str], cwd: str) -> tuple[int, str, str]:
         if head_sha == target_sha:
             return 0, "Already up to date.", ""
 
-        # fast-forward 可行？
+        # Возможен ли fast-forward?
         if _is_ancestor(repo, head_sha, target_sha):
             repo.refs[_ref_for_branch(cur)] = target_sha
             try:
@@ -1831,9 +1831,9 @@ def _h_merge(args: list[str], cwd: str) -> tuple[int, str, str]:
         if ff_only:
             return 1, "", "Not possible to fast-forward, aborting."
 
-        # 非 ff merge：创建 merge commit
-        # 简单 strategy：用 target_sha 的 tree 作为 merge 结果（"theirs"），
-        # 在两条 traj2skill 历史里 staging 通常领先 main，结果应等于 staging 的 tree
+        # Не-ff merge: создаём merge commit.
+        # Простая стратегия: берём дерево target_sha как результат слияния («theirs») —
+        # в двух историях traj2skill staging обычно впереди main, результат равен дереву staging
         target_commit = repo[target_sha]
         if not isinstance(target_commit, Commit):
             return 128, "", "target is not commit"
@@ -1904,7 +1904,7 @@ def _h_update_ref(args: list[str], cwd: str) -> tuple[int, str, str]:
     with _open_repo(cwd) as repo:
         try:
             obj_id = sha.encode("ascii")
-            repo.object_store[obj_id]  # 校验对象存在，坏 sha 直接报错
+            repo.object_store[obj_id]  # проверка существования объекта: плохой sha сразу даёт ошибку
         except KeyError:
             return 1, "", f"bad object: {sha}"
         repo.refs[ref.encode("utf-8")] = obj_id
@@ -1934,10 +1934,10 @@ _DISPATCH: dict[str, Callable[[list[str], str], tuple[int, str, str]]] = {
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 高层 API：直接用 dulwich（不绕回 run_git）
+# Высокоуровневый API: напрямую dulwich (без возврата через run_git)
 # ═══════════════════════════════════════════════════════════════════
 
-# init stub 正文标记：毕业前必须消失，否则拒绝 baby→main。
+# Маркер в теле init-stub: должен исчезнуть до «выпуска», иначе baby→main отклоняется.
 BABY_STUB_BODY_MARKER = (
     "(placeholder — SkillEditAgent 在 candidates 攒满阈值后会用真实 atom 内容填充正文)"
 )
@@ -1982,10 +1982,10 @@ def init_skill_repo_on_baby(skill_dir: str, name: str, description: str) -> None
             (p / ".gitignore").write_text(SKILL_GITIGNORE, encoding="utf-8")
 
             today = _date.today().isoformat()
-            # frontmatter 必须走 yaml.safe_dump（fm_serialize）而非 f-string
-            # 裸拼：cluster/LLM 给的 description 可能多行或含 YAML 特殊字符，
-            # 裸拼会让 baby 初版从出生就是非法 YAML——宽松 loader 恢复出空
-            # description，进而在 reindex 时被 embedding 端点 400 拒掉（#200）。
+            # frontmatter обязан идти через yaml.safe_dump (fm_serialize), а не через голую f-строку:
+            # description от cluster/LLM может быть многострочным или содержать спецсимволы YAML,
+            # и «слепая» склейка сделает первую версию baby невалидным YAML ещё при рождении —
+            # мягкий loader восстановит пустой description, а reindex получит 400 от embedding-эндпоинта (#200).
             from xskill.skill.frontmatter import serialize as _fm_serialize
             stub_fm = {
                 "name": name,
@@ -2014,15 +2014,15 @@ def init_skill_repo_on_baby(skill_dir: str, name: str, description: str) -> None
                 logger.error("init commit failed: %s", err)
                 return
 
-            # init 默认分支可能是 master 或 main；把当前 branch 重命名为 baby
+            # Дефолтная ветка init — master или main; переименовываем текущую ветку в baby
             cur = _current_branch_name(repo)
             if cur != "baby":
                 if cur:
-                    # 把 cur ref 复制到 baby，删 cur
+                    # Копируем ref cur в baby и удаляем cur
                     repo.refs[_ref_for_branch("baby")] = repo.refs[_ref_for_branch(cur)]
                     del repo.refs[_ref_for_branch(cur)]
                 else:
-                    # detached HEAD 极不应该，但保险
+                    # Detached HEAD нежелателен, но на всякий случай
                     head = repo.refs[b"HEAD"]
                     repo.refs[_ref_for_branch("baby")] = head
                 repo.refs.set_symbolic_ref(b"HEAD", _ref_for_branch("baby"))
@@ -2123,7 +2123,7 @@ def commit_to_staging_branch(skill_dir: str, message: str) -> bool:
             if _has_branch(repo, "staging"):
                 logger.warning("commit_to_staging_branch 拒绝：staging 已存在（灰度中）")
                 return False
-            # 切到 staging（从 main HEAD）
+            # Переключаемся на staging (от HEAD main)
             main_sha_val = repo.refs[_ref_for_branch("main")]
             repo.refs[_ref_for_branch("staging")] = main_sha_val
             repo.refs.set_symbolic_ref(b"HEAD", _ref_for_branch("staging"))
@@ -2149,7 +2149,7 @@ def commit_to_staging_branch(skill_dir: str, message: str) -> bool:
                     )
                 return False
 
-            # 物化 + 回 main
+            # Материализация + возврат на main
             from xskill.canary import materialize_staging
             canary_root = p.parent / ".canary"
             try:
@@ -2158,7 +2158,7 @@ def commit_to_staging_branch(skill_dir: str, message: str) -> bool:
                 logger.exception("materialize_staging 失败: %s", Path(skill_dir).name)
                 materialization_failed = policy.mode != "auto"
 
-            # 回 main
+            # Возврат на main
             repo.refs.set_symbolic_ref(b"HEAD", _ref_for_branch("main"))
             try:
                 porcelain.reset(repo=repo, mode="hard", treeish=_ref_for_branch("main"))
@@ -2360,7 +2360,7 @@ def _ensure_repo_locked(skill_dir: str) -> None:
             _stage_all(repo, p)
             sha, _ = _do_commit(repo, "init skill repo")
             if sha is not None:
-                # rename 默认分支 → main
+                # Переименование дефолтной ветки → main
                 cur = _current_branch_name(repo)
                 if cur and cur != "main":
                     repo.refs[_ref_for_branch("main")] = repo.refs[_ref_for_branch(cur)]
@@ -2373,7 +2373,7 @@ def _ensure_repo_locked(skill_dir: str) -> None:
         with _open_repo(skill_dir) as repo:
             cur = _current_branch_name(repo)
             if cur != "main":
-                # 切到 main；不存在就新建空 commit
+                # Переключаемся на main; если её нет — создаём пустой commit
                 if not _has_branch(repo, "main"):
                     try:
                         head = repo.refs[b"HEAD"]

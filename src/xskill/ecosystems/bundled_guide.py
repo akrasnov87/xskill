@@ -10,7 +10,7 @@ from pathlib import Path
 
 from xskill import ecosystems as _ecosystems
 
-# 调用时再按生态 id 取 ecosystems 上的 install_to_*，方便测试打桩。
+# При вызове install_to_* берутся из ecosystems по id экосистемы — удобно подменять в тестах.
 _INSTALLER_ATTR_BY_ECO = {
     "claude_code": "install_to_claude_code",
     "codex": "install_to_codex",

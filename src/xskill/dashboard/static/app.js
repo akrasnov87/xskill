@@ -1,7 +1,7 @@
-// xskill 控制台前端（P1 重写）：Tailwind 视觉体系 + SPA-lite hash 路由。
-// 各端点独立加载互不阻塞；指标算不出（分母 0/无记录）显示 — 而非 0%。
+// Фронтенд консоли xskill (P1, переписано): визуальная система Tailwind + SPA-lite hash-роутинг.
+// Каждый эндпоинт грузится независимо, не блокируя другие; недосчитаемую метрику (знаменатель 0 / нет записей) показываем как — а не 0%.
 
-// ── 基础工具 ─────────────────────────────────────────────────────
+// ── Базовые утилиты ─────────────────────────────────────────────────────
 const _cache = {};
 // Базовый путь развёртывания: поддерживает префикс (например /xskill/ за nginx).
 // Для корня '' → поведение как раньше (обратная совместимость).
@@ -12,7 +12,7 @@ async function j(u) {
   if (!r.ok) throw new Error(u + ' ' + r.status);
   return r.json();
 }
-// 同一端点多个渲染方共享一次请求
+// Несколько рендерящих сторон одного эндпоинта делят один запрос
 const jc = u => (_cache[u] ||= j(u));
 
 function put(sel, val) {
@@ -25,16 +25,16 @@ function rows(bodyId, html, empty) {
 }
 const money = n => '$' + (Number(n) || 0).toFixed(4);
 const tok = n => { n = Number(n) || 0; return n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : '' + n; };
-// 任何要塞进 innerHTML 的值一律转义（model 名可能是 `<synthetic>`）
+// Любое значение, запихиваемое в innerHTML, безусловно экранируется (имя model может быть `<synthetic>`)
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-// ux 是 1–10 分；null/0 = 还没有评分，显示 —
+// ux — это 1–10 баллов; null/0 = оценок ещё нет, показываем —
 const ux = v => (v == null || Number(v) === 0) ? '—' : v;
-// 分母为 0 → —（无数据 ≠ 0%）
+// Знаменатель 0 → — (нет данных ≠ 0%)
 const pctOr = (rate, denom) => (denom > 0 ? rate + '%' : '—');
 const fdate = ts => esc(String(ts || '').replace('T', ' ').slice(0, 16)) || '—';
 
-// 用户头像圈：名字前 2 字符 + 确定性配色（完整类名字面量，供 Tailwind 扫描）
+// Кружок аватара пользователя: первые 2 символа имени + детерминированная расцветка (полные литералы имён классов для сканирования Tailwind)
 const AV_COLORS = ['bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300', 'bg-sky-100 dark:bg-sky-900 text-sky-700 dark:text-sky-300',
   'bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300', 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300',
   'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300', 'bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300'];
@@ -45,12 +45,12 @@ function avatar(name, size) {
   const sz = size === 'sm' ? 'w-5 h-5 text-[9px]' : 'w-6 h-6 text-[10px]';
   return `<span class="${sz} rounded-full ${cls} inline-flex items-center justify-center font-bold shrink-0">${esc(String(name || '?').slice(0, 2))}</span>`;
 }
-// 占比条
+// Полоса доли
 function bar(pct, color) {
   return `<div class="flex-1 h-1.5 rounded-full bg-slate-100 dark:bg-slate-950 min-w-[60px]"><div class="h-full rounded-full ${color || 'bg-teal-500'}" style="width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%"></div></div>`;
 }
 
-// ── 总览 ─────────────────────────────────────────────────────────
+// ── Обзор ─────────────────────────────────────────────────────────
 async function loadOverview() {
   const o = await jc('api/v1/dashboard/overview');
   put('overview.trajs', o.trajs);
@@ -60,7 +60,7 @@ async function loadOverview() {
   put('overview.ux_n', o.ux_n > 0 ? `${o.ux_n} оценок использования` : 'Оценок использования пока нет');
   put('overview.retry_rate', o.trajs > 0 ? o.retry_rate + '%' : '—');
   put('overview.filtered', o.filtered > 0 ? `отфильтровано ${o.filtered}, не входит в знаменатель` : '');
-  // 成功率是终态口径：分母 = done+error+filtered。done/error 在 pipeline 端点里。
+  // Успешность считается по терминальным состояниям: знаменатель = done+error+filtered. done/error — в эндпоинте pipeline.
   try {
     const p = await jc('api/v1/dashboard/pipeline');
     const finished = (p.stages.done || 0) + (p.stages.error || 0) + (o.filtered || 0);
@@ -113,7 +113,7 @@ async function loadPipeline() {
       <div class="mt-1 text-xl font-semibold tabular-nums">${n}</div></div>`;
   }).join('<div class="self-center text-slate-300 dark:text-slate-400 shrink-0">→</div>');
   document.getElementById('pipe-stages').innerHTML = cells;
-  // 冷启动屏障：signal 不存在（null）整块不渲染
+  // Барьер холодного старта: signal не существует (null) — весь блок не рендерится
   const cold = document.getElementById('pipe-cold');
   cold.innerHTML = (p.cold_start && p.cold_start.active)
     ? `<div class="mt-4 rounded-xl bg-slate-50 dark:bg-slate-800 ring-1 ring-slate-100 dark:ring-slate-800 px-4 py-3 flex items-center gap-2">
@@ -169,7 +169,7 @@ async function loadCost() {
     'Записей вызовов пока нет');
 }
 
-// ── 技能库 ───────────────────────────────────────────────────────
+// ── Библиотека навыков ───────────────────────────────────────────────────
 const STATE_BADGE = {
   main: 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-200 dark:ring-emerald-800',
   staging: 'bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 ring-1 ring-amber-200 dark:ring-amber-800',
@@ -179,7 +179,7 @@ const STATE_BADGE = {
 const stateBadge = s =>
   `<span class="px-2 py-0.5 rounded-md text-[11px] font-medium ${STATE_BADGE[s] || STATE_BADGE.unknown}">${esc(s)}</span>`;
 
-// 来源徽章：skillhub 三方技能标醒目的"第三方"并显示 hub 来源；自产技能标淡色"自产"。
+// Бейдж источника: сторонним навыкам skillhub — заметная метка «сторонний» с указанием hub-источника; собственным — бледная метка «собственный».
 const sourceBadge = s => s.source === 'skillhub'
   ? `<span class="ml-2 inline-block px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300">сторонний · skillhub</span>`
     + (s.hub ? `<span class="ml-2 inline-block text-[11px] text-slate-400">${esc(s.hub)}</span>` : '')
@@ -187,7 +187,7 @@ const sourceBadge = s => s.source === 'skillhub'
     ? `<span class="ml-2 inline-block px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-950 text-slate-500 dark:text-slate-400">свой</span>`
     : '';
 
-// 海量 skill(如 1 万条)分页:一次只拉/渲一页,别让前端一次性渲 1 万行 DOM 炸锅。
+// Пагинация при огромном числе навыков (например, 10 тысяч): за раз тянем/рендерим только одну страницу, не даём фронту отрендерить 10 тысяч DOM-строк сразу — взорвётся.
 let skillsPage = 0;
 let skillsQ = '';
 let _skillsQTimer = null;
@@ -262,17 +262,17 @@ function renderSkillsPager(total) {
   });
 }
 
-// 进化路径：git-log 式行视图（mockup ①）。main 泳道 x=22，staging/rejected x=64。
+// Путь эволюции: построчный вид в стиле git-log (mockup ①). Лента main x=22, staging/rejected x=64.
 function renderGraph(g) {
   const all = (g.nodes || []).slice();
-  // API 按 ts 降序；同秒提交（自动化链路常见）ts 相同,再按父子拓扑深度
-  // 决序（子在前）——否则 HEAD 可能排到祖先下面。
+  // API отдаёт по убыванию ts; коммиты в одну и ту же секунду (частый случай в автоматических цепочках) имеют равный ts — далее порядок
+  // определяется топологической глубиной родительства (потомки впереди) — иначе HEAD может встать ниже предка.
   const bySha = new Map(all.map(n => [n.sha, n]));
   const gen = new Map();
   const depth = sha => {
     if (!bySha.has(sha)) return 0;
     if (gen.has(sha)) return gen.get(sha);
-    gen.set(sha, 0); // 防环
+    gen.set(sha, 0); // защита от циклов
     const d = 1 + Math.max(0, ...(bySha.get(sha).parents || []).map(depth));
     gen.set(sha, d);
     return d;
@@ -338,7 +338,7 @@ function renderGraph(g) {
     ${unloc ? `<div class="mt-2 rounded-lg bg-slate-50 dark:bg-slate-800 px-3 py-2 text-[11px] text-slate-400">${unloc} исторических решений не привязаны к узлам</div>` : ''}`;
 }
 
-// 得分趋势：main/staging 双折线（main 实线 blue-600 / staging 虚线 emerald-500）
+// Тренд оценок: две линии main/staging (main — сплошная blue-600 / staging — пунктирная emerald-500)
 function renderDual(daily) {
   const pts = (daily || []).filter(d => d.avg_ux != null);
   if (!pts.length) return '<div class="text-slate-400 text-xs mt-3">Оценок использования пока нет</div>';
@@ -371,7 +371,7 @@ function renderDual(daily) {
     <div id="trend-drill"></div>`;
 }
 
-// C4：趋势点下钻——取该 skill 的逐条打分（/ux/atoms），按日期+side 过滤展示
+// C4: спуск в точку тренда — берём поштучные оценки этого навыка (/ux/atoms), показываем с фильтром по дате+side
 async function drillTrendDay(skill, day, side) {
   const box = document.getElementById('trend-drill');
   if (!box) return;
@@ -399,7 +399,7 @@ async function drillTrendDay(skill, day, side) {
   </div>`;
 }
 
-// 血缘：贡献来源（用户占比条 + 模型 chips）与贡献原子列表
+// Родословная: источники вкладов (полоса долей пользователей + чипы моделей) и список вкладывших атомов
 function renderLineage(lin) {
   const byUser = lin.by_user || [];
   const maxU = Math.max(...byUser.map(u => u.atoms), 1);
@@ -441,13 +441,13 @@ function renderDiff(diff) {
 }
 
 let _curSkill = null;
-let _skillBackHash = null; // 从「我的」贡献图点入时回到 #my
-// 判定某 skill 属于自产(native)还是三方(skillhub)——从技能库列表载荷取
-// source 字段(列表由另一路渲染，本函数只读)。jc 已缓存该端点，无额外请求。
-// 拿不到 source / 请求失败 → 安全兜底按自产走，绝不因缺字段崩。
+let _skillBackHash = null; // При входе из графа вкладов «Моего» возвращаемся на #my
+// Определение: навык собственный (native) или сторонний (skillhub) — берём из payload
+// payload списка библиотеки навыков (список рендерится другим путём, эта функция только читает). jc уже кэширует этот эндпоинт, дополнительных запросов нет.
+// Не удалось получить source / запрос упал → безопасный откат: считаем собственным; из-за отсутствующего поля никогда не падаем.
 async function skillSource(name) {
   try {
-    // 定向查这一条(?name=),别为判 source 拉全量 1 万条 skill。
+    // Целевой запрос именно этой записи (?name=), не тянем все 10 тысяч навыков ради определения source.
     const d = await jc('api/v1/dashboard/skills?name=' + encodeURIComponent(name));
     const hit = (d.skills || []).find(s => s.name === name);
     return (hit && hit.source === 'skillhub') ? 'skillhub' : 'native';
@@ -463,7 +463,7 @@ async function openSkill(name) {
     ? `<a href="#my" class="text-teal-700 dark:text-teal-300 hover:underline">Моё</a>`
     : 'Библиотека навыков';
   box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400">Загрузка ${esc(name)} …</div>`;
-  // 三方 skill 无 git / staging，走 skillhub 专用端点(自产 detail 对其 404)。
+  // У сторонних навыков нет git / staging — идём на отдельный эндпоинт skillhub (detail собственных для них даёт 404).
   if (await skillSource(name) === 'skillhub') { await renderSkillhubDetail(name, box); return; }
   const [dR, gR, uR, lR, tR] = await Promise.allSettled([
     jc('api/v1/dashboard/skill/' + encodeURIComponent(name) + '/detail'),
@@ -899,9 +899,9 @@ function focusSkillRouting(side) {
   loadSkillRouting(_curSkill, side).catch(console.error);
 }
 
-// 三方(skillhub)技能详情：无 git / 无灰度 staging / 无进化路径，只有按
-// content_sha 版本聚合的 ux 均分与关联打分原子。故不渲染自产才有的
-// 进化路径 / staging 灰度 / 晋升 / 离线探针版块，仅展示三方可得的评分事实。
+// Детали стороннего (skillhub) навыка: нет git / нет canary-staging / нет пути эволюции — только
+// средний ux по версиям, агрегированным по content_sha, и связанные атомы с оценками. Поэтому не рендерим блоки,
+// существующие лишь у собственных навыков: путь эволюции / canary-staging / продвижение / офлайн-пробы — показываем только доступные стороне skillhub факты об оценках.
 async function renderSkillhubDetail(name, box) {
   const [vR, aR] = await Promise.allSettled([
     jc('api/v1/dashboard/skillhub/' + encodeURIComponent(name) + '/ux?days=30'),
@@ -973,14 +973,14 @@ async function renderSkillhubDetail(name, box) {
   box.scrollIntoView({ behavior: 'smooth' });
 }
 
-// 离线探针触发率面板（描述质量信号；区别于"总触发"的线上真实使用率）
+// Панель срабатываемости офлайн-проб (сигнал качества описаний; отличается от «общих срабатываний» — реальной онлайн-используемости)
 function pctf(x) { return Math.round((Number(x) || 0) * 100) + '%'; }
 async function loadTriggerPanel(name) {
   const el = document.getElementById('skill-trigger');
   if (!el) return;
   let hist = { history: [] }, cases = { cases: [], exp: null };
-  try { hist = await j('api/v1/dashboard/skill/' + encodeURIComponent(name) + '/trigger'); } catch (e) { /* 空 */ }
-  try { cases = await j('api/v1/dashboard/skill/' + encodeURIComponent(name) + '/trigger/cases'); } catch (e) { /* 空 */ }
+  try { hist = await j('api/v1/dashboard/skill/' + encodeURIComponent(name) + '/trigger'); } catch (e) { /* пусто */ }
+  try { cases = await j('api/v1/dashboard/skill/' + encodeURIComponent(name) + '/trigger/cases'); } catch (e) { /* пусто */ }
   const hrows = (hist.history || []).map(h =>
     `<tr><td class="py-2"><code class="text-[11px]">${esc((h.version_sha || '—').slice(0, 8))}</code></td>`
     + `<td class="text-right tabular-nums">${pctf(h.test_score)}</td>`
@@ -1009,7 +1009,7 @@ async function loadTriggerPanel(name) {
       <tbody class="divide-y divide-slate-50 dark:divide-slate-800">${crows}</tbody></table></div>`;
 }
 
-// ── 轨迹 & 原子 ──────────────────────────────────────────────────
+// ── Траектории и атомы ──────────────────────────────────────────────────
 let _curTraj = null;
 async function openTraj(trajId, atomId) {
   _curTraj = trajId;
@@ -1061,7 +1061,7 @@ async function openTraj(trajId, atomId) {
   else if (list.length) openAtom(trajId, list[0].atom_id).catch(console.error);
 }
 
-// D5：traj—atom—skill 二部关系图（分层布局；贡献边加粗标 weightscore）
+// D5: двудольный граф связей traj—atom—skill (ярусный layout; рёбра вкладов утолщены, подписан weightscore)
 function relationGraph(trajId, atoms) {
   if (!atoms.length) return '';
   const skills = [];
@@ -1102,7 +1102,7 @@ async function openAtom(trajId, atomId) {
   const el = document.getElementById('atom-detail');
   if (!el) return;
   el.innerHTML = '<div class="text-slate-400 text-xs">Загрузка атомов…</div>';
-  // 高亮选中节点
+  // Подсветка выбранного узла
   document.querySelectorAll('.atom-step .atom-dot').forEach(d => {
     d.classList.remove('bg-teal-600', 'ring-4', 'ring-teal-100', 'dark:ring-teal-900', 'text-white');
   });
@@ -1159,7 +1159,7 @@ async function loadDirs() {
     'Зарегистрированных каталогов пока нет');
 }
 
-// ── 用户 & 画像 ──────────────────────────────────────────────────
+// ── Пользователи и профили ──────────────────────────────────────────────────
 async function loadUsersStatus() {
   const d = await jc('api/v1/dashboard/users/status');
   const users = d.users || [];
@@ -1202,7 +1202,7 @@ async function loadTags() {
   }).join(' ');
 }
 
-// 用户 ⇄ 标签联动：悬浮（或点击 pin）用户行 → 高亮其贡献的标签、淡化其余
+// Связка пользователь ⇄ теги: наведение (или клик-pin) на строку пользователя → подсветить его теги вклада, остальные приглушить
 let _pinnedUid = null;
 function highlightUser(uid) {
   document.querySelectorAll('#tagcloud .tagchip').forEach(ch => {
@@ -1226,7 +1226,7 @@ document.addEventListener('mouseout', e => {
   if (tr && !_pinnedUid) highlightUser(null);
 });
 
-// ── 灰度 Canary ──────────────────────────────────────────────────
+// ── Canary ──────────────────────────────────────────────────────────────────
 async function loadCanary() {
   const c = await jc('api/v1/dashboard/canary');
   rows('canary-body', (c.sides || []).map(s =>
@@ -1238,10 +1238,10 @@ async function loadCanary() {
     'Использований canary пока нет');
 }
 
-// ═════════════ 流水线 Monitor（四栏固定席位：后两栏共用 edit 池） ═════════════
-// 数据：pipeline/live（agent-worker 状态文件只读整形，~5s 粒度），3s 轮询；
-// 点选席位/任务后 pipeline/log 轮询日志尾巴。禁止 fallback：状态文件缺失、
-// 日志不存在、席位已腾空一律显式空态，绝不编造。
+// ═════════════ Монитор конвейера (четыре колонки — фиксированные слоты: две последние делят пул edit) ═════════════
+// Данные: pipeline/live (формовка state-файла agent-worker только на чтение, гранулярность ~5s), опрос каждые 3s;
+// после выбора слота/задачи pipeline/log опрашивает хвост лога. Fallback запрещён: отсутствие state-файла,
+// отсутствие лога, опустевший слот — всюду явное пустое состояние, ничего не выдумываем.
 // Клиентские задачи (ai_on_clients) показываются в основных лентах колонок
 // с атрибутикой клиента; их drawer показывает атрибуты без журнала (он на клиенте).
 const PM_POOLS = [
@@ -1257,9 +1257,9 @@ const PM_XFER = {
   main_scripting: { from: 'main', to: 'scripting', tip: 'Скриптование навыков main (экспериментально)', label: 'main scripting' },
 };
 const PM_POLL_MS = 3000, PM_LOG_MS = 2500;
-let pmState = null;      // 最近一次 live 响应
-let pmFetchAt = 0;       // 响应到达的本地时刻（席位龄期在两次轮询间本地走秒）
-let pmSelected = null;   // {pool, seat}：席位号才是稳定身份（任务完成只清该坑）
+let pmState = null;      // Последний ответ live
+let pmFetchAt = 0;       // Локальный момент прибытия ответа (возраст слота тикает локально между двумя опросами)
+let pmSelected = null;   // {pool, seat}: стабильная identity — именно номер слота (по завершении задачи очищается только это место)
 let pmPollTimer = null, pmLogTimer = null, pmLogKey = null;
 
 function pmAgeText(sec) {
@@ -1268,7 +1268,7 @@ function pmAgeText(sec) {
   if (sec < 3600) return (sec / 60).toFixed(1) + 'm';
   return (sec / 3600).toFixed(1) + 'h';
 }
-// 席位色：浅=刚起，深=已久（约 0→120s 饱和）：#99f6e4 → #0f766e → #042f2e
+// Цвет слота: светлый = только что стартовал, тёмный = давно (насыщение ~0→120s): #99f6e4 → #0f766e → #042f2e
 function pmSeatColor(ageSec) {
   const t = Math.max(0, Math.min(1, ageSec / 120));
   const stops = [[153, 246, 228], [15, 118, 110], [4, 47, 46]];
@@ -1288,7 +1288,7 @@ function pmOccupied(pool) { return (pool.seats || []).filter(Boolean); }
 function pmRenderBubbles() {
   const d = pmState, el = document.getElementById('pm-bubbles');
   if (!d) { el.innerHTML = ''; return; }
-  if (!d.pools) {  // running:false 的显式空态（无状态文件 / 空上报）
+  if (!d.pools) {  // Явное пустое состояние при running:false (нет state-файла / пустой отчёт)
     el.innerHTML = `<div class="pm-bubble bad ring-1 ring-slate-200 dark:ring-slate-700"><span class="pm-dot"></span><span class="k">heartbeat</span><span class="v">остановлен</span></div>`
       + `<div class="pm-bubble ring-1 ring-slate-200 dark:ring-slate-700"><span class="k">${esc(d.message || 'agent-worker не запущен')}</span></div>`;
     return;
@@ -1334,7 +1334,7 @@ function pmRenderBubbles() {
 
 function pmTaskCard(task, poolKey, selKey) {
   const sel = selKey ? ' sel' : '';
-  // 排队预览不可点（无席位、无日志）：不发 data-pm-open、用默认光标
+  // Превью очереди нельзя нажать (нет слота, нет лога): не отправляем data-pm-open, курсор по умолчанию
   const queued = String(task._seat).startsWith('q');
   const open = queued ? '' : ` data-pm-open="${poolKey}:${task._seat}"`;
   const style = queued ? ' style="cursor:default"' : '';
@@ -1372,7 +1372,7 @@ function pmTaskCard(task, poolKey, selKey) {
       <div class="inf">${preview ? esc(preview) + ' · ' : ''}${task._age != null ? pmAgeText(task._age) : 'в очереди'}</div>
     </div>`;
   }
-  // traj（拆分代理没有任务名，只有轨迹 id）
+  // traj (у разбивающего агента нет имени задачи, есть только id траектории)
   return `<div class="pm-card${sel}"${open}${style}>
     <div class="nm font-mono">${esc(task.traj_id || '?')}</div>
     <div class="inf">${esc(task.watch_dir || '')}${task._age != null ? ' · ' + pmAgeText(task._age) : ' · в очереди'}</div>
@@ -1639,7 +1639,7 @@ function pmSelectedSeat() {
   return (pool.seats || [])[pmSelected.seat] || null;
 }
 
-// 日志区是否贴底：仅贴底时跟随新行，用户上滚后不被轮询抢走位置
+// Прижат ли лог-блок к низу: за новыми строками следим только прижатием; после прокрутки пользователя вверх опрос не отбирает позицию
 function pmLogNearBottom(el, pad) {
   if (!el) return true;
   pad = pad == null ? 48 : pad;
@@ -1662,7 +1662,7 @@ function pmRenderDrawer() {
   const task = seat.task || {};
   const age = pmAgeText(pmSeatAge(seat));
   const def = PM_POOLS.find(p => p.key === pmSelected.pool);
-  // 抽屉随 live 轮询重渲染：同一任务的日志内容与滚动位置要保住，否则每 3s 闪回/跳底
+  // Ящик перерисовывается вместе с live-опросом: содержимое лога и позиция прокрутки той же задачи должны сохраняться, иначе каждые 3s будет вспышка/прыжок вниз
   const hasStream = task.kind === 'skill' || task.kind === 'traj' || task.kind === 'generate';
   const existingEl = (hasStream && pmLogKey) ? document.getElementById('pm-log') : null;
   const existingLog = existingEl ? existingEl.innerHTML : '';
@@ -1691,7 +1691,7 @@ function pmRenderDrawer() {
       <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · слот ${pmSelected.seat + 1} · в работе ${age}</div>
       <div class="text-xs text-slate-600 dark:text-slate-300 mt-1">${esc(task.instruction || '')}</div>`;
     logHtml = logPane;
-  } else {  // atom_batch：Cluster 批没有独立日志，展示本批原子名单（概念稿语义）
+  } else {  // atom_batch: у батча Cluster нет отдельного лога — показываем список атомов этой партии (семантика концепт-макета)
     const ids = (task.atom_ids || []).map(a => `<code class="font-mono text-[11px] text-teal-700 dark:text-teal-300">${esc(a)}</code>`).join(' · ');
     head = `<h2 class="text-sm font-semibold">В партии ${(task.atom_ids || []).length} атомов</h2>
       <div class="text-[11px] text-slate-400 mt-0.5">${def.title} · слот ${pmSelected.seat + 1} · в работе ${age}</div>
@@ -1738,7 +1738,7 @@ async function pmPollLog() {
   }
 }
 function pmStartLog(kind, name) {
-  // pmLogKey 是 {kind,name}，不可与字符串 key 做 ===（否则每次抽屉重渲染都会重启轮询并强制贴底）
+  // pmLogKey — это {kind,name}, со строковым ключом сравнивать через === нельзя (иначе при каждой перерисовке ящика опрос перезапускается и принудительно прижимает вниз)
   if (pmLogKey && pmLogKey.kind === kind && pmLogKey.name === name) return;
   pmStopLog();
   pmLogKey = { kind, name };
@@ -1894,7 +1894,7 @@ async function pmSaveChipPop() {
 
 async function pmFetchLive() {
   try {
-    pmState = await j('api/v1/dashboard/pipeline/live');  // 不走 jc：每轮都要新数据
+    pmState = await j('api/v1/dashboard/pipeline/live');  // Не через jc: каждый раунд нужны свежие данные
     pmFetchAt = Date.now();
   } catch (e) {
     pmState = { running: false, message: 'Не удалось прочитать статус конвейера: ' + e.message };
@@ -1919,7 +1919,7 @@ function pmSetActive(on) {
     pmCloseChipPop();
   }
 }
-// 席位/任务点选 + 抽屉关闭（事件委托，重渲染不丢）
+// Выбор слота/задачи кликом + закрытие ящика (делегирование событий — при перерисовке не теряется)
 document.addEventListener('click', e => {
   if (e.target.closest('[data-pm-chip-save]')) {
     e.preventDefault();
@@ -1966,7 +1966,7 @@ document.addEventListener('click', e => {
   const open = e.target.closest('[data-pm-open]');
   if (open) {
     const [pool, seat] = open.dataset.pmOpen.split(':');
-    if (seat.startsWith('q')) return;   // 排队预览不可点（无日志/详情）
+    if (seat.startsWith('q')) return;   // Превью очереди нельзя нажать (нет лога/деталей)
     const key = { pool, seat: Number(seat) };
     const same = pmSelected && pmSelected.pool === key.pool && pmSelected.seat === key.seat;
     pmSelected = same ? null : key;
@@ -1995,7 +1995,7 @@ document.addEventListener('keydown', e => {
 });
 window.addEventListener('resize', pmPlaceChipPop);
 
-// ── SPA-lite 路由（hash）─────────────────────────────────────────
+// ── SPA-lite роутинг (hash) ─────────────────────────────────────────
 const NAMES = { overview: 'Обзор', skills: 'Библиотека навыков', pipeline: 'Конвейер', distillation: 'Режим дистилляции', traj: 'Траектории и атомы', users: 'Пользователи и профили', canary: 'Canary', download: 'Загрузка клиента', my: 'Моё', admin: 'Управление', settings: 'Настройки' };
 function showPage(pg) {
   if (!document.getElementById('pg-' + pg)) pg = 'overview';
@@ -2013,7 +2013,7 @@ function showPage(pg) {
   });
   document.getElementById('pgname').textContent = NAMES[pg] || 'Обзор';
   window.scrollTo(0, 0);
-  pmSetActive(pg === 'pipeline');   // 只在流水线页轮询，离开即停
+  pmSetActive(pg === 'pipeline');   // Опрашиваем только на странице конвейера, ушли — остановились
 }
 function route() {
   const h = decodeURIComponent(location.hash.replace(/^#/, ''));
@@ -2028,7 +2028,7 @@ function route() {
     openSkill(parts[1]).catch(console.error);
     return;
   }
-  // #174：仅「无 hash」时普通用户默认进「我的」；显式 #overview / 点总览应可打开，不得再劫持
+  // #174: Только при «нет hash» обычный пользователь по умолчанию попадает в «Моё»; явный #overview / клик по обзору должен открываться — больше не перехватываем
   let pg = parts[0] || '';
   if (!pg) {
     pg = (IDENT && IDENT.role !== 'admin') ? 'my' : 'overview';
@@ -2037,7 +2037,7 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
-// ── 全局点击委托 ────────────────────────────────────────────────
+// ── Глобальное делегирование кликов ────────────────────────────────────────
 document.addEventListener('click', async e => {
   const tp = e.target.closest('.trend-pt');
   if (tp && _curSkill) { drillTrendDay(_curSkill, tp.dataset.day, tp.dataset.side).catch(console.error); return; }
@@ -2102,7 +2102,7 @@ document.addEventListener('click', async e => {
     if (pv) pv.innerHTML = renderDiff(r.diff);
     return;
   }
-  // 逐 case"重跑"：用当前描述真跑一轮探针，结果回填按钮
+  // «Перезапуск» по каждому case: реально прогоняем пробу с текущим описанием, результат подставляем обратно в кнопку
   const rb = e.target.closest('.trig-rerun');
   if (rb) {
     rb.disabled = true; rb.textContent = 'Запуск…';
@@ -2143,12 +2143,12 @@ document.addEventListener('click', async e => {
   if (pinTr) {
     _pinnedUid = (_pinnedUid === pinTr.dataset.uid) ? null : pinTr.dataset.uid;
     highlightUser(_pinnedUid);
-    // P3:点行同时打开画像详情(散点)
+    // P3: клик по строке заодно открывает детали профиля (scatter)
     openUserProfile(pinTr.dataset.uid).catch(console.error);
   }
 });
 
-// 轨迹输入框
+// Поле ввода траектории
 document.getElementById('traj-open').addEventListener('click', () => {
   const v = document.getElementById('traj-input').value.trim().replace(/\.md$/, '');
   if (v) location.hash = 'traj/' + encodeURIComponent(v);
@@ -2157,13 +2157,13 @@ document.getElementById('traj-input').addEventListener('keydown', e => {
   if (e.key === 'Enter') document.getElementById('traj-open').click();
 });
 
-// ═════════════ P2:登录/角色 + 我的/管理/设置 ═════════════
-// IDENT 必须在首次 route() 之前完成初始化：route() 会读它决定默认落地页
-// （普通用户 → 我的）。若放在 route() 之后，开机即 ReferenceError，后续
-// load* 与 initIdent 全部中断，表现为未登录空骨架，仅流水线页仍可用。
+// ═════════════ P2: вход/роли + Моё/Админ/Настройки ═════════════
+// IDENT обязан инициализироваться до первого route(): route() читает его, чтобы определить целевую страницу по умолчанию
+// (обычный пользователь → Моё). Если поставить после route(), при старте сразу ReferenceError, и все последующие
+// load* и initIdent оборвутся — выглядит как пустой скелет без входа, работает только страница конвейера.
 let IDENT = null;   // {user, role} | null
 
-// ── 启动：各端点独立加载，单个失败不拖垮整页 ───────────────────
+// ── Старт: каждый эндпоинт грузится независимо, одиночный сбой не топит всю страницу ───────────────────
 route();
 for (const f of [loadOverview, loadRates, loadPipeline, loadDomain, loadCost,
   loadSkills, loadDirs, loadUsersStatus, loadTags, loadCanary]) {
@@ -2203,7 +2203,7 @@ async function initIdent() {
   applyIdent();
   if (IDENT) { loadMy().catch(console.error); initEvents(); }
   if (IDENT && IDENT.role === 'admin') { loadAdmin().catch(console.error); loadSettings().catch(console.error); }
-  // 登录后若仍无落地 hash，普通用户默认进「我的」（不抢显式 #overview）
+  // Если после входа целевого hash всё ещё нет, обычный пользователь по умолчанию попадает в «Моё» (явный #overview не отбираем)
   if (IDENT && IDENT.role !== 'admin') {
     const h = (location.hash || '').replace(/^#/, '');
     if (!h) location.hash = '#my';
@@ -2211,7 +2211,7 @@ async function initIdent() {
   loadSkills().catch(console.error);
 }
 
-// 登录弹窗
+// Модальное окно входа
 const _lm = document.getElementById('login-modal');
 document.getElementById('btn-login').addEventListener('click', () => { _lm.classList.remove('hidden'); document.getElementById('login-user').focus(); });
 document.getElementById('login-cancel').addEventListener('click', () => _lm.classList.add('hidden'));
@@ -2238,7 +2238,7 @@ document.getElementById('btn-logout').addEventListener('click', async () => {
   loadSkills().catch(console.error);
 });
 
-// ── 我的 ────────────────────────────────────────────────────────
+// ── Моё ────────────────────────────────────────────────────────
 const BUCKET_CHIP = {
   pinned: 'bg-violet-100 dark:bg-violet-900 text-violet-700 dark:text-violet-300',
   ranked: 'bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 ring-1 ring-teal-100 dark:ring-teal-900',
@@ -2254,7 +2254,7 @@ let _contribOpen = true;
 let _trajPage = 0;
 let _contribTraj = null;
 let _contribPayload = null; // {total, trajs, skill_meta}
-let _contribPayloadOffset = null; // 与 _contribPayload 对应的 offset；同页切换不重请求
+let _contribPayloadOffset = null; // offset, соответствующий _contribPayload; при переключении внутри страницы запрос не повторяется
 let _feedPages = []; // cached pages of events
 let _feedPage = 0;
 let _feedBefore = null;
@@ -2918,7 +2918,7 @@ document.getElementById('rt-toggle')?.addEventListener('click', () => setRtOpen(
 document.getElementById('rt-prev')?.addEventListener('click', () => { _rtPage--; renderRT(); });
 document.getElementById('rt-next')?.addEventListener('click', () => { _rtPage++; renderRT(); });
 
-// ── 管理 ────────────────────────────────────────────────────────
+// ── Администрирование ────────────────────────────────────────────────────
 async function loadAdmin() {
   if (!IDENT || IDENT.role !== 'admin') return;
   loadClusterGraph().catch(console.error);
@@ -2972,7 +2972,7 @@ async function openAdminDrawer(user) {
   let assign = { slots: [] };
   try {
     assign = await j('/api/v1/dashboard/admin/user/' + encodeURIComponent(user) + '/assignment');
-  } catch (_e) { /* 后端未上线时仅展示偏好 */ }
+  } catch (_e) { /* Когда бэкенд ещё не выкатан — показываем только предпочтения */ }
   const slotRows = (assign.slots || []).map(s => `
     <div class="flex items-center gap-2 px-2.5 py-2 rounded-lg ring-1 ring-slate-100 dark:ring-slate-800 bg-white dark:bg-slate-900">
       <div class="min-w-0 flex-1">
@@ -3159,7 +3159,7 @@ document.getElementById('gpin-add').addEventListener('click', async () => {
   catch (err) { alert(err.message); }
 });
 
-// ── 设置 ────────────────────────────────────────────────────────
+// ── Настройки ────────────────────────────────────────────────────
 async function loadSettings() {
   if (!IDENT || IDENT.role !== 'admin') return;
   const c = await j('/api/v1/dashboard/admin/config');
@@ -3183,7 +3183,7 @@ async function cfgAction(endpoint) {
 document.getElementById('cfg-validate').addEventListener('click', () => cfgAction('validate'));
 document.getElementById('cfg-reload').addEventListener('click', () => cfgAction('reload'));
 
-// ── 单人控制台蒸馏模式 ───────────────────────────────────────────
+// ── Режим дистилляции одиночной консоли ───────────────────────────────────
 const distillationUrl = _fix('/api/v1/dashboard/distillation');
 const distillationModes = { auto: 'Автодистилляция', create_one: 'Создать указанный навык', update_only: 'Обновить указанный навык' };
 const distillationPhases = { draining: 'Ожидаем завершения текущих задач…', stopping: 'Останавливаем старые задачи…', applying: 'Применяем настройки…', starting: 'Запускаем дистилляцию…' };
@@ -3396,9 +3396,9 @@ distillationForm.addEventListener('submit', async event => {
 
 initIdent().catch(console.error);
 
-// ═════════════ P3:事件流(铃铛/toast/系统通知/世界消息) + 画像可视化 ═════════════
+// ═════════════ P3: поток событий (колокольчик/toast/системные уведомления/мировые сообщения) + визуализация профилей ═════════════
 
-// ── 事件语义渲染:铃铛/toast/世界消息共用同一措辞口径 ──────────────
+// ── Семантический рендер событий: колокольчик/toast/мировые сообщения используют одну и ту же систему формулировок ──────────────
 const BAND_CLS = { '好评': 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300', '差劲': 'bg-rose-100 dark:bg-rose-900 text-rose-700 dark:text-rose-300', '一般': 'bg-slate-100 dark:bg-slate-950 text-slate-600 dark:text-slate-300' };
 const CANARY_TXT = {
   promoted: ['Повышен', 'bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300'],
@@ -3430,7 +3430,7 @@ function evParts(ev) {
   }
   return { html: esc(ev.kind), plain: ev.kind };
 }
-// sqlite datetime('now') 是 UTC——补 Z 再本地化
+// sqlite datetime('now') — это UTC — добавляем Z и локализуем
 const evDate = ev => new Date(String(ev.ts || '').replace(' ', 'T') + 'Z');
 function relTime(ev) {
   const m = Math.max(0, (Date.now() - evDate(ev).getTime()) / 60000);
@@ -3440,7 +3440,7 @@ function relTime(ev) {
   return fdate(evDate(ev).toISOString());
 }
 
-// ── 全局铃铛 + 轮询 + toast + 浏览器系统通知(D10:HTTPS 增强) ─────
+// ── Глобальный колокольчик + опрос + toast + системные уведомления браузера (D10: усиление через HTTPS) ─────
 let _evMaxSeen = 0, _evPollTimer = null, _evPrimed = false;
 const EV_POLL_MS = 30000;
 
@@ -3462,7 +3462,7 @@ async function pollEvents() {
   const fresh = (d.events || []).filter(ev => ev.id > _evMaxSeen && !ev.read);
   const maxId = Math.max(_evMaxSeen, ...(d.events || []).map(ev => ev.id));
   if (maxId > _evMaxSeen) _evMaxSeen = maxId;
-  // 首次轮询只对齐水位不弹——刷新页面不该把历史未读全弹一遍
+  // Первый опрос только выравнивает watermark и ничего не показывает — обновление страницы не должно выплёвывать все исторические непрочитанные
   if (!_evPrimed) { _evPrimed = true; return; }
   fresh.slice(0, 3).reverse().forEach(ev => { toast(ev); sysNotify(ev); });
 }
@@ -3480,11 +3480,11 @@ function toast(ev) {
   setTimeout(() => el.remove(), 8000);
 }
 
-// Web Notifications 仅在 secure context 存在(内网 http 下 API 不存在,D10)。
-// 这是能力分层:基线=铃铛+toast;HTTPS 部署才有系统级通知,入口在铃铛下拉。
+// Web Notifications существуют только в secure context (под интранетным http API нет, D10).
+// Это разделение по возможностям: базовая линия = колокольчик + toast; системные уведомления только при HTTPS-деплое, вход — в выпадашке колокольчика.
 function sysNotify(ev) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  if (!document.hidden) return; // 页面在前台时 toast 已足够,不重复打扰
+  if (!document.hidden) return; // Когда страница на переднем плане, toast уже достаточен — не тревожим дважды
   const n = new Notification('консоль xskill', { body: evParts(ev).plain, tag: 'xskill-ev-' + ev.id });
   n.onclick = () => { window.focus(); if (ev.skill) location.hash = 'skill/' + encodeURIComponent(ev.skill); n.close(); };
 }
@@ -3532,12 +3532,12 @@ document.addEventListener('click', e => {
   const dd = document.getElementById('bell-dd');
   if (dd && !dd.classList.contains('hidden') && !e.target.closest('#bell-wrap')) dd.classList.add('hidden');
 });
-// push-edit"看 diff":跳 skill 页后把该分支引用的 diff 灌进预览区
+// push-edit «смотреть diff»: после перехода на страницу навыка льём diff, на который ссылается эта ветка, в зону предпросмотра
 document.addEventListener('click', async e => {
   const ed = e.target.closest('.ev-diff');
   if (!ed) return;
   location.hash = 'skill/' + encodeURIComponent(ed.dataset.skill);
-  for (let i = 0; i < 20; i++) { // 等 openSkill 渲染出预览容器
+  for (let i = 0; i < 20; i++) { // Ждём, пока openSkill отрендерит контейнер предпросмотра
     await new Promise(r => setTimeout(r, 250));
     const pv = document.getElementById('skill-preview');
     if (pv) {
@@ -3552,7 +3552,7 @@ document.addEventListener('click', async e => {
   }
 });
 
-// ── 世界消息 feed（三角翻页,每页 5;区分自己/他人） ──────────────
+// ── Лента мировых сообщений (постранично треугольными стрелками, по 5 на страницу; различаем свои/чужие) ──────────────
 function dayLabel(d) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const day = new Date(d); day.setHours(0, 0, 0, 0);
@@ -3640,7 +3640,7 @@ document.getElementById('feed-down')?.addEventListener('click', async () => {
   } catch (e) { console.error(e); }
 });
 
-// ── 画像散点(图③):t-SNE 投影(邻域保持,簇分离比线性 PCA 明显),原子=圆点按簇着色,中心=◆,skill=▲ ──
+// ── Scatter профилей (схема ③): проекция t-SNE (сохраняет окрестности, разделение кластеров заметно лучше линейного PCA), атомы = точки, окрашенные по кластеру, центры = ◆, навык = ▲ ──
 const CLUSTER_COLORS = ['var(--ui-chart-teal)', 'var(--ui-chart-indigo)', '#f59e0b', '#f43f5e', 'var(--ui-chart-sky)'];
 function scScale(pts, W, H, pad) {
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
@@ -3648,7 +3648,7 @@ function scScale(pts, W, H, pad) {
   const sx = x1 > x0 ? (W - 2 * pad) / (x1 - x0) : 0, sy = y1 > y0 ? (H - 2 * pad) / (y1 - y0) : 0;
   return p => ({ x: pad + (sx ? (p.x - x0) * sx : (W - 2 * pad) / 2), y: pad + (sy ? (p.y - y0) * sy : (H - 2 * pad) / 2) });
 }
-// 凸包(Andrew 单调链):簇描边轮廓用,点数十的量级
+// Выпуклая оболочка (монотонная цепь Andrew): для контурной обводки кластеров; число точек — десятки
 function convexHull(pts) {
   if (pts.length < 3) return pts.slice();
   const s = pts.slice().sort((a, b) => a.x - b.x || a.y - b.y);
@@ -3664,8 +3664,8 @@ function convexHull(pts) {
   }
   return lower.slice(0, -1).concat(upper.slice(0, -1));
 }
-// 散点降维算法:URL 路径含 umap → 默认 UMAP(dashboarddemoumap 子路径),否则 t-SNE。
-// 页内切换按钮实时改这个变量并重画,同一份数据直观对比两种投影。
+// Алгоритм снижения размерности scatter: в URL-пути есть umap → по умолчанию UMAP (подпуть dashboarddemoumap), иначе t-SNE.
+// Кнопка переключения на странице в реальном времени меняет эту переменную и перерисовывает — на одних и тех же данных наглядно сравниваем две проекции.
 let SCATTER_METHOD = location.pathname.includes('umap') ? 'umap' : 'tsne';
 let _lastProfileUid = null;
 const METHOD_LABEL = { tsne: 't-SNE', umap: 'UMAP' };
@@ -3680,7 +3680,7 @@ async function openUserProfile(uid, isRetry) {
     box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400 text-xs">${esc(uid)}:${esc(e.message)}</div>`;
     return;
   }
-  // #106 端点只读:未物化时返回 pending,显示占位并在 5s 后自动重试一次(不做复杂轮询)。
+  // #106: эндпоинт только на чтение: если не материализовано — приходит pending, показываем заглушку и через 5s автоматически повторяем один раз (сложного опроса не делаем).
   if (d && d.status === 'pending') {
     box.innerHTML = `<div class="bg-white dark:bg-slate-900 rounded-2xl ring-1 ring-slate-200 dark:ring-slate-700 p-5 text-slate-400 text-xs">Пересчёт проекции профиля ${esc(uid)}…${isRetry ? '' : '(обновится через пару секунд)'}</div>`;
     if (!isRetry) setTimeout(() => { if (_lastProfileUid === uid) openUserProfile(uid, true).catch(console.error); }, 5000);
@@ -3695,7 +3695,7 @@ async function openUserProfile(uid, isRetry) {
   const W = 680, H = 400, pad = 34;
   const all = [...d.points, ...(d.centers || []), ...(d.skills || [])];
   const sc = scScale(all, W, H, pad);
-  // 簇描边:每簇 ≥3 点画凸包轮廓(半透明填充+同簇色描边),类群一眼可辨
+  // Обводка кластеров: для кластера ≥3 точек рисуем контур выпуклой оболочки (полупрозрачная заливка + обводка цветом кластера) — группы узнаваемы с одного взгляда
   const byCluster = {};
   d.points.forEach(p => { (byCluster[p.cluster] = byCluster[p.cluster] || []).push(sc(p)); });
   const hullEls = Object.entries(byCluster).map(([cl, pts]) => {
@@ -3704,7 +3704,7 @@ async function openUserProfile(uid, isRetry) {
     const col = CLUSTER_COLORS[cl % CLUSTER_COLORS.length];
     const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
     const cy = hull.reduce((s, p) => s + p.y, 0) / hull.length;
-    const path = hull.map((p, i) => {  // 从质心向外扩 12px,轮廓不贴着点画
+    const path = hull.map((p, i) => {  // Отбрасываем наружу от центроида на 12px — контур не липнет к точкам
       const dx = p.x - cx, dy = p.y - cy, m = Math.sqrt(dx * dx + dy * dy) || 1;
       const x = p.x + dx / m * 12, y = p.y + dy / m * 12;
       return `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
@@ -3718,7 +3718,7 @@ async function openUserProfile(uid, isRetry) {
       data-tip="${esc(p.atom_id)}|${esc(p.summary)}|${p.ux != null ? esc(p.ux) : '—'}"
       cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="5" fill="${col}" fill-opacity="0.72"/>`;
   }).join('');
-  // 兴趣中心:💡 + 簇的 tag 词直接标在图上(匹配 tag 词汇,一眼读懂这簇是什么)
+  // Центры интереса: 💡 + теги кластера прямо на графике (слова из tag-словаря — с одного взгляда понятно, что это за кластер)
   const labByCluster = Object.fromEntries((d.clusters || []).map(cl => [cl.cluster, cl.label]));
   const ctEls = (d.centers || []).map(ct => {
     const c = sc(ct), col = CLUSTER_COLORS[ct.cluster % CLUSTER_COLORS.length];
@@ -3732,7 +3732,7 @@ async function openUserProfile(uid, isRetry) {
   const skEls = (d.skills || []).map(s => {
     const c = sc(s);
     const short = s.name.length > 14 ? s.name.slice(0, 13) + '…' : s.name;
-    const hub = s.source === 'skillhub';         // 三方 skill 区分:琥珀色 ▲ + tooltip 标"第三方"
+    const hub = s.source === 'skillhub';         // Отличие стороннего навыка: янтарный ▲ + tooltip с меткой «сторонний»
     const fill = hub ? 'var(--ui-chart-amber)' : 'var(--ui-slate-900)';
     const tip = `${hub ? 'сторонний ' : ''}SKILL: ${esc(s.name)} · срабатываний ${esc(s.use_count)}`;
     return `<g class="skill-jump cursor-pointer" data-skill="${esc(s.name)}">
@@ -3761,14 +3761,14 @@ async function openUserProfile(uid, isRetry) {
   </div>`;
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
-// 散点算法切换:t-SNE ↔ UMAP,同一份数据换降维算法重画
+// Переключение алгоритма scatter: t-SNE ↔ UMAP — перерисовка тех же данных другим алгоритмом снижения размерности
 document.addEventListener('click', e => {
   const btn = e.target.closest && e.target.closest('.scatter-method');
   if (!btn || btn.dataset.method === SCATTER_METHOD) return;
   SCATTER_METHOD = btn.dataset.method;
   if (_lastProfileUid) openUserProfile(_lastProfileUid).catch(console.error);
 });
-// 散点 hover 预览卡(自定义 tooltip,跟随鼠标)
+// Карточка предпросмотра при hover на scatter (кастомный tooltip, следует за мышью)
 document.addEventListener('mousemove', e => {
   const tip = document.getElementById('scatter-tip');
   if (!tip) return;
@@ -3783,10 +3783,10 @@ document.addEventListener('mousemove', e => {
   tip.classList.remove('hidden');
 });
 
-// ── admin 画像聚类 graph(手写 force-directed,用户十的量级) ──────
+// ── Graph кластеризации профилей admin (рукописный force-directed, пользователей — десятки) ──────
 function forceLayout(nodes, edges, W, H) {
   const n = nodes.length;
-  nodes.forEach((nd, i) => {  // 确定性初始化:圆周排布(无随机,布局可复现)
+  nodes.forEach((nd, i) => {  // Детерминированная инициализация: круговое расположение (без случайности, layout воспроизводим)
     const a = i / n * 2 * Math.PI;
     nd.x = W / 2 + Math.cos(a) * Math.min(W, H) / 3.4;
     nd.y = H / 2 + Math.sin(a) * Math.min(W, H) / 3.4;
@@ -3796,14 +3796,14 @@ function forceLayout(nodes, edges, W, H) {
   for (let it = 0; it < ITER; it++) {
     const t = 1 - it / ITER;
     const fx = new Array(n).fill(0), fy = new Array(n).fill(0);
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {  // 斥力
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {  // Отталкивание
       const dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y;
       const d2 = dx * dx + dy * dy || 1, d = Math.sqrt(d2);
       const f = K * K / d2 * 6;
       fx[i] += dx / d * f; fy[i] += dy / d * f;
       fx[j] -= dx / d * f; fy[j] -= dy / d * f;
     }
-    edges.forEach(e2 => {  // 弹簧:相似度越高理想边越短
+    edges.forEach(e2 => {  // Пружина: чем выше схожесть, тем короче идеальное ребро
       const i = at[e2.source], j2 = at[e2.target];
       if (i == null || j2 == null) return;
       const dx = nodes[j2].x - nodes[i].x, dy = nodes[j2].y - nodes[i].y;
@@ -3813,7 +3813,7 @@ function forceLayout(nodes, edges, W, H) {
       fx[i] += dx / d * f; fy[i] += dy / d * f;
       fx[j2] -= dx / d * f; fy[j2] -= dy / d * f;
     });
-    nodes.forEach((nd, i) => {  // 向心 + 步长退火
+    nodes.forEach((nd, i) => {  // Стягивание к центру + отжиг шага
       fx[i] += (W / 2 - nd.x) * 0.015; fy[i] += (H / 2 - nd.y) * 0.015;
       const cap = 8 * t + 0.5, m = Math.sqrt(fx[i] * fx[i] + fy[i] * fy[i]) || 1;
       nd.x += fx[i] / m * Math.min(m, cap);

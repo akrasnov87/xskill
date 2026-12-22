@@ -100,7 +100,7 @@ def skill_commit_graph(skill_dir: Path, name: str,
         if d["staging_sha"] and d["staging_sha"] in node_shas:
             decisions_by_sha[d["staging_sha"]] = d
         else:
-            unlocated.append(d)  # 存量无 sha / 节点越界：显式列出，不猜
+            unlocated.append(d)  # Унаследованные записи без sha / узлы за границами: перечисляем явно, не угадываем
     for n in nodes:
         dec = decisions_by_sha.get(n["sha"])
         n["decision"] = dec["action"] if dec else None

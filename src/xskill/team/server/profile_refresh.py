@@ -96,8 +96,8 @@ class ProfileRefreshService:
             "scatter_deduped": 0,
             "scatter_materialized": 0,
         }
-        # #106 散点物化子系统:进程池 + 单派发线程懒创建,事件触发重算落盘。
-        # 引擎不具备取数属性(测试用假引擎)时整体关闭,不建线程/进程池。
+        # #106 Подсистема материализации scatter-точек: пул процессов + один поток-диспетчер с ленивым созданием, пересчёт по событию с записью на диск.
+        # Если у движка нет атрибута забора данных (в тестах — фальшивый движок), всё выключено: потоки/пул процессов не создаются.
         self._scatter_enabled = (
             scatter_materialize
             and hasattr(engine, "skill_dir")
@@ -202,11 +202,11 @@ class ProfileRefreshService:
             if self._started and any(thread.is_alive() for thread in threads):
                 try:
                     self._queue.put_nowait(_STOP)
-                except queue.Full:  # 上面已清空；只作并发保护
+                except queue.Full:  # Выше уже очищено; здесь — только как защита от конкурентности
                     pass
 
-            # 散点队列是独立的无界队列。停机时必须先取消所有尚未开始的任务，
-            # 不能把 _STOP 排在它们后面让派发线程继续逐个计算。
+            # Очередь scatter-точек — отдельная неограниченная очередь. При остановке обязательно сначала отменяем все ещё не начатые задачи,
+            # нельзя ставить _STOP за ними, чтобы поток-диспетчер не продолжил считать их по очереди.
             while True:
                 try:
                     scatter_item = self._scatter_queue.get_nowait()
@@ -215,8 +215,8 @@ class ProfileRefreshService:
                 if scatter_item is not _STOP:
                     self._scatter_inflight.discard(scatter_item)
                 self._scatter_queue.task_done()
-            # 当前执行项也不再需要去重身份；服务已拒绝所有新提交。派发线程的
-            # finally 仍会 discard，一次或多次清理都是幂等的。
+            # Для текущего исполняемого элемента дедупликация по идентификатору больше не нужна; сервис уже отклоняет все новые сабмиты.
+            # finally потока-диспетчера всё равно сделает discard — очистка один раз или несколько всегда идемпотентна.
             self._scatter_inflight.clear()
             scatter_thread = self._scatter_thread
             if scatter_thread is not None and scatter_thread.is_alive():
@@ -225,8 +225,8 @@ class ProfileRefreshService:
             self._scatter_pool = None
 
         deadline = time.monotonic() + max(0.0, timeout)
-        # 先取消进程池里尚未开始的 future。运行中的 future 不会被强杀，下面对
-        # 派发线程只做 deadline 内的有界等待，并通过返回 False 报告尚未退出。
+        # Сначала отменяем future, ещё не начатые в пуле процессов. Запущенные future принудительно не убиваются; по потоку-диспетчеру
+        # ниже — только ограниченное ожидание внутри deadline, а возврат False сообщает, что он ещё не завершился.
         if scatter_pool is not None:
             _shutdown_scatter_pool(scatter_pool)
         for thread in threads:
@@ -247,7 +247,7 @@ class ProfileRefreshService:
             item = self._queue.get()
             if item is _STOP:
                 self._queue.task_done()
-                # 一个停止标记依次传给所有线程，避免小队列在 stop 中阻塞。
+                # Один стоп-маркер передаётся потокам по очереди, чтобы малые очереди не блокировали stop.
                 with self._condition:
                     others_alive = sum(t.is_alive() for t in self._threads) > 1
                 if others_alive:
@@ -291,8 +291,8 @@ class ProfileRefreshService:
                 rerun_changed, succeeded = self._run_once(client_id)
                 changed = rerun_changed or changed
 
-            # 事件触发（在 finalize 之前,保证 wait_idle 解除时投递已发生）:画像真的
-            # 变了才投递该用户 tsne+umap 两个方法的散点重算,指纹未变的空转在重算侧跳过。
+            # Событийный триггер (до finalize, чтобы к снятию wait_idle доставка уже произошла): доставка пересчёта scatter-точек
+            # по обоим методам tsne+umap для пользователя только если профиль реально изменился; холостые прогоны при неизменном отпечатке пропускаются на стороне пересчёта.
             if changed and self._scatter_enabled:
                 for scatter_method in ("tsne", "umap"):
                     self.submit_scatter(client_id, scatter_method)
@@ -377,7 +377,7 @@ class ProfileRefreshService:
         with self._condition:
             return self._accepting
 
-    # ── #106 散点物化子系统 ──────────────────────────────────────
+    # ── #106 Подсистема материализации scatter-точек ──────────────────────────────────────
 
     def submit_scatter(self, user_key: str, method: str) -> bool:
         """投递一次散点物化重算;同 ``(user_key, method)`` 在飞则合并去重,不重复入队。
@@ -393,8 +393,8 @@ class ProfileRefreshService:
                 return True
             self._scatter_inflight.add(key)
             self._metrics["scatter_submitted"] += 1
-            # 入队与停机标记受同一把锁保护，避免 stop 清空队列之后本线程才 put，
-            # 留下永远无人消费的任务。
+            # Постановка в очередь и стоп-маркер защищены одной и той же блокировкой: чтобы не вышло, что stop очистил
+            # очередь, а этот поток уже после сделал put, оставив задачу, которую никто никогда не заберёт.
             self._scatter_queue.put_nowait(key)
         self._ensure_scatter_dispatcher()
         return True
@@ -444,18 +444,18 @@ class ProfileRefreshService:
         viz = self._scatter_profile_viz()
         fingerprint = viz.scatter_input_fingerprint(user_key)
         if fingerprint is None:
-            return  # 无画像,不物化
+            return  # Нет профиля — не материализуем
         cached = read_scatter_cache(user_key, method,
                                     db_path=self._scatter_registry_db)
         if cached is not None and cached["fingerprint"] == fingerprint:
-            return  # 指纹未变,事件触发的空转直接跳过
+            return  # Отпечаток не изменился — холостой событийный триггер сразу пропускаем
         scatter_inputs = viz.gather_scatter_inputs(user_key, method)
         payload = self._project_scatter(scatter_inputs, compute_scatter_payload)
         if payload is None:
-            return  # 子进程异常,保留旧缓存
-        # 投影可能远慢于停机 timeout。结果回来后必须再次检查，禁止已取消的
-        # 运行项继续写物化缓存。这里只在锁内决定是否开始写，SQLite I/O 留在
-        # 锁外，避免数据库锁竞争反过来拖住 stop 获取条件锁、破坏有界等待。
+            return  # Ошибка в подпроцессе — сохраняем старый кэш
+        # Проекция может быть сильно медленнее таймаута остановки. После возвращения результата обязательна повторная проверка:
+        # отменённому исполняющемуся элементу запрещено продолжать запись кэша материализации. Здесь под блокировкой решаем только,
+        # начинать ли запись, а SQLite I/O оставляем снаружи блокировки — чтобы конкуренция за lock БД не тормозила обратно stop при взятии условной блокировки и не ломала ограниченное ожидание.
         with self._condition:
             if self._stopping:
                 return
@@ -477,7 +477,7 @@ class ProfileRefreshService:
             return pool.submit(worker, scatter_inputs).result()
         except BrokenProcessPool:
             with self._condition:
-                self._scatter_pool = None  # 池坏了,下次重建
+                self._scatter_pool = None  # Пул сломан — пересоберём в следующий раз
                 stopping = self._stopping
             if stopping:
                 return None

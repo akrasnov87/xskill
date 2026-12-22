@@ -63,7 +63,7 @@ def _ensure_column(reg: sqlite3.Connection) -> None:
     try:
         reg.execute("ALTER TABLE trajectories ADD COLUMN source_model TEXT")
     except sqlite3.OperationalError:
-        pass   # 列已存在
+        pass   # колонка уже существует
 
 
 def cmd_apply(args: argparse.Namespace) -> int:

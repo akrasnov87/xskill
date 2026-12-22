@@ -139,15 +139,15 @@ CURSOR_SPEC = EcosystemSpec(
     name="cursor",
     source_kind="jsonl",
     sessions_path=_cursor_projects_path,
-    # 两种布局：<encoded-cwd>/agent-transcripts/<sid>.jsonl
-    # 以及本机 Cursor 实际用的 <encoded-cwd>/agent-transcripts/<sid>/<sid>.jsonl
+    # Две раскладки: <encoded-cwd>/agent-transcripts/<sid>.jsonl
+    # а также фактическая раскладка Cursor на этой машине: <encoded-cwd>/agent-transcripts/<sid>/<sid>.jsonl
     sessions_glob="*/agent-transcripts/**/*.jsonl",
     session_id_from_path=_cursor_session_id_from_path,
     cwd_from_content=_read_cwd_from_cursor_jsonl,
     cwd_from_path=_cwd_from_cursor_path,
     adapter_format="cursor_transcripts_jsonl",
     traj_id_prefix="traj_cursor_",
-    skills_install_path=_cursor_skills_path,  # ~/.cursor/skills/ — Cursor 自己的 skill 目录
+    skills_install_path=_cursor_skills_path,  # ~/.cursor/skills/ — собственный каталог навыков Cursor
     label="cursor",
 )
 

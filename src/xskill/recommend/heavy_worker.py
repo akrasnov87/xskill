@@ -13,8 +13,8 @@ logger = logging.getLogger("xskill.recommend.heavy_worker")
 VECTOR_RECONCILE_INTERVAL_SECONDS = 24 * 60 * 60
 VECTOR_SYNC_ALGORITHM = "catalog-vector-dirty-v1"
 
-# 全量对账批处理循环里，每处理这么多行才查一次内存占用——resource.getrusage
-# 是系统调用，逐行查会有可感知开销；这个粒度下预算超限最多晚发现这么多行。
+# В цикле пакетной полной сверки расход памяти проверяется раз в N строк: resource.getrusage — системный
+# вызов, построчная проверка заметно дорога; при таком шаге превышение бюджета опознали бы максимум на N строк.
 _MEMORY_BUDGET_CHECK_STRIDE = 20
 
 
@@ -161,9 +161,9 @@ def _drain_full_sweep_batch(
         "upserted": 0, "deleted": 0, "skipped": 0, "deferred": 0,
         "budget_aborted": False,
     }
-    # 这一批的 catalog 行（含正文）在上面已经整批读进来了——批次加载本身
-    # 就可能把预算吃光，尤其是 limit 配得偏大时；加载完立刻查一次，不等
-    # 逐行循环里的下一次检查点才发现已经超了（issue #328 review）。
+    # Строки каталога этой пачки (с телами) уже прочитаны выше целиком — сама загрузка пачки
+    # может съесть весь бюджет, особенно при большом limit; проверяем сразу после загрузки,
+    # не дожидаясь следующей точки в построчном цикле (issue #328 review).
     if (
         memory_budget_mb is not None
         and events
@@ -180,9 +180,9 @@ def _drain_full_sweep_batch(
     for processed, event in enumerate(events):
         if (
             memory_budget_mb is not None
-            # 步长为了减少 getrusage 系统调用频率；不能跳过第 0 条——批次
-            # 比步长还小时（如 10 条 vs 步长 20），跳过第 0 条会导致这批
-            # 从头到尾一次都不检查，budget 形同虚设（issue #328 review）。
+            # Шаг снижает частоту системных вызовов getrusage; нулевую строку пропускать нельзя — если
+            # пачка меньше шага (например, 10 строк при шаге 20), пропуск нулевой оставит пачку
+            # вовсе без проверок, и бюджет станет фикцией (issue #328 review).
             and processed % _MEMORY_BUDGET_CHECK_STRIDE == 0
             and current_rss_mb() > memory_budget_mb
         ):
@@ -300,13 +300,13 @@ def run_vector_sync(
     )
     seed_info = None
     if reason:
-        # 播种去重看的是「这个 sweep_key 是否已经播种过」，不是「脏表是否
-        # 为空」——脏表非空可能只是普通 catalog 编辑产生的有机脏项，跟
-        # 有没有播种过全量对账是两回事，用队列是否为空来判断会导致这类
-        # 有机脏项存在时全量对账被误判成「已经播种过」而永久跳过
-        # （issue #328 review）。sweep_key 变化（比如模型中途又切换）会
-        # 重新播种一遍，让新目标下这份索引重新覆盖全部 catalog，不会把
-        # 老模型的向量和新模型的混在一起当成同一次对账完成。
+        # Дедупликация сева смотрит на «засевался ли этот sweep_key», а не на «пуста ли таблица
+        # грязных»: непустая таблица грязных может состоять лишь из органических записей обычных
+        # правок каталога, и это не связано с тем, засевалась ли полная сверка. Проверка по пустоте
+        # очереди означала бы, что при наличии таких органических записей полная сверка навсегда
+        # считается «уже засевшей» и пропускается (issue #328 review). Смена sweep_key (например,
+        # модель переключилась на середине) повторит сев: новый таргет заново покроет весь каталог,
+        # и векторы старой модели не смешаются с новой моделью в одну завершённую сверку.
         if get_sweep_seeded_fingerprint(db_path=db_path) != effective_sweep_key:
             seed_info = seed_full_catalog_vector_sweep(
                 db_path=db_path, existing_index_keys=index.list_keys(),
@@ -376,8 +376,8 @@ def compute_recommend_for_user(
         save_recommend_slots(user_key, [], fingerprint="no_profile", db_path=db_path)
         return []
 
-    # 每个中心独立召回，再按中心轮询取一个未出现过的技能。直接把第一个
-    # 中心的结果填满 top_k 会让后续兴趣永远没有机会进入推荐槽位。
+    # Recall от каждого центра независим, затем по центрам round-robin берётся навык, которого ещё не было.
+    # Если сразу заполнить top_k результатами первого центра, остальные интересы никогда не попадут в слоты.
     center_hits = [
         vector_index.search(center, top_k=top_k)
         for center in profile_centers
@@ -516,7 +516,7 @@ def _vector_index_identity(index, vector_db_path: Path) -> str:
             return f"file:{path}:{stat.st_dev}:{stat.st_ino}"
         except OSError:
             return f"file:{path}:missing"
-    # 显式注入的内存/测试索引只在当前进程实例内可复用。
+    # Явно внедрённый memory/тестовый индекс переиспользуется только внутри текущего экземпляра процесса.
     return (
         f"object:{type(index).__module__}.{type(index).__qualname__}:"
         f"{id(index)}:{Path(vector_db_path).expanduser().resolve()}"
@@ -586,27 +586,27 @@ def run_recommend_heavy_once(
         client = engine.embed_client
         dim = int(getattr(client, "dim", 0) or 0)
         if dim <= 0:
-            # 正常 EmbedClient 在 engine 构造时已 probe；仅兼容自定义 client。
+            # Обычный EmbedClient уже probe-ится при конструировании engine; только совместимость с кастомным client.
             dim = len(embed_fn("dimension probe"))
         model = str(getattr(client, "model", "") or "unknown")
         model_fingerprint = f"{VECTOR_SYNC_ALGORITHM}:{model}:{dim}"
-    # open_skill_vector_index：无 pymilvus 时退回内存索引并 hourly warn
+    # open_skill_vector_index: без pymilvus откат в memory-индекс и warn раз в час
     index = memory_index or open_skill_vector_index(vdb, dim=dim)
     stable_sweep_key = model_fingerprint
     model_fingerprint = (
         f"{model_fingerprint}:{_vector_index_identity(index, vdb)}"
     )
-    # 生产 fallback 每次都会创建空的内存索引：force_full 让 run_vector_sync
-    # 把这轮当成需要全量对账处理（分批消费脏表，不是一次性全量重建，见
-    # run_vector_sync 的说明）；调用方显式传入的 memory_index 可跨 tick
-    # 复用，仍走增量路径（用于测试/嵌入式调用）。
+    # Продакшн-fallback каждый раз создаёт пустой memory-индекс: force_full заставляет run_vector_sync
+    # обрабатывать этот раунд как полную сверку (пакетный разбор таблицы грязных, а не разовая полная
+    # пересборка — см. описание run_vector_sync); memory_index, явно переданный вызывающей стороной,
+    # переиспользуется между тиками и идёт инкрементальным путём (для тестов/встраиваемых вызовов).
     ephemeral_index = memory_index is None and isinstance(
         index, MemorySkillVectorIndex,
     )
-    # 持久索引的 sweep 必须绑定文件 identity：同路径数据库在多轮 sweep
-    # 中途被替换后，要重新播种已经从旧索引队列中清掉的 key。只有每个
-    # 子进程都会得到全新对象的内存 fallback 使用稳定 key，否则 id(index)
-    # 每轮变化会反复播种并抹掉多轮消费进度。
+    # Sweep постоянного индекса должен быть привязан к identity файла: если база по тому же пути
+    # подменена на середине раундов sweep, ключи, очищенные из очереди старого индекса, должны
+    # засеяться заново. Стабильный key — только у memory-fallback, где каждый подпроцесс получает
+    # новый объект: иначе меняющийся каждый раунд id(index) засевал бы всё заново и тёр прогресс.
     sweep_key = stable_sweep_key if ephemeral_index else model_fingerprint
     vec_stats = run_vector_sync(
         db_path=registry,
@@ -621,8 +621,8 @@ def run_recommend_heavy_once(
     if mark_catalog_dirty and (
         vec_stats.get("upserted", 0) or vec_stats.get("deleted", 0)
     ):
-        # 标脏只是排进队列，供之后「索引可信」的某一轮消费——标脏本身不
-        # 涉及用这份索引算东西，随时安全，不受下面的门禁影响。
+        # Пометить грязью — лишь постановка в очередь для последующего раунда, где «индексу можно
+        # доверять»; сама пометка ничего не считает по этому индексу, безопасна всегда, ниже гейта.
         mark_all_recommend_dirty(reason="catalog_vector_changed", db_path=registry)
     recommends_safe = _recommends_safe_to_recompute(
         vec_stats, ephemeral_index=ephemeral_index,
@@ -632,10 +632,10 @@ def run_recommend_heavy_once(
             db_path=registry, vector_index=index, engine=engine,
         )
     else:
-        # 这一轮的索引不完整/不一致（全量对账还没追平，或没有持久索引时
-        # 只覆盖了这一轮处理的那一小批），不能拿它算推荐去覆盖已有槽位
-        # ——已有结果哪怕过期，也好过用不完整索引算出的一份更差结果
-        # （issue #328 review）。留给脏队列，等索引可信的那一轮再消费。
+        # Индекс этого раунда неполон/несогласован (полная сверка ещё не догнала, или без постоянного
+        # индекса покрыта лишь маленькая пачка этого раунда) — нельзя по нему считать рекомендации
+        # и перезаписывать существующие слоты: даже устаревшие текущие результаты лучше худшего
+        # результата от неполного индекса (issue #328 review). Остаются в очереди грязных до доверенного индекса.
         n = 0
         logger.info(
             "recommend computation deferred: vector index not yet complete "

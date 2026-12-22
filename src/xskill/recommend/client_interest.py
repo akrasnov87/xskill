@@ -38,14 +38,14 @@ def _kmeans(
     centers = points[init_idx].copy()
 
     for _ in range(max_iter):
-        # 分配：每个点到最近中心
+        # Присвоение: каждая точка — к ближайшему центру
         dists = np.linalg.norm(points[:, None, :] - centers[None, :, :], axis=2)
         labels = np.argmin(dists, axis=1)
         new_centers = centers.copy()
         for j in range(k):
             mask = labels == j
             if not mask.any():
-                # 空簇：重置到距中心 j 最远的点
+                # Пустой кластер: сброс к самой далёкой от центра j точке
                 far = np.argmax(np.linalg.norm(points - centers[j], axis=1))
                 new_centers[j] = points[far]
             else:

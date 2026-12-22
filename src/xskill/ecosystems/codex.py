@@ -116,12 +116,12 @@ def _codex_session_id_from_path(jsonl_path: Path) -> str:
     我们用从右起的最后 5 个 ``-`` 段拼出 UUID（标准 UUID 含 4 个 ``-``，加上文件名
     里 UUID 之前的那一个 ``-``，所以从右数倒数 ``[-5:]`` 段就是 UUID 的全部）。
     """
-    stem = jsonl_path.stem  # 去掉 .jsonl
+    stem = jsonl_path.stem  # Убираем .jsonl
     parts = stem.split("-")
     if len(parts) >= 5:
-        # 标准 UUID 5 段：xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+        # Стандартный UUID из 5 сегментов: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
         return "-".join(parts[-5:])
-    # 文件名不符合预期，退化为整个 stem（避免崩，让上层去重照常）
+    # Имя файла не соответствует ожидаемому — деградируем до цельного stem (чтобы не падать, пусть вышестоящая дедупликация работает как обычно)
     return stem
 
 
@@ -200,7 +200,7 @@ def _codex_session_complete(content: str) -> bool:
         if subtype == "task_started":
             saw_lifecycle_event = True
             return False
-    # 0.147 及更早的 rollout 没有 task lifecycle 事件，保持兼容。
+    # В rollout 0.147 и раньше нет событий task lifecycle — сохраняем совместимость.
     return not saw_lifecycle_event
 
 
@@ -560,10 +560,10 @@ def _adapt_codex_events(events, metadata: dict) -> tuple[str, dict]:
 
         if ev_type == "response_item":
             response_count += 1
-            # codex-cli ≥0.148 把用户输入也写成 response_item/message/role=user，
-            # 并把注入上下文混在同一形态里：
-            # role=developer 的 skills 说明、role=user 的 <environment_context>
-            # 环境快照——只有不以 "<" 开头的 user 文本才是用户真正说的话。
+            # codex-cli ≥0.148 пишет ввод пользователя тоже как response_item/message/role=user
+            # и подмешивает инжектированный контекст в той же форме:
+            # описание навыков с role=developer, <environment_context>
+            # снимок окружения с role=user — только текст user, не начинающийся с «<», и есть то, что пользователь реально сказал.
             response_type = payload.get("type")
             if response_type == "message":
                 role = payload.get("role")
@@ -575,7 +575,7 @@ def _adapt_codex_events(events, metadata: dict) -> tuple[str, dict]:
                     append_message(line_number, "assistant", text, "response_item")
                     continue
                 if role in ("user", "developer"):
-                    continue  # 注入的运行时上下文 / 系统说明，不进 timeline
+                    continue  # Инжектированный runtime-контекст / системные описания — в timeline не идут
             if response_type in {"custom_tool_call", "function_call"}:
                 tool_name = str(payload.get("name") or "unknown")
                 call_id = str(payload.get("call_id") or payload.get("id") or "")
@@ -626,7 +626,7 @@ def _adapt_codex_events(events, metadata: dict) -> tuple[str, dict]:
                 continue
             if response_type in {"reasoning", "agent_message"}:
                 continue
-            # 旧版无 tagged payload 的 response_item 保留占位以兼容旧轨迹。
+            # response_item старых версий без tagged payload оставляем как заглушку ради совместимости со старыми траекториями.
             timeline.append({
                 "t": t, "role": "assistant",
                 "content": f"[codex response_item #{payload.get('index', response_count - 1)}]",
@@ -634,7 +634,7 @@ def _adapt_codex_events(events, metadata: dict) -> tuple[str, dict]:
             t += 1
             continue
 
-        # compacted / 未来变体：透传，不深析
+        # compacted / будущие варианты: пробрасываем как есть, не анализируем глубоко
         timeline.append({
             "t": t, "role": "event",
             "kind": ev_type or "unknown",

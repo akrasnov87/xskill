@@ -121,7 +121,7 @@ def install_to_ngagent(
     if not skill_path.is_dir():
         raise NotADirectoryError(f"skill_path is not a directory: {skill_path}")
 
-    # 校验 source 齐备（main: SKILL.md 必须有；staging: .canary/<name>/SKILL.md 必须有）
+    # Проверяем комплектность source (main: SKILL.md обязателен; staging: SKILL.md в .canary/<name>/ обязателен)
     _source_md_for_side(skill_path, side)
 
     if side == "main":
@@ -138,9 +138,9 @@ def install_to_ngagent(
     skills_root.mkdir(parents=True, exist_ok=True)
     dest = skills_root / name
 
-    # 强制 copy + 一站式完成 reverse_sync→reset→install→meta。
-    # auto_reset=True 让 install_dir 内部处理"覆盖旧 dest"（含 reverse_sync
-    # 保护：上一轮若是 copy 且 dest 有 pending user edit，先灌回 source 再覆盖）。
+    # Принудительный copy + всё одной операцией: reverse_sync→reset→install→meta.
+    # auto_reset=True позволяет install_dir внутри обработать «перезапись старого dest» (включая
+    # защиту reverse_sync: если прошлый раунд был copy и в dest есть отложенные правки пользователя, сначала возвращаем их в source и только потом перезаписываем).
     install_dir(src_dir, dest, force_mode="copy", auto_reset=True)
     logger.info(
         "install_to_ngagent(%s): installed (copy + reverse_sync) at %s",

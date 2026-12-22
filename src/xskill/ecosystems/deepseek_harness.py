@@ -317,7 +317,7 @@ def _read_dsh_session(path: Path) -> Optional[str]:
         with dctx.stream_reader(raw, read_across_frames=True) as reader:
             return reader.read().decode("utf-8", errors="ignore")
     except (OSError, zstandard.ZstdError) as exc:
-        # 正在写入中的最后一帧可能不完整；下一轮 settle 后重试即可
+        # Последний кадр, который ещё пишется, может быть неполным; повторим после settle в следующем раунде
         logger.debug("dsh zstd session not decodable yet (%s): %s", path, exc)
         return None
 
@@ -326,8 +326,8 @@ DSH_SPEC = EcosystemSpec(
     name="deepseek_harness",
     source_kind="jsonl",
     sessions_path=_dsh_sessions_path,
-    # --<normalized-cwd>--/<encoded-id>/session.jsonl 或 .jsonl.zstd。
-    # 一个 root 只会是一种编码（dsh 拒绝混放），glob 同时接受两种即可。
+    # --<normalized-cwd>--/<encoded-id>/session.jsonl или .jsonl.zstd.
+    # В одном root будет только один тип кодировки (dsh отвергает смешивание), достаточно, чтобы glob принимал оба варианта.
     sessions_glob="*/*/session.jsonl*",
     session_id_from_path=_dsh_session_id_from_path,
     cwd_from_content=_read_cwd_from_dsh_jsonl,
@@ -343,8 +343,8 @@ DSH_SPEC = EcosystemSpec(
 # Trajectory adapter
 # ─────────────────────────────────────────────────────────────────
 
-# 打包行标签（``packChunks`` 写出的 chunk-run 压缩行）与重放事件：装配后的
-# ``assistant/message`` 才是权威文本，这些行跳过不进 timeline。
+# Метки упаковочных строк (chunk-run сжатые строки, которые записывает ``packChunks``) и события повтора: авторитетный текст —
+# собранные ``assistant/message``; эти строки пропускаем и в timeline не берём.
 _REPLAY_ROW_TAGS = {"text-chunks", "reasoning-chunks", "tool-call-chunks"}
 
 
@@ -419,13 +419,13 @@ def _adapt_deepseek_harness_session_jsonl(
         role = ""
         body = ""
         if rtype == "user/message":
-            # dsh 用 user 角色**注入运行时上下文**（system-prompt 快照、
-            # skill 目录清单等），以 ``data.source.kind`` 区分：只有
-            # ``"user"`` 才是用户真正说的话。真机（dsh 0.1.0-rc.7）一次
-            # 任务写出 3 条 user/message，其中 2 条是 ``plugin`` /
-            # ``skill-catalog`` 注入，含整份 skill 目录，若不过滤会把几十 KB
-            # 每次相同的样板文本当用户消息写进轨迹，污染后续聚类。
-            # 无 ``source`` 字段（旧格式）视为用户消息，前向兼容。
+            # dsh ролью user **инжектирует runtime-контекст** (снимок system-prompt,
+            # список каталога навыков и т.п.), различаем через ``data.source.kind``: только
+            # ``"user"`` — это то, что пользователь реально сказал. На живом устройстве (dsh 0.1.0-rc.7) за одну
+            # задачу пишется 3 записи user/message, из них 2 — инжекты ``plugin`` /
+            # ``skill-catalog`` с полным каталогом навыков; без фильтрации десятки KB
+            # одинакового шаблонного текста записывались бы в траекторию как сообщения пользователя, засоряя последующую кластеризацию.
+            # Запись без поля ``source`` (старый формат) считается сообщением пользователя — совместимость вперёд.
             source = data.get("source")
             source_kind = (
                 source.get("kind") if isinstance(source, dict) else None
@@ -472,8 +472,8 @@ def _adapt_deepseek_harness_session_jsonl(
             if name not in tool_names:
                 tool_names.append(name)
             body = f"[tool_call: {name}]"
-        # 其余类型（turn/* step/* tool/result assistant/chunk llm/* …）
-        # 是结构 / 重放 / 结果数据，不进 timeline。
+        # Остальные типы (turn/* step/* tool/result assistant/chunk llm/* …) —
+        # структурные / повторные / результирующие данные, в timeline не идут.
 
         body = body.strip()
         if not body:

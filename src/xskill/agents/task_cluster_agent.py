@@ -31,8 +31,8 @@ from xskill.skill.frontmatter import parse as fm_parse
 logger = logging.getLogger("xskill.task_cluster_agent")
 
 
-_DESC_MIN_CHARS = 75   # 约 25 token；低于这个值就只留 name
-_DESC_HARD_CAP = 300   # 单条 desc 上限（即使预算够也别全塞）
+_DESC_MIN_CHARS = 75   # Около 25 token; ниже этого значения оставляем только name
+_DESC_HARD_CAP = 300   # Лимит одного desc (даже если бюджет позволяет — не запихивать всё)
 _CATALOG_CACHE_MAX_ENTRIES = 32
 _CATALOG_CACHE_MAX_CHARS = 1_000_000
 
@@ -76,18 +76,18 @@ def _scan_skill_state(skill_dir: Path) -> list[tuple[str, str, str]]:
             continue
         name = d.name
         if not (d / ".git").is_dir():
-            # 没初始化 git——历史遗留或异常
+            # Git не инициализирован — историческое наследие или аномалия
             out.append((name, "unknown", "(skill 无 git 仓库)"))
             continue
 
-        # 用 git branch --list 判 state
+        # Определяем state через git branch --list
         _, branches_out, _ = run_git(["branch", "--list"], cwd=str(d))
         branches = {
             line.lstrip("* ").strip()
             for line in branches_out.splitlines() if line.strip()
         }
         if "staging" in branches:
-            state = "staging"  # 包含 main+staging 情况；staging 中的是新候选
+            state = "staging"  # Включая случай main+staging; в staging лежит новый кандидат
         elif "main" in branches:
             state = "main"
         elif "baby" in branches:
@@ -95,8 +95,8 @@ def _scan_skill_state(skill_dir: Path) -> list[tuple[str, str, str]]:
         else:
             state = "unknown"
 
-        # 读当前 SKILL.md frontmatter 取 desc（baby/main/staging 的 SKILL.md
-        # 都至少含 stub frontmatter）
+        # Читаем desc из frontmatter текущего SKILL.md (SKILL.md на
+        # baby/main/staging всегда содержит хотя бы stub frontmatter)
         desc = ""
         skill_md = d / "SKILL.md"
         if skill_md.is_file():
@@ -107,7 +107,7 @@ def _scan_skill_state(skill_dir: Path) -> list[tuple[str, str, str]]:
                 logger.warning("failed to read skill metadata: %s",
                                skill_md, exc_info=True)
 
-        # baby 状态额外拼 buffer 计数让 agent 看到"还差多少分到阈值"
+        # Для baby дополнительно приписываем счётчик buffer — агент видит "сколько баллов до порога"
         if state == "baby":
             n_cand = 0
             cand_yml = d / ".candidates.yml"
@@ -132,7 +132,7 @@ def _format_skill_catalog_block(
     if not entries:
         return "(no skills yet)"
 
-    # name 头永远完整保留；desc 按预算压
+    # Заголовки name сохраняем полностью всегда; desc сжимаем по бюджету
     head_lines = [f"- {n}[{s}]" for n, s, _ in entries]
     head_cost = sum(len(line) + 1 for line in head_lines)
     remaining = max_chars - head_cost
@@ -412,8 +412,8 @@ class TaskClusterAgent:
     agno_agent_factory: Callable[..., Any]
     llm_cfg: dict
     tools: list
-    # ~20% of 128k token context window（保守起点；DeepSeek v4-flash 实际容量
-    # 更大，按 plan 用 20% 作为软门槛）
+    # ~20% of 128k token context window (консервативный старт; реальный объём
+    # DeepSeek v4-flash больше, по плану берём 20% как мягкий порог)
     sysprompt_budget_chars: int = 25000
     logs_dir: Path | None = None
     db_path: Path | None = None
@@ -451,7 +451,7 @@ class TaskClusterAgent:
             instructions=[sysprompt],
             tools=self.tools,
         )
-        # 逐轮 CoT/工具调用 → logs/agents/task_cluster_agents/<traj_id>/<atom_id>.log
+        # Раунды CoT/вызовов инструментов → logs/agents/task_cluster_agents/<traj_id>/<atom_id>.log
         from xskill.agents import agent_tools
         from xskill.agents.agent_trace import trace_to
         sink = (
@@ -537,7 +537,7 @@ class TaskClusterAgent:
         )
         from xskill.agents import agent_tools
         from xskill.agents.agent_trace import trace_to
-        # 批量可能跨轨迹——按首 atom 的 traj_id 归档，文件名带 batch 标识与规模。
+        # Пакет может охватывать несколько траекторий — архивируем по traj_id первого atom, имя файла содержит маркер batch и размер.
         first = atoms[0]
         sink = (
             self.logs_dir / "agents" / "task_cluster_agents"

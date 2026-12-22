@@ -49,7 +49,7 @@ class EmbedStore:
                 data = pickle.load(cache_file)
         except (OSError, pickle.PickleError, EOFError, AttributeError):
             return
-        # 缓存损坏或换了 embedding 模型 → 整体作废，从零重建。
+        # Кэш повреждён или сменилась embedding-модель → аннулируем целиком, перестраиваем с нуля.
         if not isinstance(data, dict) or data.get("model") != self.model_id:
             self._vectors = {}
             return
@@ -58,7 +58,7 @@ class EmbedStore:
             self._vectors = vectors
 
     def _save(self) -> None:
-        # tmp 名带 pid + thread id：并发写各用独立临时文件，replace 原子收尾。
+        # В имени tmp есть pid + thread id: конкурентные записи используют независимые временные файлы, replace атомарно завершает операцию.
         temp_path = self.cache_path.with_suffix(
             f".tmp.{os.getpid()}.{threading.get_ident()}"
         )

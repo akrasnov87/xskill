@@ -95,7 +95,7 @@ logger = logging.getLogger("xskill.install_fallback")
 if TYPE_CHECKING:
     from xskill.agents.user_edit_absorb_agent import ReverseSyncStatus
 
-# 兼容历史内部调用；真实实现只存在于公开 installation 模块。
+# Совместимость со старыми внутренними вызовами; реальная реализация существует только в публичном модуле installation.
 _install_meta_path = install_metadata_path
 _read_skill_head_sha = read_skill_head_sha
 _write_install_meta = write_install_metadata
@@ -204,7 +204,7 @@ def _maybe_reverse_sync_before_overwrite(
     meta = read_install_metadata(dest)
     if meta is not None and meta.get("mode") != "copy":
         raise InstallSafetyError("REVERSE_SYNC_STATE_FAILED") from None
-    # 延迟 import 避免 _fallback ↔ user_edit_absorb_agent 循环
+    # Отложенный import, чтобы избежать цикла _fallback ↔ user_edit_absorb_agent
     from xskill.agents.user_edit_absorb_agent import (
         reverse_sync_copy_dest_result,
     )
@@ -230,8 +230,8 @@ def _reset_dest(dest: Path, source: Path | None = None) -> None:
     错误 source 的 meta。
     """
     is_link = _is_link_or_junction(dest)
-    # is_link 的 dest 可能 ``exists()`` 返回 False（断链 / 指向已删 source），
-    # 但 lstat 仍能拿到 reparse point 属性。所以两个条件都要看。
+    # У dest из is_link ``exists()`` может вернуть False (битая ссылка / указывает на удалённый source),
+    # но lstat по-прежнему получает атрибуты reparse point. Поэтому смотрим оба условия.
     if not dest.exists() and not is_link:
         return
     if is_link or dest.is_file():
@@ -249,7 +249,7 @@ def _reset_dest(dest: Path, source: Path | None = None) -> None:
             safe_remove_auxiliary_tree(dest, source)
         else:
             shutil.rmtree(dest)
-    # 删旧 meta（即使 dest 已经清理，遗留 meta 也不该留）
+    # Удаляем старую meta (даже если dest уже очищен, остаточную meta оставлять нельзя)
     meta_path = _install_meta_path(dest)
     if meta_path.is_file():
         try:
@@ -345,7 +345,7 @@ def install_dir(
         _write_install_meta(dest, src_dir, "junction")
         return "junction"
 
-    # 终极 fallback——任何 OSError 会从 shutil.copytree 抛出去，符合 fail-loud
+    # Крайний fallback — любой OSError выбрасывается из shutil.copytree, что соответствует fail-loud
     _do_copy(src_dir, dest)
     logger.warning(
         "install_dir: fell back to copy at %s — "

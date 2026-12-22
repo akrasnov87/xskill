@@ -40,15 +40,15 @@ logger = logging.getLogger("xskill.candidates")
 CANDIDATES_FILENAME = ".candidates.yml"
 FUZZY_PREFIX = 60
 
-# v2 schema：以 atom_id 为单位累计 weightscore（cluster agent 给的 0-10 分）。
-# buffer 中 pending（非 promoted）的 weightscore_total 累加 ≥ 这个阈值
-# 就让 SkillEditAgent 触发一次 SKILL.md 整理。
-# 单 atom 给 10 分立即触发——cluster agent 的提示词鼓励"非常确信时打高分"。
+# v2 schema: weightscore накапливается по atom_id (оценка 0-10 от cluster agent).
+# Когда сумма weightscore_total у pending (не promoted) в buffer достигает порога,
+# SkillEditAgent запускает одну уборку SKILL.md.
+# Порог 10 — один atom с оценкой 10 срабатывает сразу: промпт cluster agent поощряет «высокую оценку при полной уверенности».
 ATOM_PROMOTION_THRESHOLD = 10
 
-# main→staging / jam 旧渐进链的单轮候选数。baby 冷启动不再使用这个常量：
-# 它从 ``agent_worker.pools.edit.batch_size`` 读取 N（默认 5），每 N 个候选
-# 直接 checkpoint 到 baby 并立即消费。
+# Число кандидатов за раунд в старой цепочке main→staging / jam. Холодный старт baby
+# этот констант больше не использует: он берёт N из ``agent_worker.pools.edit.batch_size``
+# (по умолчанию 5) и каждые N кандидатов сразу чекпоинтит в baby и тут же потребляет.
 SKILL_EDIT_BATCH_SIZE = 20
 
 
@@ -247,7 +247,7 @@ def add_pattern_candidate(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# v2 schema — atom_id + weightscore 累计
+# v2 schema — atom_id + накопление weightscore
 # ═══════════════════════════════════════════════════════════════════
 
 def add_atom_contribution(
@@ -279,7 +279,7 @@ def add_atom_contribution(
     candidates = data.setdefault("candidates", [])
     for c in candidates:
         if c.get("atom_id") == atom_id:
-            # 覆盖语义
+            # Семантика перезаписи
             c["weightscore"] = int(weightscore)
             if note:
                 c["note"] = note
@@ -537,7 +537,7 @@ class LazyConsumedIndex:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# v1 schema — 保留给旧 watcher / 旧 SkillAgent 用，下个 task 切换后再清
+# v1 schema — оставлено для старого watcher / старого SkillAgent; удалить после переключения на следующий task
 # ═══════════════════════════════════════════════════════════════════
 
 def ready_for_promotion(data: dict, threshold: int = 3) -> list[dict]:
@@ -751,7 +751,7 @@ def promote_ready_candidates(skill_dir: Path, threshold: int = 3,
             safe_write_text(skill_dir / "SKILL.md", fm_serialize(fm, body))
             logger.info("fell back to rule-based promotion for %s", skill_dir.name)
 
-    # LLM 运行期间不能持仓库锁。完成后在锁内重新读取，避免覆盖并发新增项。
+    # Во время работы LLM держатель репозиторного lock'а быть не должен. После завершения перечитываем под lock'ом, чтобы не затереть параллельно добавленные записи.
     promoted = list(ready)
     with skill_repo_lock(skill_dir, use_git_write_limit=False):
         current_data = _load_candidates_unlocked(skill_dir)

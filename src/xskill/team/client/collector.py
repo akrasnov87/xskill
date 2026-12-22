@@ -35,14 +35,14 @@ logger = logging.getLogger("xskill.team.client.collector")
 @dataclass
 class PendingTrajectory:
     traj_id: str
-    content: str       # 已脱敏
-    sha256: str        # 脱敏后 content 的 sha256
-    model: str = ""    # 用户 agent 模型，取自同名 .json sidecar 的 "model"
-    harness: str = ""  # 用户 coding agent，按所在 bridge 目录推断（cc_sessions→claude_code）
+    content: str       # уже редактировано (redact)
+    sha256: str        # sha256 content после редактирования (redact)
+    model: str = ""    # модель агент-а пользователя; берётся из поля "model" одноимённого .json sidecar
+    harness: str = ""  # coding agent пользователя, определяется по каталогу bridge (cc_sessions→claude_code)
 
 
-# bridge 目录名 → 规范 harness(=ecosystem) 名。collector 把各生态镜像到
-# <home>/.xskill/<bridge>/，目录名即生态来源,据此还原用户用的是哪个 coding agent。
+# Имя каталога bridge → каноническое имя harness (=ecosystem). Коллектор зеркалит
+# экосистемы в <home>/.xskill/<bridge>/; по имени каталога восстанавливаем, какой coding agent использовал пользователь.
 _HARNESS_BY_BRIDGE = {
     "cc_sessions": "claude_code",
     "codex_sessions": "codex",
@@ -50,8 +50,8 @@ _HARNESS_BY_BRIDGE = {
     "ngagent_sessions": "ngagent",
     "trae_sessions": "trae",
     "cursor_sessions": "cursor",
-    # 显式映射：否则回退到 bridge 目录名去掉 _sessions = "dsh"，与生态
-    # 标识 deepseek_harness 不一致，server 侧按生态统计/路由会漂移。
+    # Явное отображение: иначе сработает откат к имени каталога bridge без _sessions = "dsh",
+    # что расходится с идентификатором экосистемы deepseek_harness; статистика/маршрутизация на стороне сервера «уплывёт».
     "dsh_sessions": "deepseek_harness",
 }
 
@@ -79,19 +79,19 @@ class TeamCollector:
     ):
         self.cursor_path = Path(cursor_path)
         self.quiet_seconds = quiet_seconds
-        # 上传频率拦截：同一条 traj 的内容（hash）距上次变更必须
-        # 静默 ≥ min_change_interval 秒才允许上传。用户代理工具调用会让轨迹文件
-        # 每 ~30s 追加一次，若每次增量都上传，server 每次跑全量流水线，原子会被
-        # 切碎、不成体系。这里按 hash-变更去抖（debounce）：内容只要还在变，计时
-        # 就一直重置，直到稳定满 10 分钟（默认）才放行——保证上传的是一段相对
-        # 完整、可被连贯拆分的轨迹。
+        # Ограничение частоты загрузки: содержимое (hash) той же traj должно «промолчать»
+        # ≥ min_change_interval секунд после последнего изменения — только тогда загрузка разрешена. Вызовы инструментов
+        # агентом дописывают файл траектории каждые ~30 с; грузи мы каждый инкремент, сервер каждый раз
+        # прогонял бы полный конвейер, атомы крошились бы на части и не складывались в систему. Здесь дебаунс
+        # по изменению hash: пока содержимое меняется, таймер постоянно сбрасывается, и пропуск даётся только
+        # после стабильных 10 минут (по умолчанию) — загружается относительно цельная, связно делимая траектория.
         self.min_change_interval = min_change_interval
         self.home_root = Path(home_root) if home_root else Path.home()
         self.poll_interval = poll_interval
         self._now = time_fn
-        # 标准 bridge 目录都落在 <home_root>/.xskill/ 下（cc_sessions /
-        # codex_sessions / opencode_sessions）——与 detect_known_ecosystems
-        # 返回的 bridge 路径一致。
+        # Стандартные каталоги bridge лежат в <home_root>/.xskill/ (cc_sessions /
+        # codex_sessions / opencode_sessions) — те же пути bridge, что возвращает
+        # detect_known_ecosystems.
         self._bridge_root = self.home_root / ".xskill"
         self._ingesters: list = []
         self.state_db_path = (
@@ -104,7 +104,7 @@ class TeamCollector:
             home_root=self.home_root,
             time_fn=self._now,
         )
-        # 规则文件每轮 pending() 重读，改动下一轮即生效；server 下发的模式由 TeamClient 写入。
+        # Файл правил перечитывается каждым pending(); изменения действуют со следующего цикла; режим от сервера записывает TeamClient.
         self.privacy_path = (
             Path(privacy_path) if privacy_path
             else self._bridge_root / "privacy.json"
@@ -115,7 +115,7 @@ class TeamCollector:
         """记录某 traj 的某版本已上传。同时清掉它的去抖状态（该版本已落地）。"""
         self._state_store.mark_uploaded(traj_id, sha256)
 
-    # ── ingester 生命周期 ────────────────────────────────────────
+    # ── Жизненный цикл ингестеров ────────────────────────────────────────
     def start_ingesters(self) -> None:
         """探测本机生态，对每个起一个纯镜像 ingester 写进标准 bridge 目录。"""
         from xskill.ecosystems import detect_known_ecosystems
@@ -184,14 +184,14 @@ class TeamCollector:
                 stat = md.stat()
             except OSError:
                 continue
-            # 闸 1：mtime 静默窗口
+            # Ворота 1: окно молчания mtime
             if (now - stat.st_mtime) < self.quiet_seconds:
                 continue
             harness_name = harness_for_bridge(md)
             sidecar = read_sidecar_metadata(md)
             if sidecar.present and not sidecar.readable:
                 logger.warning("读 sidecar 失败,model 记 unknown、cwd 视为缺失: %s", md.with_suffix(".json"))
-            # 隐私闸门在读正文、写状态之前；被跳过的轨迹不留任何状态，规则放开后即正常上传。
+            # Фильтр приватности — до чтения тела и записи состояния; для пропущенных траекторий состояние не пишется, после ослабления правил они загружаются как обычно.
             decision = policy.decide(sidecar.cwd, sidecar.readable, privacy_mode)
             if decision.action == ACTION_SKIP:
                 logger.debug("privacy: skip %s (%s)", traj_id, decision.reason)
@@ -277,8 +277,8 @@ class TeamCollector:
                         continue
             if not sha:
                 continue
-            # 闸 2：hash-变更去抖。内容（hash）每变一次就把 since 重置成此刻,
-            # 必须自上次变更起稳定满 min_change_interval 秒才放行。
+            # Ворота 2: дебаунс по изменению hash. Каждое изменение содержимого (hash) сбрасывает since на текущий момент,
+            # пропуск только после стабильных min_change_interval секунд с последнего изменения.
             state = self._state_store.get(traj_id)
             if state is None or state["waiting_content_hash"] != sha:
                 self._state_store.set_waiting(
@@ -290,13 +290,13 @@ class TeamCollector:
             else:
                 waiting_started_at = float(state["waiting_started_at_seconds"] or now)
             if (now - waiting_started_at) < self.min_change_interval:
-                continue  # 还没稳定满窗口,继续拦（min_change_interval<=0 时恒放行）
+                continue  # ещё не набрано стабильное окно — продолжаем блокировать (при min_change_interval<=0 пропускаем всегда)
             if content is None:
                 raw = self._read_trajectory_text(md)
                 content = redact_text(raw)
             out.append(PendingTrajectory(traj_id=traj_id, content=content,
                                          sha256=sha, model=model_name,
                                          harness=harness_name))
-        # 清理已消失的 traj 的去抖状态,避免无限增长
+        # Чистим состояние дебаунса для исчезнувших traj, чтобы не росло бесконечно
         self._state_store.clear_waiting_for_missing(seen_ids)
         return out

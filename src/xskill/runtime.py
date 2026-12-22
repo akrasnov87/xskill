@@ -78,7 +78,7 @@ def _alive(pid: Optional[int]) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True   # 存在但非本用户 → 仍算活
+        return True   # Есть, но не текущего пользователя → всё равно считаем живым
     return True
 
 
@@ -121,6 +121,6 @@ def read_status() -> dict:
                       mode=d.get("mode"), llm_model=d.get("llm_model"),
                       llm_base_url=d.get("llm_base_url"),
                       embed_model=d.get("embed_model"))
-    if not st.get("llm_model"):     # daemon 没跑也补一份处理模型
+    if not st.get("llm_model"):     # Добавляем обрабатывающую модель, даже если daemon не запущен
         st.update(_models())
     return st

@@ -56,7 +56,7 @@ class ThreadSafeQueue:
         try:
             self._loop.call_soon_threadsafe(self._queue.put_nowait, item)
         except RuntimeError:
-            pass  # loop 已关闭（服务退出中）——丢弃
+            pass  # loop уже закрыт (сервис завершается) — отбрасываем
 
     async def get(self):
         return await self._queue.get()
@@ -160,13 +160,13 @@ sse_router = APIRouter(prefix="/api/v1")
 # POST /api/v1/trajectories/index
 # ===================================================================
 
-# dead code:仓内无任何调用方且未走 _auth,0.6.18 起整体注释停用(去留裁决与背景见 PR 描述)
+# dead code: в репозитории нет ни одного вызывающего и нет прохода через _auth, с 0.6.18 полностью закомментировано и отключено (решение о судьбе и контекст — в описании PR)
 # @sse_router.post("/trajectories/index")
 # async def api_index(req: IndexRequest):
-#     """v2: 对一个目录跑 TaskAgent 拆 AtomTask + 整批重建向量索引。
+#     """v2: прогон TaskAgent по одному каталогу для разбора AtomTask + пакетная перестройка векторного индекса.
 #
-#     旧 v1 走 index_dataset（meta + index）已删除。新流水线下"索引"=
-#     AtomTask 索引；不再有独立的"meta 提取"阶段。
+#     Старый v1 шёл через index_dataset (meta + index) — удалено. В новом пайплайне "индекс" =
+#     индекс AtomTask; отдельной фазы "извлечение meta" больше нет.
 #     """
 #     queue = ThreadSafeQueue()
 #
@@ -200,14 +200,14 @@ sse_router = APIRouter(prefix="/api/v1")
 #             md_files = [f for f in md_files if not f.name.endswith(".meta")]
 #             total = len(md_files)
 #             _push(queue, "progress", {
-#                 "step": "拆分 AtomTask",
+#                 "step": "Разбор AtomTask",
 #                 "current": 0,
 #                 "total": total,
 #                 "detail": f"{dataset_dir.name}, concurrency={req.concurrency}",
 #             })
 #
 #             if llm is None:
-#                 _fail(queue, "AtomTask 拆分需要 LLM；不要传 no_llm=true")
+#                 _fail(queue, "Для разбора AtomTask нужен LLM; не передавайте no_llm=true")
 #                 return
 #
 #             agent = TaskAgent(
@@ -223,7 +223,7 @@ sse_router = APIRouter(prefix="/api/v1")
 #                         "step",
 #                     )
 #                     _push(queue, "progress", {
-#                         "step": "拆分 AtomTask",
+#                         "step": "Разбор AtomTask",
 #                         "current": idx,
 #                         "total": total,
 #                     })
@@ -238,16 +238,16 @@ sse_router = APIRouter(prefix="/api/v1")
 #                         "step",
 #                     )
 #                 except Exception as e:
-#                     log_fn(f"[{idx}/{total}] {md.name} 拆分失败: {e}", "error")
+#                     log_fn(f"[{idx}/{total}] {md.name} ошибка разбора: {e}", "error")
 #                 _push(queue, "progress", {
-#                     "step": "拆分 AtomTask",
+#                     "step": "Разбор AtomTask",
 #                     "current": idx,
 #                     "total": total,
 #                 })
 #
-#             _push(queue, "progress", {"step": "重建向量索引", "current": 0, "total": 1})
+#             _push(queue, "progress", {"step": "Перестройка векторного индекса", "current": 0, "total": 1})
 #             store.rebuild_vector_index(embed_client)
-#             _push(queue, "progress", {"step": "重建向量索引", "current": 1, "total": 1})
+#             _push(queue, "progress", {"step": "Перестройка векторного индекса", "current": 1, "total": 1})
 #
 #             return _early_finish_index(queue, dataset_dir, total)
 #         except Exception as exc:
@@ -274,10 +274,10 @@ sse_router = APIRouter(prefix="/api/v1")
 #
 # @sse_router.post("/skills/process")
 # async def api_process(req: ProcessRequest):
-#     """v2: 单条 traj 的同步流水线 = 拆 atom + 重建索引 + 对每个 atom 跑 cluster + edit。
+#     """v2: синхронный пайплайн одной traj = разбор atom + перестройка индекса + cluster + edit для каждого atom.
 #
-#     旧 v1 的 process_traj（整篇喂 LLM → SkillAgent → eval）已删除。
-#     返回字段：
+#     Старый process_traj из v1 (вся статья целиком в LLM → SkillAgent → eval) удалён.
+#     Возвращаемые поля:
 #       {status, traj, n_atoms, edited_skills, atom_results}
 #     """
 #     queue = ThreadSafeQueue()
@@ -316,7 +316,7 @@ sse_router = APIRouter(prefix="/api/v1")
 #             embed = create_embed_client(config)
 #             store = AtomTaskStore(root=traj_path.parent)
 #
-#             _push(queue, "progress", {"step": "拆分 AtomTask", "current": 0, "total": 1})
+#             _push(queue, "progress", {"step": "Разбор AtomTask", "current": 0, "total": 1})
 #             try:
 #                 atoms = TaskAgent(
 #                     agno_agent_factory=make_default_factory(config),
@@ -331,11 +331,11 @@ sse_router = APIRouter(prefix="/api/v1")
 #                     "reason": not_fit_error.reason,
 #                 })
 #                 return
-#             log_fn(f"拆出 {len(atoms)} 个 atom", "step")
-#             _push(queue, "progress", {"step": "拆分 AtomTask", "current": 1, "total": 1})
+#             log_fn(f"Разобрано атомов: {len(atoms)}", "step")
+#             _push(queue, "progress", {"step": "Разбор AtomTask", "current": 1, "total": 1})
 #
 #             store.rebuild_vector_index(embed)
-#             log_fn("AtomTask 向量索引已重建", "step")
+#             log_fn("Векторный индекс AtomTask перестроен", "step")
 #
 #             if req.dry_run:
 #                 _finish(queue, {"status": "dry_run", "traj": traj_path.name,
@@ -434,7 +434,7 @@ sse_router = APIRouter(prefix="/api/v1")
 #                 interests=interests_config(config),
 #             )
 #
-#             # Phase 1: 整批拆 atom + 重建索引
+#             # Phase 1: пакетный разбор atom + перестройка индекса
 #             for idx, md in enumerate(md_files, 1):
 #                 validation = validate_trajectory_source(md)
 #                 if not validation.valid:
@@ -456,7 +456,7 @@ sse_router = APIRouter(prefix="/api/v1")
 #                 except Exception as e:
 #                     log_fn(f"[{idx}/{total}] split failed: {md.name}: {e}", "error")
 #             store.rebuild_vector_index(embed)
-#             log_fn("AtomTask 向量索引已重建", "step")
+#             log_fn("Векторный индекс AtomTask перестроен", "step")
 #
 #             if req.dry_run:
 #                 _finish(queue, {"status": "dry_run",
@@ -464,7 +464,7 @@ sse_router = APIRouter(prefix="/api/v1")
 #                                 "atoms": sum(1 for _ in store.all_atoms())})
 #                 return
 #
-#             # Phase 2: 对每个 atom 跑 cluster + edit
+#             # Phase 2: cluster + edit для каждого atom
 #             factory = make_default_factory(config)
 #             summary = {"clustered_atoms": 0, "edited_skills": set(), "errors": 0,
 #                        "details": []}

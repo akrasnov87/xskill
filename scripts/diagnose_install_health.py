@@ -48,7 +48,7 @@ ECOSYSTEM_ROOTS = [
     Path("~/.trae/skills").expanduser(),
 ]
 
-# 与 reverse_sync_copy_dest 默认 exclude 对齐
+# совпадает с дефолтным exclude функции reverse_sync_copy_dest
 FP_EXCLUDE_FIRST_SEGMENT = {".git", LEGACY_META_NAME, MARKER_NAME}
 
 
@@ -227,14 +227,14 @@ def predict_revsync(
     for rel, dest_hash in dest_fp.items():
         base_hash = baseline.get(rel)
         if dest_hash == base_hash:
-            continue  # 未动（source 前进与否都不回灌）
+            continue  # без изменений (независимо от продвижения source, ничего не заливается)
         src_hash = source_fp.get(rel)
         if src_hash == dest_hash:
-            continue  # 已收敛（上次回灌成功）
+            continue  # уже сошлось (предыдущая заливка прошла успешно)
         if src_hash != base_hash:
-            conflict.append(rel)  # 双边分叉
+            conflict.append(rel)  # расхождение с двух сторон
         else:
-            backport.append(rel)  # dest 单边变更
+            backport.append(rel)  # одностороннее изменение dest
     if conflict:
         return {"verdict": "CONFLICT", "backport": backport, "conflict": conflict}
     if not backport:

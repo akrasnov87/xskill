@@ -73,12 +73,12 @@ def _guard_cli_mutation(function):
 
 
 # ═══════════════════════════════════════════════════════════════
-# 子命令
+# Подкоманды
 # ═══════════════════════════════════════════════════════════════
 
 def cmd_serve(args, xskill) -> int:
-    # --home 用于 debug 模式：生态扫描只看该目录下的 .claude/，不碰真实
-    # $HOME。要求顶层 --debug 同时打开，避免生产环境误用。
+    # --home нужен для debug-режима: сканирование экосистем смотрит только на .claude/ в этом каталоге и не трогает настоящее
+    # $HOME. Требует, чтобы верхнеуровневый --debug был одновременно включён, чтобы избежать ошибочного использования в проде.
     home_root = None
     if args.home:
         if not args.debug:
@@ -91,9 +91,9 @@ def cmd_serve(args, xskill) -> int:
             print(f"error: каталог --home не существует: {home_root}", file=sys.stderr)
             return 2
     from xskill.runtime import read_status, write_running
-    # ── 单实例守卫：已有活 daemon 时拒绝启动 ──
-    # 双 daemon 会抢同一 registry（rebuild 后旧 daemon 可能用旧模型抢先处理）。
-    # read_status 已校验 pid 存活，陈旧运行态文件不会误拦。--force 强行接管。
+    # ── Защита от второго экземпляра: при живом daemon отказ в запуске ──
+    # Два daemon будут бороться за один и тот же registry (после rebuild старый daemon мог бы обработать первым со старой моделью).
+    # read_status уже проверяет живость pid; устаревший рантайм-файл состояния не заблокирует ошибочно. --force перехватывает принудительно.
     status = read_status()
     if status.get("running") and not args.force:
         print(
@@ -128,11 +128,11 @@ def cmd_registry(args, xskill) -> int:
         if not dirs:
             print("(no registered directories)")
             return 0
-        # 列序: id  ecosystem  traj  indexed  label  path
-        # ecosystem 是来源标签：``manual`` = 用户手动注册；其他如
-        # ``claude_code`` = daemon 启动时自动 detect 出来的生态目录。
-        # 同时用 codex / opencode 等其他工具时一眼能区分来源。
-        # 表头与数据行都用 \t 分隔；解析方只取含 ecosystem 名的数据行即可。
+        # Порядок колонок: id  ecosystem  traj  indexed  label  path
+        # ecosystem — метка источника: ``manual`` = зарегистрировано пользователем вручную; другие, например
+        # ``claude_code`` = каталог экосистемы, автоматически обнаруженный (detect) при запуске daemon.
+        # При одновременном использовании других инструментов (codex / opencode и т.п.) источник виден сразу.
+        # Заголовок и строки данных разделяются \t; парсеру достаточно брать строки данных с именем ecosystem.
         print("ID\tECOSYSTEM\tTRAJ\tINDEXED\tLABEL\tPATH")
         for w in dirs:
             print(
@@ -191,9 +191,9 @@ def cmd_registry_list_client() -> int:
     from xskill.team.client.state import load_client_state
     from xskill.team.client.upload_state import TrajectoryUploadStateStore
 
-    home = XSKILL_HOME.parent  # 与 XSKILL_HOME 同源,避免 home 解析漂移
-    # 上传状态按 server 分目录（方案 A）——先读连接状态拿 server_url 才能定位。
-    # 没连过 server（无 state）则没有任何上传状态，uploaded 全 0。
+    home = XSKILL_HOME.parent  # Из того же источника, что и XSKILL_HOME, чтобы избежать расхождения при разборе home
+    # Статус загрузки разделён по каталогам серверов (вариант A) — сначала нужно прочитать состояние подключения, чтобы получить server_url и найти нужный каталог.
+    # Если сервера ещё не касались (нет state), статусов загрузки нет вовсе, uploaded везде 0.
     uploaded_ids: set[str] = set()
     state_path = get_team_client_state_path()
     if state_path.is_file():
@@ -457,7 +457,7 @@ def cmd_connect(args) -> int:
     except ValueError as exc:
         report = None
         print(f"privacy: файл правил повреждён, сбор остановлен: {exc}", file=sys.stderr)
-    except Exception as exc:  # noqa: BLE001 摘要只是展示，不能挡住 connect
+    except Exception as exc:  # noqa: BLE001 сводка — лишь отображение, не должна блокировать connect
         report = None
         print(f"privacy: не удалось подсчитать список локальных траекторий; проверьте позже через xskill privacy status: {exc}", file=sys.stderr)
     if report is not None:
@@ -480,8 +480,8 @@ def cmd_connect(args) -> int:
             print('  Проекты, которые не нужно загружать: xskill privacy deny <path> (вступит в силу со следующего прохода сканирования; уже загруженное не удаляется)')
             print('  Переключиться на загрузку только разрешённых проектов: xskill privacy mode allowlist')
 
-    # 握手或复用已存连接成功后再装 /xskill-helper：前台阻塞循环开始前必须先装，
-    # 否则 Linux 退化成 run_forever 后这条命令再也走不到安装。
+    # Установка /xskill-helper после рукопожатия или успешного переиспользования сохранённого подключения: её нужно установить до начала блокирующего цикла во foreground,
+    # иначе на Linux после деградации в run_forever эта команда уже никогда не дойдёт до установки.
     if not getattr(args, "no_skill", False):
         from xskill.ecosystems.bundled_guide import install_bundled_xskill_guide
         install_bundled_xskill_guide(
@@ -491,14 +491,14 @@ def cmd_connect(args) -> int:
     from xskill.team.client.service import ServiceError, get_backend
     backend = get_backend()
 
-    # 前台模式，或本平台还没有原生常驻后端：直接阻塞跑守护循环。
+    # Foreground-режим, или на этой платформе ещё нет нативного постоянного фонового backend: просто блокирующе запустить демон-цикл.
     if args.foreground or not backend.supported:
         print(f"reconnecting: client_id={state.client_id}  server={state.server_url}")
         _run_team_client_forever(state, use_proxy=args.use_proxy,
                                  auto_update=not args.no_auto_update)
         return 0
 
-    # 默认（有原生后端的平台，如 Windows）：交给操作系统守护设施后台拉起。
+    # По умолчанию (платформы с нативным backend, например Windows): запускаем в фоне средствами ОС.
     try:
         st = backend.install_and_start()
     except ServiceError as e:
@@ -527,21 +527,21 @@ def _connect_handshake(args, state_path):
     server_url = args.address
     if not server_url.startswith("http"):
         server_url = f"http://{server_url}"
-    # 带参 connect 也尽量保身份不漂移：本地 state 文件若存在就读出已有 client_id，
-    # 作为 ``claimed_client_id`` 一起发给 server——server 按 (claimed/fingerprint/
-    # new) 三级判定续用。state 不在 → existing_client_id=None，让 server 按指纹回查。
+    # connect с аргументами тоже по возможности не даёт идентичности «уехать»: если локальный state-файл есть, читаем существующий client_id
+    # и отправляем серверу как ``claimed_client_id`` — сервер решает о продолжении использования по трём уровням (claimed/fingerprint/
+    # new). state нет → existing_client_id=None; пусть сервер ищет обратно по отпечатку.
     existing_client_id: str | None = None
     if state_path.is_file():
         try:
             existing_client_id = load_client_state(state_path).client_id
         except Exception:
-            # state 文件损坏不阻断重连——按"无本地身份"处理，让 server 走指纹回查
-            # 或新发。损坏的 state 接下来会被新的 save 覆盖。
+            # Повреждённый state-файл не блокирует переподключение — трактуем как «нет локальной идентичности», пусть сервер ищет обратно по отпечатку
+            # или выдаёт новый. Повреждённый state затем будет перезаписан новым сохранением.
             existing_client_id = None
     import httpx
-    # 默认 trust_env=False：team server 是已知、可直连的内网主机，绕开公司代理
-    # （SWG）才是正确语义——经代理常因代理出口连不上 server 而 504。--use-proxy 时
-    # 恢复读取系统/环境代理（含 Windows 注册表代理）。
+    # По умолчанию trust_env=False: team server — известная напрямую доступная внутренняя машина; обход корпоративного прокси
+    # (SWG) и есть правильная семантика — через прокси часто получается 504, потому что выход прокси не видит server. При --use-proxy
+    # снова читаем системный/переменный прокси (включая прокси из реестра Windows).
     http = httpx.Client(base_url=server_url, timeout=30.0,
                         trust_env=args.use_proxy)
     try:
@@ -564,8 +564,8 @@ def _connect_handshake(args, state_path):
     save_client_state(state, state_path)
     name_hint = f"  (--name={args.name})" if args.name else ""
     print(f"connected: client_id={client_id}  server={server_url}{name_hint}")
-    # P2-2.2(Q2a):server 为命名用户发放 dashboard 登录 token,这里打印一次。
-    # token 幂等(重连拿到同一个),丢了重新 connect 即可再看到。
+    # P2-2.2 (Q2a): сервер выдаёт токен входа в dashboard именованному пользователю; здесь печатаем его один раз.
+    # Токен идемпотентен (при переподключении тот же самый); потеряли — просто выполните connect заново и увидите снова.
     dash_token = reg.get("dashboard_token")
     if dash_token:
         print(f"Вход в dashboard: пользователь {args.name} + token {dash_token}"
@@ -594,7 +594,7 @@ def _run_team_client_forever(state, *, use_proxy: bool,
         use_proxy=use_proxy,
         state_path=get_team_client_state_path(),
     )
-    client.run_forever()   # 阻塞
+    client.run_forever()   # Блокирует
 
 
 def _print_connect_status(st: dict, as_json: bool) -> None:
@@ -627,7 +627,7 @@ def _print_connect_status(st: dict, as_json: bool) -> None:
     if st.get("client_id"):
         print(f"  client_id: {st['client_id']}")
     privacy = st.get("privacy")
-    # 纯升级用户（无规则、生效 denylist）status 输出保持原样，不多这一行。
+    # Для пользователей чистого апгрейда (нет правил, denylist активен) вывод status остаётся как есть, этой строки не добавляем.
     if privacy and (privacy["mode"] == "allowlist" or privacy["rules"]["allow"] or privacy["rules"]["deny"]):
         rules = privacy["rules"]
         server_text = privacy["server_mode"] or ('не задан' if privacy["connected"] else '(не подключено)')
@@ -675,7 +675,7 @@ def cmd_update(args) -> int:
     except Exception:
         current_version = None
 
-    # 已 connect 过 team server 时带上连接信息，PyPI 失败可回退 server wheel。
+    # Если уже выполнено подключение к team server, передаём данные подключения; при сбое PyPI можно откатиться на wheel с server.
     server_kwargs: dict = {}
     client_state_path = get_team_client_state_path()
     if client_state_path.is_file():
@@ -688,7 +688,7 @@ def cmd_update(args) -> int:
                 "join_token": client_state.join_token,
             }
         except Exception as state_error:
-            # 连接信息坏了只影响回退通道，不该挡住 PyPI 主路径。
+            # Повреждённые данные подключения влияют только на канал отката и не должны блокировать основной путь через PyPI.
             print(f"warning: не удалось прочитать данные team-подключения, резервный канал через сервер отключён ({state_error})",
                   file=sys.stderr)
     updater = AutoUpdater(**server_kwargs, use_proxy=args.use_proxy)
@@ -729,7 +729,7 @@ def cmd_update(args) -> int:
         return 1
     print(f"Обновление до {latest} завершено, перезапускаюсь...")
     _restart()
-    return 0  # 不会到达这里
+    return 0  # Сюда выполнение не доходит
 
 
 def cmd_dashboard(args) -> int:
@@ -827,7 +827,7 @@ def cmd_status(args) -> int:
                 "deny": sum(1 for rule in policy.projects.values() if rule.rule == "deny"),
             },
         }
-    except Exception as exc:  # noqa: BLE001 隐私行只是展示，不能挡住 status
+    except Exception as exc:  # noqa: BLE001 строка приватности — лишь отображение, не должна блокировать status
         st["privacy_error"] = str(exc)
     _print_connect_status(st, as_json=getattr(args, "json", False))
     return 0
@@ -880,7 +880,7 @@ def cmd_stats(args) -> int:
         refresh_waiter = threading.Event()
         try:
             while True:
-                print("\033[2J\033[H", end="")  # 清屏 + 光标归位
+                print("\033[2J\033[H", end="")  # Очистка экрана + курсор в начало
                 _emit()
                 refresh_waiter.wait(2)
         except KeyboardInterrupt:
@@ -1827,13 +1827,13 @@ def _cmd_search_local(args, *, post=None) -> int:
             )
             if resp.status_code == 200:
                 data = resp.json()
-                # 兼容历史空索引 dict 包络（#46 Bug A 的形状）：统一成 list
+                # Совместимость с исторической пустой обёрткой индекса в виде dict (форма из #46 Bug A): приводим к list
                 if isinstance(data, dict):
                     data = data.get("results", [])
                 if isinstance(data, list):
                     semantic_ok = True
                     hits = [h for h in data if isinstance(h, dict)]
-        except Exception as search_error:  # noqa: BLE001 — 降级路径必须兜住
+        except Exception as search_error:  # noqa: BLE001 — деградационный путь обязан быть накрыт
             logger.debug("local semantic search failed: %s", search_error)
 
     used_bm25 = False
@@ -2694,7 +2694,7 @@ def cmd_rebuild(args, _xskill) -> int:
     from xskill.pipeline.registry import reset_trajectories
     from xskill.runtime import config_models, read_status
 
-    # ── 换模型护栏（先于任何清仓/重置）──
+    # ── Ограждения при смене модели (до любой очистки/сброса) ──
     status = read_status()
     if status.get("running") and not args.ignore_model_mismatch:
         daemon_model = status.get("llm_model")
@@ -3161,9 +3161,9 @@ def build_parser() -> argparse.ArgumentParser:
         prog="xskill",
         description="xskill — distill reusable Skills from AI Agent trajectories",
     )
-    # -v / --version 唯一从 xskill.__version__ 读取，而 __version__ 在
-    # src/xskill/__init__.py 里只 import 自 setuptools_scm 写出的 _version.py
-    # —— 即 git tag 是单一真源，不在任何代码里硬编。
+    # -v / --version читается единственный раз из xskill.__version__, а __version__ в
+    # src/xskill/__init__.py импортируется только из _version.py, который пишет setuptools_scm
+    # — то есть git tag является единственным источником правды, нигде в коде не зашито.
     p.add_argument(
         "-v", "--version",
         action="version",
@@ -3558,13 +3558,13 @@ def _setup_logging(debug: bool, quiet: bool, *, command: str = "") -> None:
       only，不创建文件 handler——这些命令几秒就退，没必要落日志。
     """
     if command in ("serve", "connect"):
-        # serve / connect 都是长跑守护，用 file-split 模式落文件日志
+        # serve / connect — оба долгоиграющие демоны; пишем файловые логи в режиме file-split
         from xskill.config import get_logs_dir
         from xskill.utils.logging import configure_logging
         configure_logging(get_logs_dir(), debug=debug, quiet=quiet, stdout=True)
         return
 
-    # 老 basicConfig 路径（短命令）
+    # Старый путь через basicConfig (короткие команды)
     if debug:
         level, fmt = logging.DEBUG, "%(asctime)s [%(name)s] %(levelname)s %(message)s"
     elif quiet:
@@ -3605,15 +3605,15 @@ def main() -> int:
         if not args.path:
             parser.error(f"path is required for 'registry {args.registry_action}'")
 
-    # init 本机引导：扫 harness、转轨迹、可选装 helper，不碰 config.yaml。
+    # init: первичная настройка этой машины — скан harness, конвертация траекторий, опционально установка helper; config.yaml не трогает.
     if args.command == "init":
         return cmd_init(args)
 
-    # connect 是瘦客户端：不读 config.yaml / 不需要 llm.api_key / 不构造 XSkill 门面
+    # connect — тонкий клиент: не читает config.yaml / не требует llm.api_key / не строит фасад XSkill
     if args.command == "connect":
         return cmd_connect(args)
 
-    # start/stop/status 管理 connect 常驻任务——同样是瘦客户端侧，不碰 config.yaml。
+    # start/stop/status управляют постоянной задачей connect — тоже сторона тонкого клиента, config.yaml не трогает.
     if args.command == "start":
         return cmd_start(args)
     if args.command == "stop":
@@ -3633,7 +3633,7 @@ def main() -> int:
             parser.error("для mcp требуется флаг --stdio")
         return cmd_mcp(args)
 
-    # skillhub 搜索/下载/上传是瘦客户端侧（走 team server），不碰 config.yaml。
+    # Поиск/скачивание/загрузка skillhub — на стороне тонкого клиента (идёт через team server), config.yaml не трогает.
     if args.command == "search":
         return cmd_search(args)
     if args.command == "traj":
@@ -3657,12 +3657,12 @@ def main() -> int:
     if args.command == "import":
         return cmd_import(args)
 
-    # stats 只读 registry，不需要 config.yaml / llm.api_key / facade
+    # stats только читает registry; config.yaml / llm.api_key / фасад не нужны
     if args.command == "stats":
         return cmd_stats(args)
 
-    # read / rebuild 只动 registry + 文件，不需要 llm.api_key / facade——
-    # 重跑由运行中的 watcher 完成，本命令只做"重置/桥接"。
+    # read / rebuild работают только с registry + файлами; llm.api_key / фасад не нужны —
+    # повторный прогон выполняет запущенный watcher, эта команда делает лишь «сброс/мост».
     if args.command == "read":
         return cmd_read(args, None)
     if args.command == "rebuild":
@@ -3670,18 +3670,18 @@ def main() -> int:
     if args.command == "repair-baselines":
         return cmd_repair_baselines(args)
 
-    # team 客户端的 `registry list`：本机是 client（有 team_client.json）且没有
-    # standalone 数据（watch_dirs 为空）时，改走现算视图。放在 config/facade
-    # 之前——纯客户端没 config.yaml 也能直接看。standalone/server 机（watch_dirs
-    # 非空）走原路，不受影响（哪怕本机也存了 team_client.json）。
+    # `registry list` для team-клиента: если машина — client (есть team_client.json) и нет
+    # standalone-данных (watch_dirs пуст), переходим на вычисляемое представление. Стоит перед config/фасадом
+    # — чисто клиентская машина без config.yaml может смотреть напрямую. Машины standalone/server (watch_dirs
+    # непустые) идут старым путём и не затрагиваются (даже если здесь тоже сохранён team_client.json).
     if args.command == "registry" and args.registry_action == "list":
         from xskill.config import get_team_client_state_path
         if (get_team_client_state_path().is_file()
                 and _standalone_watch_dir_count() == 0):
             return cmd_registry_list_client()
 
-    # 首次运行 auto-init：serve / registry 都需要 config.yaml。
-    # 不存在就写一份模板并要求用户填 key 后重跑——比直接抛 traceback 友好。
+    # auto-init при первом запуске: и serve, и registry нужен config.yaml.
+    # Если его нет — записываем шаблон и просим пользователя вписать key и запустить снова — дружелюбнее, чем сразу бросить traceback.
     from xskill.config import CONFIG_PATH, ensure_config_exists
     if not ensure_config_exists():
         print(

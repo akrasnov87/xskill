@@ -22,7 +22,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Side = Literal["main", "staging"]
-Bucket = Literal["pinned", "ranked", "recommended"]  # P2-2.4:pinned=用户/admin 钉住
+Bucket = Literal["pinned", "ranked", "recommended"]  # P2-2.4: pinned = закреплено пользователем/admin-ом
 SkillSource = Literal["repo", "skillhub"]
 
 
@@ -30,25 +30,25 @@ class RegisterRequest(BaseModel):
     token: str
     client_label: str = ""
     hostname: str = ""
-    # client 自报本地 state 里已有的 client_id，希望 server 续用——
-    # server 按优先级判定（详见 client_registry.register）；None = 客户端
-    # 没有历史身份（首次连接或 state 丢失），server 自行新发或按指纹回查。
+    # Клиент сам сообщает client_id, уже имеющийся в локальном state, и хочет, чтобы сервер продолжил его использовать —
+    # сервер решает по приоритетам (подробнее в client_registry.register); None = у клиента
+    # нет исторической идентификации (первое подключение или state потерян), сервер сам выдаёт новый или ищет по отпечатку.
     claimed_client_id: str | None = None
-    # 显式身份键 ``--name <userid>``。非空时 server 派生确定性 client_id（跨设备
-    # 同 name 共享画像），优先于 claimed_client_id / 指纹回查。None = 匿名
-    # （回退 hashid/uuid 逻辑；受 server allow_anonymous_user 闸门）。
+    # Явный ключ идентификации ``--name <userid>``. Если не пусто — сервер выводит детерминированный client_id (на разных устройствах
+    # с одинаковым name — общий профиль), приоритет выше claimed_client_id / поиска по отпечатку. None = анонимно
+    # (откат к логике hashid/uuid; под фильтром allow_anonymous_user на сервере).
     user_name: str | None = None
-    # P2-2.10:client 自报 xskill 版本。server 写 clients.client_version,
-    # 连接状态看板据此标注"落后"。空串=旧 client 未上报。
+    # P2-2.10: клиент сам сообщает версию xskill. Сервер пишет clients.client_version,
+    # дашборд состояния подключений по этому помечает «отстаёт». Пустая строка = старый клиент не репортит.
     client_version: str = ""
 
 
 class RegisterResponse(BaseModel):
     client_id: str
-    # P2-2.2(Q2a):--name 注册时发放的 dashboard 登录 token,client 侧打印一次。
-    # 匿名注册为 None(dashboard 登录依赖 user_name 身份)。
+    # P2-2.2 (Q2a): dashboard-логин token, выданный при регистрации --name, печатается на стороне клиента один раз.
+    # При анонимной регистрации — None (dashboard-вход завязан на идентификацию user_name).
     dashboard_token: str | None = None
-    # server 的轨迹上传模式（allowlist / denylist），client 与本机设置取更严者。
+    # Режим загрузки траекторий с сервера (allowlist / denylist); между клиентом и локальными настройками берётся более строгий.
     privacy_mode: str | None = None
 
 
@@ -95,18 +95,18 @@ class AtomDTO(BaseModel):
 
 
 class UploadTrajectory(BaseModel):
-    traj_id: str           # 形如 traj_cc_<project>_<sid8>，必须 traj_ 前缀
-    content: str           # 已脱敏的 markdown 全文
-    sha256: str            # content 的 sha256，server 端去重用
-    model: str = ""        # 产生该轨迹的用户 agent 模型（取自本机 .json sidecar；
-    #                        只带 model 一字段，不带 cwd/query 等未脱敏元信息）
-    harness: str = ""      # 产生该轨迹的用户 coding agent（harness，如 claude_code /
-    #                        codex / opencode）；client 按本机 bridge 目录推断。
-    #                        server 端据此做"按 coding agent 分组"统计，替代把所有
-    #                        team 上传一律标成 team_client。
-    # --- client-side split（见 AtomDTO 与 design doc）---
+    traj_id: str           # вида traj_cc_<project>_<sid8>, обязателен префикс traj_
+    content: str           # полный markdown после редактирования (redact)
+    sha256: str            # sha256 content — для дедупликации на стороне сервера
+    model: str = ""        # Модель агент-а пользователя, создавшего эту траекторию (берётся из локального .json sidecar;
+    #                        несёт только поле model, без cwd/query и прочих метаданных, не прошедших редактирование)
+    harness: str = ""      # Coding agent пользователя, создавшего эту траекторию (harness, например claude_code /
+    #                        codex / opencode); клиент определяет по локальному каталогу bridge.
+    #                        Сервер по этому строит статистику «с группировкой по coding agent» вместо того, чтобы
+    #                        помечать все team-загрузки сплошь как team_client.
+    # --- client-side split (см. AtomDTO и design doc) ---
     atoms: list[AtomDTO] = Field(default_factory=list)
-    split_v: int = 0       # 1 = 客户端已在本地完成 split；服务端应导入 atoms
+    split_v: int = 0       # 1 = клиент уже выполнил split локально; серверу следует импортировать atoms
 
 
 class UploadRequest(BaseModel):
@@ -128,7 +128,7 @@ class SkillSlot(BaseModel):
     skill_name: str
     side: Side
     sha: str
-    bucket: Bucket         # ranked = ux_score 滑窗；recommended = SP3 画像位（SP1 占位）
+    bucket: Bucket         # ranked = скользящее окно ux_score; recommended = позиция профиля SP3 (в SP1 — заглушка)
     source: SkillSource = "repo"
     display_name: str | None = None
     source_path: str | None = None
@@ -137,10 +137,10 @@ class SkillSlot(BaseModel):
 class SyncResponse(BaseModel):
     slots: list[SkillSlot] = Field(default_factory=list)   # ≤ skill_slots
     server_time: float
-    # client 截取安装：对 slots 取前 take_n；None=装全部（兼容旧 client）
+    # Выборочная установка клиентом: из slots берётся первые take_n; None = ставить все (совместимость со старыми клиентами)
     take_n: int | None = None
     server_slots: int | None = None
-    # 每轮 sync 带回，server 改模式后 client 下一轮生效，无需重新 connect。
+    # Возвращается каждый sync: если сервер сменил режим, клиент применит его в следующем цикле, переподключаться не нужно.
     privacy_mode: str | None = None
     # Каталог скиллов (тот же блок, что видит серверный TaskClusterAgent) —
     # для client-side routing proposals. Пусто — клиент не делает предложений.

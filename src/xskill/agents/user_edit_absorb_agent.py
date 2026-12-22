@@ -40,7 +40,7 @@ from xskill.skill import candidates as C
 
 logger = logging.getLogger("xskill.user_edit_absorb_agent")
 
-# 用户停止编辑的最小静默时间——避免编辑过程被中途回流
+# Минимальная тишина после остановки правок — чтобы обратный синк не сработал посреди правки
 USER_EDIT_QUIET_SECONDS = 180
 
 
@@ -89,9 +89,9 @@ class UserEditAbsorbAgent:
         require_skill_write(self.skill_dir)
         from xskill.skill.git import run_git
 
-        # 读 diff 让 agent 看
+        # Читаем diff, чтобы показать агенту
         code, diff_out, _ = run_git(["diff", "HEAD"], cwd=str(self.skill_dir))
-        # 也加 untracked 文件 (status 看 untracked 数量)
+        # Добавляем и untracked-файлы (status покажет их количество)
         _, status_out, _ = run_git(["status", "--porcelain"], cwd=str(self.skill_dir))
         if not diff_out and not status_out:
             return False
@@ -105,7 +105,7 @@ class UserEditAbsorbAgent:
         from xskill.agents import agent_tools
         skill_name = self.skill_dir.name
 
-        # 构造 user_msg：含 skill_name + 当前分支 + 完整 diff + 未追踪文件列表
+        # Собираем user_msg: skill_name + текущая ветка + полный diff + список untracked-файлов
         from xskill.skill.git import current_branch
         cur_branch = current_branch(str(self.skill_dir))
         user_msg_parts = [
@@ -136,7 +136,7 @@ class UserEditAbsorbAgent:
             )
             return False
 
-        # 检查是否成功 commit（最新 commit message 含 "absorb user edit"）
+        # Проверяем, что commit состоялся (последний commit message содержит "absorb user edit")
         _, last_msg, _ = run_git(["log", "-1", "--format=%s"], cwd=str(self.skill_dir))
         if "absorb user edit" not in last_msg.lower():
             logger.warning(
@@ -145,8 +145,8 @@ class UserEditAbsorbAgent:
                 skill_name, last_msg[:120],
             )
             return False
-        # 手改开始前已有的候选已被人工版本超越；LLM/commit 期间新到的候选
-        # 属于后续轨迹，必须保留给下一轮整理。
+        # Кандидаты, бывшие до ручных правок, превзойдены ручной версией; новые
+        # кандидаты за время LLM/commit — из последующих траекторий, храним для следующего цикла.
         if snapshot_atom_ids:
             C.remove_candidates(self.skill_dir, snapshot_atom_ids)
         logger.info(
@@ -215,7 +215,7 @@ def has_pending_user_edit(skill_dir: Path) -> bool:
         return False
 
     max_mtime = _max_workspace_mtime(skill_dir)
-    # 见 docstring：要求 mtime 比 commit_ts 严格大 ≥1 秒才算真的编辑。
+    # См. docstring: mtime должен быть строго больше commit_ts минимум на ≥1 секунду, иначе это не правка.
     return max_mtime - last_commit_ts >= 1.0
 
 
@@ -235,40 +235,40 @@ def detect_user_edits(skill_dir: Path, *, quiet_seconds: int = USER_EDIT_QUIET_S
         return False
     max_mtime = _max_workspace_mtime(skill_dir)
     if (time.time() - max_mtime) < quiet_seconds:
-        return False  # 改动太新，可能用户还在编辑
+        return False  # Изменение слишком свежее, пользователь, возможно, ещё правит
     return True
 
 
 # ──────────────────────────────────────────────────────────────────
-# dest → source 回流桥（通用 copy-mode install 回流）
+# Мост обратного синка dest → source (универсальный reverse sync для copy-mode install)
 # ──────────────────────────────────────────────────────────────────
 #
-# 凡是 ``ecosystems._fallback.install_dir`` 走到 copy 路径的生态（dest 是
-# 真目录，跟源仓解耦），用户改 dest 都不会被 absorb agent 看到——absorb
-# 走的是源仓 mtime。本模块的 ``reverse_sync_copy_dest`` 把 dest 用户改
-# 灌回源仓，让 source mtime 看起来"刚被改过"，后续原有 absorb / push-edit
-# 链路就能像处理普通源仓改动一样收编。
+# У экосистем, где ``ecosystems._fallback.install_dir`` идёт по copy-пути (dest —
+# настоящий каталог, развязанный с исходным репозиторием), правки dest не видит
+# absorb-агент — он смотрит на mtime исходного репозитория.
+# ``reverse_sync_copy_dest`` этого модуля проливает правки dest обратно в
+# исходный репозиторий, и цепочка absorb / push-edit подхватывает их как обычные правки.
 #
-# 历史背景：openclaw 是第一个被迫走 copy 的生态（openclaw discovery 对
-# 非 bundled 档做 realpath 检查，symlink 跑出 root 会被拒）；ngagent 在
-# Windows non-DevMode 下也撞同样问题（Node.js Dirent 把 junction 当
-# symlink 不当目录看，详见 issue #34），所以把这套机制泛化给所有 copy
-# 模式的生态用。
+# Исторический контекст: openclaw — первая экосистема, вынужденная идти через
+# copy (discovery openclaw делает проверку realpath на не-bundled папках, symlink
+# за пределы root отвергается); ngagent на Windows non-DevMode натыкается на ту же
+# проблему (Node.js Dirent считает junction symlink, а не каталогом, см. issue
+# #34), поэтому механизм обобщён для всех экосистем в режиме copy.
 #
-# install-meta 由 ``_fallback._write_install_meta`` 统一写到
-# ``dest.parent / .xskill-install-meta-<dest.name>.json``。本模块也兼容
-# 读取 **dest 内部** 的老 ``.xskill-install-meta.json``（openclaw 旧版位置）
-# ——新装的 skill 都已是新位置，老路径只为存量 dest 提供平滑过渡，不应
-# 有新代码再往 dest 内部写 meta。
+# install-meta пишет ``_fallback._write_install_meta`` единообразно в
+# ``dest.parent / .xskill-install-meta-<dest.name>.json``. Этот модуль также
+# читает старый ``.xskill-install-meta.json`` **внутри dest** (старое место
+# openclaw) — новые навыки уже на новом месте, старый путь только для плавного
+# перехода существующих dest; новый код не должен писать meta внутрь dest.
 
-# openclaw 旧位置：写在 dest 内部（保留以兼容存量装出去的 dest）
+# Старое место openclaw: писалось внутрь dest (оставлено для совместимости с уже установленными dest)
 _OPENCLAW_INSTALL_META = ".xskill-install-meta.json"
 
-# 默认 reverse_sync exclude：``.git`` + 兼容 openclaw 老位置 meta（dest 内部）。
-# 新位置 meta 在 ``dest.parent`` 旁边，``dest.rglob("*")`` 扫不到，无需 exclude。
-# 老位置在 ``dest/.xskill-install-meta.json``——只要 dest 还可能存在老 meta
-# （存量 openclaw 装好的 dest 升级前都是老位置），就必须在所有 helper 的默认
-# exclude 里把它排掉，否则 install 时重写 meta 会触发误判 "用户改了 dest"。
+# Дефолтный reverse_sync exclude: ``.git`` + старый meta openclaw (внутри dest).
+# Meta нового места рядом с ``dest.parent`` — ``dest.rglob("*")`` его не видит,
+# exclude не нужен. Старый meta лежит в ``dest/.xskill-install-meta.json``: пока
+# в dest возможен старый meta (существующие установки openclaw до обновления —
+# на старом месте), исключаем его везде, иначе install сойдёт за "правку dest".
 _COPY_INSTALL_IDENTITY_MARKER = ".xskill-install-identity.json"
 _OPEN_SUPPORTS_DIR_FD = os.open in os.supports_dir_fd
 _REVERSE_TRANSACTION_SCHEMA = 1
@@ -456,8 +456,8 @@ def _safe_dest_files(
                     relative_path = relative_dir / entry.name
                     if relative_path.parts[0] in exclude:
                         continue
-                    # Windows 的 DirEntry.stat() 可能返回没有真实文件身份的
-                    # WIN32_FIND_DATA 缓存；lstat 与后续 fstat 统一走句柄信息。
+                    # DirEntry.stat() на Windows может вернуть WIN32_FIND_DATA
+                    # кэш без реальной идентичности файла; lstat и fstat берём из дескриптора.
                     entry_stat = Path(entry.path).lstat()
                     if _is_reparse_point(entry_stat):
                         return False, ()
@@ -488,9 +488,9 @@ def _dest_edit_status(
 ) -> _DestEditAssessment:
     try:
         root_stat = dest_dir.lstat()
-        # Link/junction 安装与 source 共享同一份文件，不需要 copy
-        # reverse-sync。返回 NO_EDIT 让调用方继续走 git status；仍不跟随
-        # 链接扫描，真实 copy 内部出现链接时继续 fail-closed。
+        # Установка через Link/junction разделяет те же файлы с source, copy
+        # reverse-sync не нужен. Возвращаем NO_EDIT, чтобы вызывающий шёл дальше
+        # через git status; ссылки по-прежнему не отслеживаем, внутри copy — fail-closed.
         if stat.S_ISLNK(root_stat.st_mode) or _is_reparse_point(root_stat):
             return _DestEditAssessment(_DestEditStatus.NO_EDIT)
         if not stat.S_ISDIR(root_stat.st_mode):
@@ -917,8 +917,8 @@ def _path_signature(path: Path) -> tuple[int, int, int, int, int] | None:
 
 def _fsync_directory(directory: Path) -> None:
     if os.name == "nt":
-        # Windows 的 os.open() 不能打开目录，标准库也没有可移植的目录
-        # fsync；文件本身已在写入后 fsync，再依赖同卷原子 replace。
+        # os.open() на Windows не открывает каталоги, переносимого fsync
+        # каталога в stdlib нет; файл уже fsync-нут после записи, плюс атомарный replace в том же томе.
         return
     directory_flags = os.O_RDONLY
     directory_flags |= getattr(os, "O_DIRECTORY", 0)
@@ -1383,8 +1383,8 @@ def reverse_sync_copy_dest_result(
     )
     from xskill.skill.git import skill_repo_lock
 
-    # 孤儿自愈：迁移失败留下的存量 dest 没有账本行，先按生态目录内老 meta
-    # 的 source_sha 从 git 重建安装基线登记；失败则维持原冻结语义。
+    # Самолечение сирот: у dest после сбоя миграции нет строки журнала — сначала
+    # по source_sha старого meta в каталоге экосистемы пересоздаём baseline; при ошибке — freeze.
     adopt_orphan_copy_install(
         dest_dir, source_dir,
         legacy_meta_path=Path(dest_dir) / _OPENCLAW_INSTALL_META,
@@ -1460,17 +1460,17 @@ def reverse_sync_copy_dest_result(
                 )
                 if dest_hash == baseline_hash:
                     continue
-                # 基线缺该路径：视为 dest 单边新增/改动，允许回流（不再把
-                # ``baseline is None`` 误判成三方冲突——Windows 孤儿领养曾
-                # 因空基线在此处 100% FAILED）。
+                # В baseline нет этого пути: одностороннее добавление/правка dest —
+                # разрешаем reverse sync (``baseline is None`` больше не считаем
+                # трёхсторонним конфликтом — Windows orphan adoption здесь падал на 100%).
                 if (
                     baseline_hash is not None
                     and source_hash != baseline_hash
                     and source_hash != dest_hash
                 ):
-                    # 历史孤儿基线可能按 Git blob 的 LF 字节计算，而 Windows
-                    # worktree 是 CRLF。只在将要报冲突时补做一次 UTF-8 换行
-                    # 规范化比较；二进制仍严格按字节冲突，正常轮询没有额外 IO。
+                    # Исторический baseline сироты мог считаться по LF-байтам Git
+                    # blob, а worktree на Windows — CRLF. Дополнительное сравнение с
+                    # нормализацией переносов UTF-8 только перед конфликтом; binary — строго по байтам.
                     normalized_source_hash = (
                         _hash_verified_file(
                             source_dir,

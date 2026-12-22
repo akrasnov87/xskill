@@ -158,8 +158,8 @@ def _jsonl_needs_ingest(eco: str, home_root: Path, bridge: Path) -> bool:
 
     spec = _jsonl_spec_for(eco)
     if spec is None:
-        # OpenCode / ngagent / Trae 不是 JSONL。空库也会被探测到，
-        # 不能只看 bridge 空就 pending，否则 --local 每次重扫。
+        # OpenCode / ngagent / Trae — не JSONL. Пустые БД тоже обнаруживаются,
+        # нельзя ставить pending, глядя только на пустой bridge, иначе --local будет пересканировать всё каждый раз.
         return False
     glob = spec.sessions_glob
     root = spec.sessions_path(home_root)

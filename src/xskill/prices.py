@@ -36,8 +36,8 @@ PRICES_URL = ("https://raw.githubusercontent.com/BerriAI/litellm/main/"
               "model_prices_and_context_window.json")
 SCHEMA_DESC = ("model -> {input_per_1m, output_per_1m, "
                "cache_hit_per_1m?, cache_miss_per_1m?, embed_per_1m?}")
-MIN_ENTRIES = 50          # 解析出的条目少于此值视为源格式变更
-DEFAULT_TTL_DAYS = 1      # 缓存超过此天数才触发后台刷新
+MIN_ENTRIES = 50          # Если разобранных записей меньше этого значения — считаем, что формат источника изменился
+DEFAULT_TTL_DAYS = 1      # Фоновое обновление запускается, только если кэш старше этого числа дней
 
 
 def _per_1m(per_token) -> Optional[float]:
@@ -86,7 +86,7 @@ def fetch_and_build(timeout: int = 30) -> Dict[str, dict]:
 
 
 # ─────────────────────────────────────────────────────────────────
-# 运行时后台刷新(best-effort,永不阻塞、永不抛错)
+# Фоновое обновление во время выполнения (best-effort: никогда не блокирует, никогда не бросает ошибок)
 # ─────────────────────────────────────────────────────────────────
 
 def user_cache_path() -> Path:
@@ -108,9 +108,9 @@ def _atomic_write(path: Path, payload: Dict[str, dict]) -> None:
     os.replace(tmp, path)
 
 
-# ── watchdog:上游失效/地址变更/schema 变更要能被看见 ───────────────
-#   high(warn 级日志,可操作):地址失效 / schema 变更 —— 源真的变了,得改 URL/parser。
-#   low(debug 级,预期噪音):网络不可达 —— 多半是临时断网。
+# ── watchdog:отказ апстрима/смена адреса/смена schema должны быть видимы ───────────────
+#   high (лог уровня warn, требует действий): адрес не работает / schema изменилась — источник действительно изменился, нужно править URL/parser.
+#   low (уровень debug, ожидаемый шум): сеть недоступна — скорее всего временный обрыв.
 def _classify(exc: Exception) -> Tuple[str, str]:
     if isinstance(exc, urllib.error.HTTPError):
         return ("source_moved", "high") if exc.code in (404, 410, 451) else ("unreachable", "low")
@@ -118,7 +118,7 @@ def _classify(exc: Exception) -> Tuple[str, str]:
         return "unreachable", "low"
     if isinstance(exc, (TimeoutError, OSError)):
         return "unreachable", "low"
-    if isinstance(exc, ValueError):       # 含 json.JSONDecodeError 与 MIN_ENTRIES 校验
+    if isinstance(exc, ValueError):       # Включая json.JSONDecodeError и проверку MIN_ENTRIES
         return "schema_changed", "high"
     return "unknown", "high"
 

@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Optional
 
-if TYPE_CHECKING:  # 避免循环 import
+if TYPE_CHECKING:  # Чтобы избежать циклического import
     from xskill.skill.skill import Skill
     from xskill.pipeline.trajectory import Trajectory
 
@@ -25,9 +25,9 @@ class WatchDir:
     auto_index: bool
     traj_count: int
     indexed_count: int
-    # 来源标签：``manual`` = 用户手动 ``xskill registry add``；其他如
-    # ``claude_code`` = ``xskill serve`` 启动时自动 detect+register 的桥接
-    # 目录。同时用 codex / opencode 时按这个字段区分聚合。
+    # Метка источника: ``manual`` = пользователь вручную выполнил ``xskill registry add``; другие, например
+    # ``claude_code`` = мостовой каталог, автоматически detect+register при запуске ``xskill serve``.
+    # При одновременном использовании codex / opencode различие и агрегация — по этому полю.
     ecosystem: str = "manual"
 
 
@@ -58,7 +58,7 @@ class Candidate:
 # ─── UX Score ─────────────────────────────────────────────────────
 @dataclass
 class UxScoreResult:
-    scored: bool                      # False = 已存在（幂等跳过）
+    scored: bool                      # False = уже существует (идемпотентный пропуск)
     score: Optional[int]              # 1-10
     reasons: str
-    decision: dict                    # canary.check_and_decide 输出
+    decision: dict                    # вывод canary.check_and_decide

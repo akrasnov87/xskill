@@ -30,7 +30,7 @@ from xskill.skill.repo import SkillRepo
 
 logger = logging.getLogger("xskill.skill_edit_agent")
 
-# 探针单轮工具调用上限：给代理一两步决定够了，超了即视作"没触发本 skill"。
+# Лимит вызовов инструментов за раунд пробника: пары шагов агенту хватает для решения; превышение = «этот навык не сработал».
 _PROBE_TOOL_CALL_LIMIT = 4
 
 _PROBE_SYSTEM_PROMPT = (
@@ -60,7 +60,7 @@ def _truncate(text: str, cap: int) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 真实诱饵清单（D2/D3/D4/D6）：query 锚点 → main 分支 → cosine top-N → 截断
+# Реальный decoy-каталог (D2/D3/D4/D6): якорь по query → ветка main → cosine top-N → усечение
 # ═══════════════════════════════════════════════════════════════════
 
 def build_probe_catalog(
@@ -95,7 +95,7 @@ def build_probe_catalog(
     """
     skill_root = Path(skill_root)
 
-    # main 分支过滤 + name→description（竞争者画像，索引缺失判定也用它）
+    # Фильтр по ветке main + name→description (портрет конкурентов; этим же определяется отсутствие индекса)
     main_desc: dict[str, str] = {}
     for sk in SkillRepo(skill_root):
         if sk.name == skill_name:
@@ -143,7 +143,7 @@ def build_probe_catalog(
                        "（无竞争模式 catalog_size=0）")
         return []
 
-    # query 向量 L2 归一 → cosine = embeddings @ q
+    # L2-нормализация вектора query → cosine = embeddings @ q
     q = np.asarray(embed_client.encode(query), dtype=np.float32)
     norm = float(np.linalg.norm(q))
     if norm == 0.0:
@@ -167,7 +167,7 @@ def build_probe_catalog(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 探针（D1/D5）：skill-as-tool + StopAgentRun
+# Пробник (D1/D5): skill-as-tool + StopAgentRun
 # ═══════════════════════════════════════════════════════════════════
 
 def _make_skill_tool(
@@ -176,7 +176,7 @@ def _make_skill_tool(
     """造一个代表某 skill 的工具：调用即记 triggered + 抛 StopAgentRun 终止本轮。"""
     from agno.exceptions import StopAgentRun
 
-    def _tool(reason: str = "") -> str:  # noqa: ARG001 (reason 给模型填，不用)
+    def _tool(reason: str = "") -> str:  # noqa: ARG001 (reason заполняется моделью, в коде не используется)
         record["triggered"] = skill_real_name
         raise StopAgentRun("skill triggered")
 
@@ -223,7 +223,7 @@ def probe_trigger(
     record: dict = {}
     tools: list[Callable] = []
 
-    # 候选 skill 在首位（描述同样按 cap 截断，保证与诱饵同一可见条件）
+    # Кандидатский навык первым (его описание тоже усекается по cap — те же условия видимости, что у decoy)
     self_tool = _slug_to_tool(skill_name)
     tools.append(_make_skill_tool(
         self_tool, skill_name, _truncate(candidate_desc, desc_cap), record,
@@ -232,7 +232,7 @@ def probe_trigger(
     for entry in catalog:
         nm = entry["name"]
         tname = _slug_to_tool(nm)
-        # 工具名撞车（slug 冲突）→ 加后缀去重，保证一一对应
+        # Конфликт имён инструментов (коллизия slug) → добавляем суффикс, чтобы соответствия были 1:1
         base = tname
         i = 2
         while tname in used_tool_names:
@@ -241,7 +241,7 @@ def probe_trigger(
         used_tool_names.add(tname)
         tools.append(_make_skill_tool(tname, nm, entry["description"], record))
 
-    # 只读空操作桩：给代理合理动作空间，零副作用
+    # Заглушки read-only no-op: агенту достаточно пространство действий, без побочных эффектов
     tools.append(_stub_read_file)
     tools.append(_stub_list_files)
 
@@ -254,8 +254,8 @@ def probe_trigger(
         try:
             agent.run(query)
         except Exception as exc:  # noqa: BLE001
-            # StopAgentRun 已被 agno 内部吞掉；这里兜真实异常（网络等）——记日志，
-            # 当作"未触发"，绝不让一条 case 崩掉整个优化。
+            # StopAgentRun уже проглатывается внутри agno; здесь ловим настоящие исключения (сеть и т.п.) —
+            # логируем и считаем «не сработало»: один case не должен ронять всю оптимизацию.
             logger.warning("probe_trigger 代理异常（视作未触发）: %s", exc)
 
     if case_timeout and case_timeout > 0:
@@ -265,8 +265,8 @@ def probe_trigger(
         worker.start()
         worker.join(case_timeout)
         if worker.is_alive():
-            # 守护线程留它自生自灭（底层超时最终会让它退出）；本 case 按
-            # "未触发"计——宁可保守扣分，不能挂死整个优化循环。
+            # Демоновый поток отпускаем на его судьбу (нижний таймаут всё равно его остановит); этот case
+            # считается «не сработало» — лучше консервативно снизить оценку, чем подвесить весь цикл оптимизации.
             logger.warning(
                 "probe_trigger 超过单 case 墙钟上限 %.0fs（视作未触发）: "
                 "skill=%s query=%.60s", case_timeout, skill_name, query,
@@ -278,7 +278,7 @@ def probe_trigger(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 看板"重跑单 case"（Phase 2 action 端点用，按需现建 factory/embed）
+# «Перезапустить один case» на дашборде (action-эндпоинт Phase 2; factory/embed строятся по требованию)
 # ═══════════════════════════════════════════════════════════════════
 
 def rerun_probe_case(

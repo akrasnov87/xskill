@@ -132,7 +132,7 @@ def _remove_tree(path: Path) -> None:
 
 
 # ═════════════════════════════════════════════════════════════════
-# CandidateBuffer (internal — 不暴露)
+# CandidateBuffer (внутренний — не наружу)
 # ═════════════════════════════════════════════════════════════════
 class CandidateBuffer:
     """每个 Skill 的 .candidates.yml 视图。只读视图 + 元信息。
@@ -167,7 +167,7 @@ def _parse_iso_date(s) -> Optional[date]:
 
 
 # ═════════════════════════════════════════════════════════════════
-# CanaryGitOps (internal — 不暴露)
+# CanaryGitOps (внутренний — не наружу)
 # ═════════════════════════════════════════════════════════════════
 class CanaryGitOps:
     """单个 skill 的 git 子仓 + .ux_scores.jsonl 操作。
@@ -202,7 +202,7 @@ class CanaryGitOps:
             if db_scores:
                 return db_scores
         except Exception:
-            # DB 未就绪 / 查询失败：回退盘文件（镜像未到时也走此路径）
+            # БД не готова / запрос упал: откат на файлы на диске (этот же путь и пока зеркало не приехало)
             import logging
             logging.getLogger("xskill.skill").debug(
                 "ux_scores db read failed; fallback jsonl", exc_info=True,
@@ -244,13 +244,13 @@ class Skill:
         self._body_cache: Optional[str] = None
         self.candidates_buffer = CandidateBuffer(self.path)
         self.canary_ops = CanaryGitOps(self.path)
-        # §3 skill-feature：可选注入 embed_client / skill_index 供 SkillFeature 现算/读索引；
-        # 不注入时 SkillFeature 自行从 .skill_index.pkl 读、或用 get_config() 现算 vec。
+        # §3 skill-feature: опциональная инъекция embed_client / skill_index для SkillFeature (расчёт на месте / чтение индекса);
+        # без инъекции SkillFeature сам читает .skill_index.pkl или считает vec через get_config().
         self._embed_client = None
         self._skill_index: Optional[dict] = None
         self._feature_cache = None
 
-    # ─── SKILL.md 访问 ───────────────────────────────────────────
+    # ─── Доступ к SKILL.md ──────────────────────────────────────
     @property
     def _skill_md_path(self) -> Path:
         return self.path / "SKILL.md"
@@ -283,16 +283,16 @@ class Skill:
         meta = self.frontmatter.get("metadata", {}) or {}
         return list(meta.get("source_trajs", []) or [])
 
-    # ─── candidates 视图 ─────────────────────────────────────────
+    # ─── Представление candidates ────────────────────────────────
     @property
     def candidates(self) -> list[Candidate]:
         return self.candidates_buffer.view()
 
-    # ─── 灰度状态 + UX 分 ────────────────────────────────────────
+    # ─── Состояние canary + UX-оценки ────────────────────────────
     def canary_status(self) -> Literal["main_only", "staging_active", "expired"]:
         if not self.canary_ops.has_staging():
             return "main_only"
-        # 简化：看 staging_created_at 是否过期（>14 天）
+        # Упрощённо: смотрим, не истёк ли staging_created_at (>14 дней)
         created = self.canary_ops.staging_created_at()
         if created is None:
             return "staging_active"
@@ -393,7 +393,7 @@ class Skill:
         out.sort(key=lambda d: d["scored_at"], reverse=True)
         return out
 
-    # ─── §3 skill-feature：vec / atom_feat / skill_meta ──────────
+    # ─── §3 skill-feature: vec / atom_feat / skill_meta ──────────
     @property
     def feature(self):
         """``SkillFeature`` 视图（主特征 vec + 辅助 atom_feat）。缓存在本实例。"""
@@ -439,14 +439,14 @@ class Skill:
                 ],
             }
         baby_block = None
-        # baby 分支：CanaryGitOps 不直接暴露，用 git rev-parse 探测
+        # Ветка baby: CanaryGitOps напрямую её не даёт —пробуем через git rev-parse
         from xskill.skill.git import run_git
         code, out, _ = run_git(["rev-parse", "baby"], cwd=str(self.path))
         if code == 0 and out.strip():
             baby_block = out.strip()
         return {"main": main_block, "staging": staging_block, "baby": baby_block}
 
-    # ─── 反向关联 ────────────────────────────────────────────────
+    # ─── Обратные связи ──────────────────────────────────────────
     def supporting_trajectories(self) -> list["Trajectory"]:
         """frontmatter.metadata.source_trajs 中的 traj id 解析为 Trajectory 实体。
         需要 registry 注入才能反查具体路径；否则返回空列表。"""
@@ -455,8 +455,8 @@ class Skill:
         from xskill.pipeline.trajectory import Trajectory as _Traj
         out: list[_Traj] = []
         for traj_id in self.source_trajs:
-            # 在 registry 中按 filename 反查（traj_id 形如 "traj_0042"）
-            # 直接按 filename 找
+            # Обратный поиск в registry по filename (traj_id вида "traj_0042") —
+            # ищем напрямую по имени файла
             from xskill.pipeline import registry as _r
             with _r.pooled_connection(self._registry._db_path) as conn:
                 rows = conn.execute(
@@ -475,7 +475,7 @@ class Skill:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 单个 skill 的 git 版本管理（原 skill_manager.py 单-skill 部分）
+# Git-версионирование одного навыка (бывшая сингловая часть skill_manager.py)
 # ═══════════════════════════════════════════════════════════════════
 # Git-based CRUD for one skill. All reads/writes target SKILL.md with YAML
 # frontmatter; legacy (skill.md + .abstract) directories are read lazily,

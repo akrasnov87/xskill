@@ -124,8 +124,8 @@ class IntervalSubprocessScheduler:
         if self._thread is not None:
             self._thread.join(timeout)
 
-        # Popen 与 stop 存在竞态：第一次读取后，调度线程可能刚完成 spawn。
-        # join 后必须重读当前句柄，不能只操作旧的 process。
+        # Между Popen и stop есть гонка: после первого чтения поток планировщика мог только что завершить spawn.
+        # После join обязательно перечитать текущий хэндл, нельзя работать только со старым process.
         with self._process_lock:
             process = self._process
         if process is not None and process.poll() is None:
@@ -140,8 +140,8 @@ class IntervalSubprocessScheduler:
             if self._thread is not None:
                 self._thread.join(timeout)
 
-        # 正常路径由 communicate()/wait() 完成回收并清空句柄。若调度线程已退但
-        # 句柄仍在，最后再 wait 一次，避免已退出的子进程残留为 zombie。
+        # Штатный путь: сбор и очистку хэндла делает communicate()/wait(). Если поток планировщика уже вышел, но
+        # хэндл ещё на месте, в конце делаем ещё один wait, чтобы завершившийся дочерний процесс не остался зомби.
         with self._process_lock:
             process = self._process
         if (
@@ -163,14 +163,14 @@ class IntervalSubprocessScheduler:
         if self._persistent:
             self._persistent_loop()
             return
-        # 先等一个周期再首跑:避免 startup 瞬间与其它初始化抢资源(照 AutoUpdater)。
-        # Event.wait 返回 True 表示被 stop 竖旗中断 → 退出循环。
+        # Сначала ждём один цикл перед первым запуском: в момент startup не отбираем ресурсы у другой инициализации (по образцу AutoUpdater).
+        # Event.wait вернул True — нас прервал поднятый флаг stop → выходим из цикла.
         while not self._stop.wait(self._interval):
-            # 本线程是 daemon:任何漏网异常都会让它静默猝死,此后画像
-            # 永不再跑(进程还活着,只是不干活了)。照 daemon._tick 兜住并落日志。
+            # Этот поток — daemon: любое непойманное исключение тихо убьёт его, и после этого профили
+            # никогда больше не запустятся (процесс жив, просто не работает). Как в daemon._tick — ловим и пишем в лог.
             try:
                 self._run_once()
-            except Exception:  # noqa: BLE001 — 顶层任务边界,吞掉但必须落日志
+            except Exception:  # noqa: BLE001 — граница задачи верхнего уровня, глотаем, но обязательно логируем
                 logger.warning("调度任务 %s 本轮异常,下轮继续", self._name,
                                exc_info=True)
 
@@ -270,11 +270,11 @@ class IntervalSubprocessScheduler:
                     self._command,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    # Windows:不带无窗 flag 会每个周期弹一次 cmd 黑窗给用户。
-                    # 编码:子进程输出在中文 Windows 上默认按 cp936
-                    # strict 解码,非法字节会抛 UnicodeDecodeError——那会穿过下面的
-                    # except(只接 Timeout/OSError)打死调度线程。显式 utf-8+replace:
-                    # 子进程是我们自己的 python -m xskill._workers,统一按 utf-8 出。
+                    # Windows: без флага скрытого окна каждый цикл будет показывать пользователю чёрное окно cmd.
+                    # Кодировка: вывод дочернего процесса на китайском Windows по умолчанию идёт в cp936;
+                    # строгое декодирование, недопустимые байты бросят UnicodeDecodeError — он пройдёт сквозь
+                    # нижележащий except (ловит только Timeout/OSError) и добьёт поток планировщика. Явно utf-8+replace:
+                    # дочерний процесс — наш собственный python -m xskill._workers, везде выдаёт utf-8.
                     encoding="utf-8", errors="replace",
                     **windowless_subprocess_kwargs(),
                 )
@@ -287,7 +287,7 @@ class IntervalSubprocessScheduler:
         stderr = ""
         timed_out = False
         try:
-            # 覆盖 stop() 恰好发生在 Popen 返回、句柄登记之前的竞态。
+            # Покрытие гонки, когда stop() случается ровно между возвратом Popen и регистрацией хэндла.
             if self._stop.is_set() and process.poll() is None:
                 process.terminate()
             try:
@@ -302,7 +302,7 @@ class IntervalSubprocessScheduler:
                         self._name,
                         exc_info=True,
                     )
-                # kill 后必须 communicate/wait，不能把已退出子进程留成 zombie。
+                # После kill обязателен communicate/wait, нельзя оставить завершившийся дочерний процесс зомби.
                 stdout, stderr = process.communicate()
         finally:
             with self._process_lock:

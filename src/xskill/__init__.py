@@ -13,19 +13,19 @@
 
 from __future__ import annotations
 
-# 版本号唯一真源是 setuptools_scm 生成的 _version.py（git tag 派生）。
-# 安装包里一定有 _version.py；源码 checkout 没 build 过时 fallback。
+# Единственный источник правды для версии — генерируемый setuptools_scm файл _version.py (от git tag).
+# В пакете установки _version.py есть всегда; из checkout исходников — fallback, если сборки ещё не было.
 try:
     from xskill._version import __version__
-except ImportError:  # 未经 build 的源码树
+except ImportError:  # Дерево исходников без сборки
     __version__ = "0.0.0+unknown"
 
-# 顶级公开面：3 个核心类
+# Публичный верхний уровень: 3 основных класса
 from xskill.core import XSkill
 from xskill.skill.skill import Skill
 from xskill.pipeline.trajectory import Trajectory
 
-# 进阶：子系统类（不必常用）
+# Продвинутый уровень: классы подсистем (не обязательно частое использование)
 from xskill.pipeline.registry import Registry
 from xskill.skill.repo import SkillRepo
 

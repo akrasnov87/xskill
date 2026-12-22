@@ -18,7 +18,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-# 避免 import xskill 时加载 __init__.py（依赖 dulwich 等全量依赖）
+# избегаем загрузки __init__.py при импорте xskill (там зависимости вроде dulwich и прочие полные)
 import types
 
 if "xskill" not in sys.modules:

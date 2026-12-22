@@ -20,7 +20,7 @@ import yaml
 
 logger = logging.getLogger("xskill.config")
 
-# ─── 默认根路径 ─────────────────────────────────────────────────
+# ─── Корневые пути по умолчанию ─────────────────────────────────────────────────
 XSKILL_HOME = Path.home() / ".xskill"
 CONFIG_PATH = XSKILL_HOME / "config.yaml"
 LOGS_DIR = XSKILL_HOME / "logs"
@@ -49,8 +49,8 @@ def set_overrides(**kwargs):
             _overrides[k] = v
 
 
-# 首次运行 auto-init 写出的配置模板。这是配置格式的**唯一真源**——
-# 不再单独维护 examples/config.yaml.example，避免两份漂移。
+# Шаблон конфигурации, который auto-init записывает при первом запуске. Это **единственный источник правды** формата конфигурации —
+# examples/config.yaml.example отдельно не поддерживается, чтобы избежать расхождения двух копий.
 CONFIG_TEMPLATE = """\
 # xskill config — fill in the api keys below, then run `xskill serve` again.
 #
@@ -823,8 +823,8 @@ def dashboard_config(cfg: dict) -> dict:
         "enabled": bool(d.get("enabled", False)),
         "public": bool(d.get("public", False)),
         "password": str(d.get("password", "") or ""),
-        # P2-2.2(D2/Q2a):admin 名单(user_name) + admin 单独强口令。
-        # admin_password 为空 = admin 登录关闭(显式缺省,非默认开)。
+        # P2-2.2 (D2/Q2a): список админов (user_name) + отдельный сильный пароль для admin.
+        # admin_password пуст = вход admin отключён (явное значение по умолчанию, а не включено по умолчанию).
         "admins": [str(a).strip() for a in admins if str(a).strip()],
         "admin_password": str(d.get("admin_password", "") or ""),
         "default_harness": attr["harness"],
@@ -849,9 +849,9 @@ def dashboard_attribution_defaults(path: Optional[Path] = None) -> dict:
     return _resolve_attribution(section)
 
 
-# ingest.settle_seconds 缺省值。区间权衡：真实用户 session 动辄几十分钟，
-# 过短（<60s）在长思考/长工具调用间隙就会误判"已写完"提前定格；过长则新
-# session 入库延迟无谓变大。120s 落在建议区间（90~180s）中段。
+# Значение ingest.settle_seconds по умолчанию. Компромисс в диапазоне: настоящие пользовательские сессии длятся десятками минут,
+# слишком короткое значение (<60s) ошибочно сочтёт сессию «дописанной» в паузах между долгими размышлениями/долгими вызовами инструментов и преждевременно зафиксирует; слишком длинное — без надобности увеличит задержку постановки новых
+# сессий в базу. 120s — середина рекомендованного диапазона (90~180s).
 INGEST_SETTLE_SECONDS_DEFAULT = 120.0
 
 
@@ -897,8 +897,8 @@ def ingest_config(path: Optional[Path] = None) -> dict:
 
 
 # ─── recommend / skillhub / allow_anonymous ──────────────────────
-# dict-based 读取（运行时拿已加载的 config dict），与 dashboard_config 同风格：
-# 显式默认、坏类型抛 ValueError（fail-loud，不静默兜底）。
+# Чтение на основе dict (в рантайме берётся уже загруженный config dict), в том же стиле, что и dashboard_config:
+# явные значения по умолчанию; неверный тип бросает ValueError (fail-loud, без тихого fallback).
 
 
 def recommend_config(cfg: Optional[dict] = None) -> dict:
@@ -1083,9 +1083,9 @@ def profile_refresh_config(cfg: Optional[dict] = None) -> dict:
     queue_size = section.get("profile_refresh_queue_size", 1024)
     settle_delay = section.get("profile_refresh_settle_delay", 5)
     shutdown_timeout = section.get("profile_refresh_shutdown_timeout", 5)
-    # 画像已改为定时短命子进程(python -m xskill._workers profile-refresh):interval=
-    # 调度周期,timeout=单轮子进程硬上限(冷启动大量 client 兜底)。画像变化慢、批量重,
-    # 默认 600s(10min),不必频繁——与 30s 的 watcher poll 解耦,各自节奏。
+    # Профиль перенесён в периодический коротживущий подпроцесс (python -m xskill._workers profile-refresh): interval=
+    # период планирования, timeout=жёсткий предел одного круга подпроцесса (страховка при холодном старте с большим числом клиентов). Профиль меняется медленно, партии тяжёлые,
+    # поэтому по умолчанию 600s (10min) — часто дёргать не нужно; развязано с 30s poll у watcher, у каждого свой ритм.
     interval = section.get("profile_refresh_interval", 600)
     timeout = section.get("profile_refresh_timeout", 1800)
 
@@ -1211,9 +1211,9 @@ def team_server_slots_config(cfg: Optional[dict] = None) -> dict:
                 f"team.server.{name} 必须是整数，got {type(val).__name__}")
         if val < 0:
             raise ValueError(f"team.server.{name} 不能为负，got {val}")
-    # 不校验 ranked_slots <= skill_slots：skill_slots=0 是合法的"停止分发"配置
-    # （api.team_sync 直接短路），此时 ranked_slots 仍是常规 80；且 build_manifest
-    # 本就用 min(ranked_slots, remaining) 夹取，多出来的部分无害。
+    # Не проверяем ranked_slots <= skill_slots: skill_slots=0 — валидная конфигурация «остановить раздачу»
+    # (api.team_sync сразу коротко замыкается), при этом ranked_slots остаётся обычными 80; к тому же build_manifest
+    # и так зажимает через min(ranked_slots, remaining), лишняя часть безвредна.
     return {"skill_slots": skill_slots, "ranked_slots": ranked_slots}
 
 
@@ -1298,7 +1298,7 @@ def get_traj_dir() -> Path:
     一个 watch dir 都没注册时直接抛错——不兜底到某个魔术目录（CLAUDE.md：
     遇到问题 throw error，不写 fallback）。
     """
-    # 函数内 import：registry 反过来依赖 config，模块级 import 会成环。
+    # import внутри функции: registry, наоборот, зависит от config, import уровня модуля образует цикл.
     from xskill.pipeline.registry import list_watch_dirs
     dirs = list_watch_dirs()
     if not dirs:
@@ -1338,10 +1338,10 @@ def get_kernel_evaluation_db_path(
     return state_root / "kernel_runs.db"
 
 
-# ─── team (C/S 模式) 路径 ───────────────────────────────────────
-# 纯路径运算，不读 config.yaml——client 瘦客户端无 llm.api_key，
-# get_config() 会抛 KeyError。get_team_trajectories_dir() 是唯一例外
-# （只 server 调，server 一定有 key）。
+# ─── Пути team (C/S-режим) ───────────────────────────────────────
+# Чисто вычисления путей; config.yaml не читается — у тонкого клиента нет llm.api_key,
+# и get_config() бросит KeyError. Единственное исключение — get_team_trajectories_dir()
+# (вызывается только server'ом, а у server ключ обязательно есть).
 
 def get_team_server_state_path(*, xskill_home: Optional[Path] = None) -> Path:
     """server join token 落盘位置（~/.xskill/team_server.json，0600）。
@@ -1547,11 +1547,11 @@ def get_team_client_history_path(server_url: str) -> Path:
     return get_team_client_dir(server_url) / "install_history.jsonl"
 
 
-# 注：team client 不另开 team_skills/ / team_outbox/ 目录——
-#  - skill working copies 复用标准 skill_dir（~/.xskill/skill/），与
-#    standalone 模式同位置；
-#  - 采集的轨迹复用标准 bridge 目录（~/.xskill/<eco>_sessions/），即
-#    detect_known_ecosystems 返回的 bridge 路径。
+# Примечание: team client не создаёт отдельные каталоги team_skills/ / team_outbox/ —
+#  - рабочие копии навыков переиспользуют стандартный skill_dir (~/.xskill/skill/), то же место,
+#    что и в standalone-режиме;
+#  - собранные траектории переиспользуют стандартный bridge-каталог (~/.xskill/<eco>_sessions/), то есть
+#    bridge-пути, которые возвращает detect_known_ecosystems.
 
 
 def get_team_trajectories_dir() -> Path:
@@ -1568,7 +1568,7 @@ def get_team_trajectories_dir() -> Path:
     return p
 
 
-# ─── 调试 flag ──────────────────────────────────────────────────
+# ─── debug-флаги ──────────────────────────────────────────────────
 def is_debug() -> bool:
     return _overrides.get("debug", False)
 
@@ -1577,7 +1577,7 @@ def is_quiet() -> bool:
     return _overrides.get("quiet", False)
 
 
-# ─── 兼容旧 API（仅为过渡期保留，下期清掉）───────────────────────
+# ─── Совместимость со старым API (оставлено только на переходный период, в следующем цикле уберём) ───────────────────────
 def get_registry_dir() -> Path:
     """旧 API。返回 XSKILL_HOME。新代码请用 get_registry_db_path。"""
     return XSKILL_HOME

@@ -138,8 +138,8 @@ class TokenBucket:
                 wait = shortfall / (self.rpm / 60.0)
             if timeout <= 0 or self._clock() + wait > deadline:
                 return wait
-            # Event.wait 代替 time.sleep：进程退出时立即放弃等桶,返回剩余
-            # 等待秒数,调用方按"桶耗尽"路径抛错,不再把优雅退出拖到分钟级
+            # Event.wait вместо time.sleep: при выходе процесса мгновенно бросаем ожидание бакета и возвращаем остаток
+            # секунд ожидания; вызывающая сторона кидает ошибку по пути «бакет исчерпан» и больше не тянет graceful-выход на минуты
             if SHUTTING_DOWN.wait(min(wait, max(0.01, deadline - self._clock()))):
                 return wait
 
@@ -172,7 +172,7 @@ class TokenBucket:
             if timeout <= 0 or self._clock() + wait > deadline:
                 return wait
             if SHUTTING_DOWN.wait(min(wait, max(0.01, deadline - self._clock()))):
-                return wait  # 进程退出中,同 acquire_rpm
+                return wait  # Во время выхода процесса — как в acquire_rpm
 
     def reconcile_tpm(self, *, estimated: int, actual: int) -> None:
         """请求完成后,按真实 token 数调整桶。
@@ -180,7 +180,7 @@ class TokenBucket:
         """
         if not self.tpm:
             return
-        delta = estimated - actual  # >0 表示多扣了应退还
+        delta = estimated - actual  # >0 значит списали излишек — подлежит возврату
         with self._lock:
             self._tpm_tokens = min(
                 float(self._tpm_burst),
@@ -431,16 +431,16 @@ class RateLimitedLLM:
         if wait > 0:
             raise RateLimitExhausted(f"RPM bucket exhausted, need wait {wait:.1f}s")
 
-        # 2) TPM 估算扣量
+        # 2) Оценка и списание TPM
         estimated = estimate_tokens(prompt)
         wait = self.bucket.acquire_tpm(estimated, timeout=timeout)
         if wait > 0:
             raise RateLimitExhausted(f"TPM bucket exhausted, need wait {wait:.1f}s")
 
-        # 3) 调用 inner
+        # 3) Вызов inner
         resp = self.inner_call(prompt=prompt, **kwargs)
 
-        # 4) reconcile by response.usage(缺失则保留估算扣量,不抛错)
+        # 4) Реконсиляция по response.usage (если нет — оставляем оценочное списание, без исключения)
         actual = extract_total_tokens(resp)
         if actual is not None:
             self.bucket.reconcile_tpm(estimated=estimated, actual=actual)
@@ -448,9 +448,9 @@ class RateLimitedLLM:
         return resp
 
 
-# ─── 全局桶注册表 ────────────────────────────────────────────────
-# 同一 base_url 共享同一桶 —— 避免 utils/llm 通路和 agno 通路各自一个桶
-# 导致同 API key 的额度被双重消耗。
+# ─── Глобальный реестр бакетов ────────────────────────────────────────────────
+# Один base_url — один общий бакет: иначе путь utils/llm и путь agno имели бы каждый свой бакет,
+# и квота одного API key расходовалась бы двойным образом.
 _BUCKETS: Dict[str, TokenBucket] = {}
 _BUCKETS_LOCK = threading.Lock()
 _LIMITERS: Dict[tuple[str, str], SharedRequestLimiter] = {}
@@ -582,4 +582,4 @@ def reset_buckets_for_testing() -> None:
         _BUCKETS.clear()
 
 
-# pylint: disable=R0902  # 10 instance attrs 是 RPM+TPM 双桶 + 时钟 + 锁的自然结果
+# pylint: disable=R0902  # 10 атрибутов экземпляра — естественное следствие: двойной бакет RPM+TPM + часы + блокировки

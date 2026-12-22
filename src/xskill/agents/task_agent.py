@@ -195,7 +195,7 @@ INTEREST_FILTER_SECTION_TEMPLATE = """\
 """
 
 
-# ── 用户消息模板（与 SYSTEM_PROMPT 放一起,便于整体审计）──────────────
+# ── Шаблоны user-сообщений (рядом с SYSTEM_PROMPT, удобно аудировать целиком) ──────
 USER_MSG_TEMPLATE = """\
 本轨迹元信息：
   trajid: {traj_id}
@@ -244,13 +244,13 @@ def _is_user_header(body: str) -> bool:
             or body == "## Initial Query" or body.startswith("## Initial Query "))
 
 
-# ── 容噪过滤（F0）：纯机器签名块判别（确定性,零 LLM）─────────────────
+# ── Фильтрация шума (F0): распознавание блоков чисто машинных сигнатур (детерминированно, ноль LLM) ─────
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 _SHA_HEX_RE = re.compile(r"^[0-9a-f]{7,64}$")
 _LOG_LINE_RE = re.compile(r"^\d{2}:\d{2}:\d{2}\s+\[[^\]]+\]")
 _LS_LINE_RE = re.compile(
-    r"^[\-dlrwxs]{10}\s")  # ls -l 行首 perm 串,如 -rw-r--r--
-# 用户指令特征：祈使/请求/疑问/口语动词。命中则不当机器噪声。
+    r"^[\-dlrwxs]{10}\s")  # perm-строка в начале строки ls -l, например -rw-r--r--
+# Признаки пользовательской инструкции: императив/просьба/вопрос/разговорные глаголы. При совпадении не считаем машинным шумом.
 _INSTRUCTION_HINT_RE = re.compile(
     r"(请|帮我|帮忙|给我|麻烦|我想|我要|需要|能不能|可不可以|怎么|如何|为什么|"
     r"为啥|改一下|加一个|换成|部署|实现|修复|优化|检查|分析|写个|写一个|生成|"
@@ -283,7 +283,7 @@ def _is_machine_noise_block(block_lines: list[str]) -> bool:
     joined = "\n".join(nonblank)
     if _INSTRUCTION_HINT_RE.search(joined):
         return False
-    # 整块就是一个 JSON 对象/数组？
+    # Весь блок — один JSON-объект или массив?
     stripped = joined.strip()
     if stripped[:1] in "{[" and stripped[-1:] in "}]":
         try:
@@ -291,7 +291,7 @@ def _is_machine_noise_block(block_lines: list[str]) -> bool:
             return True
         except (json.JSONDecodeError, ValueError):
             pass
-    # 否则要求每一非空行都是机器签名
+    # Иначе требуем: каждая непустая строка — машинная сигнатура
     for ln in nonblank:
         if (_SHA40_RE.match(ln) or _SHA_HEX_RE.match(ln)
                 or _LOG_LINE_RE.match(ln) or _LS_LINE_RE.match(ln)):
@@ -358,10 +358,10 @@ class TaskAgent:
 
     agno_agent_factory: Callable[..., Any]
     store: AtomTaskStore
-    # look 白名单根：默认取 store.root（轨迹文件所在目录）。
+    # Корни whitelist для look: по умолчанию store.root (каталог с траекториями).
     traj_root: Path | None = None
     skill_dir: Path | None = None
-    # 顶层 config.interests 规范化后传入；空列表禁用兴趣过滤。
+    # Верхнеуровневый config.interests передаётся нормализованным; пустой список отключает interest-фильтр.
     interests: list[str] | None = None
     logs_dir: Path | None = None
 
@@ -402,7 +402,7 @@ class TaskAgent:
 
         resume_line = self.store.last_offset(traj_id) or 1
         if resume_line > total_lines:
-            return []  # 没有新增行,省一次 LLM 调用
+            return []  # Новых строк нет, экономим один вызов LLM
 
         user_blocks = _extract_user_blocks(lines)
         queries = [
@@ -414,12 +414,12 @@ class TaskAgent:
             for block_lines in user_blocks.values()
             for line in block_lines
         )
-        # 续拆：只保留 ≥ resume_line 的 User 回合作为可切边界。
+        # Продолжение сплита: как режущие границы оставляем только User-раунды ≥ resume_line.
         new_queries = [(ln, snip) for ln, snip in queries if ln >= resume_line]
         if not new_queries:
-            # 续接点之后没有真正的用户意图回合（全是机器噪声 / 无 User）→
-            # 无新 atom。但若是首轮（resume==1）且全文确实无任何 User 回合,
-            # 则整条无可拆边界,合法返回空（无 User 轮,不触发 0 提交抛错）。
+            # После точки продолжения нет настоящих user-раундов (весь машинный
+            # шум / нет User) → новых atom нет. Но если это первый прогон
+            # (resume==1) и User-раундов в тексте нет вообще, пустой возврат легален.
             return []
 
         prior_atoms = self.store.list_by_traj(traj_id)
@@ -439,7 +439,7 @@ class TaskAgent:
             user_blocks=user_blocks, source_language=source_language,
         )
         if not submitted:
-            # 有 User 轮却 0 提交 → 静默空,绝不收下（设计 §4.4）。
+            # Есть User-раунды, но 0 submit → тихий пустой результат никогда не принимаем (дизайн §4.4).
             raise RuntimeError(
                 f"TaskAgent: traj {traj_id} 有 {len(new_queries)} 个待拆 User "
                 f"回合却 0 提交（疑似 LLM 静默失败 / 限流空返）,标记重拆")
@@ -470,12 +470,12 @@ class TaskAgent:
                 source_model=source_model,
             ))
 
-        # 本批内部相邻 atom 互填 pre/post
+        # Внутри партии соседние atom заполняют друг другу pre/post
         for i in range(1, len(new_atoms)):
             new_atoms[i].pre_atom_id = new_atoms[i - 1].atom_id
             new_atoms[i - 1].post_atom_id = new_atoms[i].atom_id
 
-        # 与 store 末尾 atom 衔接（续拆场景）
+        # Сцепка с последним atom в store (сценарий продолжения сплита)
         if prior_atom is not None:
             new_atoms[0].pre_atom_id = prior_atom.atom_id
             prior_atom.post_atom_id = new_atoms[0].atom_id
@@ -487,7 +487,7 @@ class TaskAgent:
                                   total_lines=total_lines)
         return new_atoms
 
-    # ── EOF 覆盖硬校验 ────────────────────────────────────────────
+    # ── Жёсткая проверка покрытия EOF ─────────────────────────────
 
     def _assert_eof_coverage(self, traj_id: str, *, resume_line: int,
                              total_lines: int) -> None:
@@ -500,7 +500,7 @@ class TaskAgent:
             self.store.list_by_traj(traj_id),
             key=attrgetter("offset_start"),
         )
-        # 取覆盖 [resume, ...) 的尾段（新 atom 起点 ≥ floor=resume 或并入首 atom）。
+        # Берём хвостовой сегмент, покрывающий [resume, ...) (старт нового atom ≥ floor=resume или слит с первым atom).
         floor = resume_line
         seg = [a for a in atoms if a.offset_end > floor]
         if not seg:
@@ -522,7 +522,7 @@ class TaskAgent:
                 f"TaskAgent: traj {traj_id} 末 atom 未覆盖到 EOF：终点 "
                 f"{cursor} != total+1 {total_lines + 1}")
 
-    # ── agentic 拆分（单趟）───────────────────────────────────────
+    # ── Agentic-сплит (один прогон) ───────────────────────────────
 
     def _run_agent(self, *, traj_id, traj_path, source_model, resume_line,
                    prior_atoms, all_lines, total_lines, queries,
@@ -560,7 +560,7 @@ class TaskAgent:
             instructions=[self._system_prompt],
             tools=tools,
         )
-        # 把这次拆分的逐轮 CoT/工具调用流式写进 logs/agents/task_agents/<traj_id>.log
+        # Поточно пишем CoT/вызовы инструментов этого сплита в logs/agents/task_agents/<traj_id>.log
         from xskill.agents.agent_trace import trace_to
         sink = (
             self.logs_dir / "agents" / "task_agents" / f"{traj_id}.log"
@@ -661,7 +661,7 @@ class TaskAgent:
             query_map=query_map,
         )
 
-    # ── 白名单（供潜在外部读工具复用）────────────────────────────
+    # ── Whitelist (для возможного переиспользования внешними read-инструментами) ────
 
     def _within_whitelist(self, p: Path) -> bool:
         """路径白名单：只允许 traj_root 子树 + skill_dir 子树。"""

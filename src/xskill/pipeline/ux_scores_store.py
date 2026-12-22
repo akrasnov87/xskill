@@ -19,7 +19,7 @@ logger = logging.getLogger("xskill.pipeline.ux_scores_store")
 UX_SCORES_FILENAME = ".ux_scores.jsonl"
 META_LAST_SYNC = "last_sync_at"
 META_FILE_MTIME_PREFIX = "mtime:"  # + relative skill name
-# SQLite 默认变量上限约 999（旧版）；side/sha/cutoff 各占位后留余量
+# Лимит bound-переменных в SQLite по умолчанию ~999 (старые версии); side/sha/cutoff занимают слоты — оставляем запас
 _IN_BATCH_SIZE = 500
 
 

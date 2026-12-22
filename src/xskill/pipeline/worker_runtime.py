@@ -17,10 +17,10 @@ from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable
 
-# 排队任务预览上限：状态文件每 5s 落盘一次，队列只需够看，不许无限增长。
+# Лимит предпросмотра задач в очереди: файл состояния пишется на диск раз в 5 с, очередь нужна лишь чтобы посмотреть — бесконечный рост не разрешён.
 _QUEUED_PREVIEW_LIMIT = 50
-# ThreadPoolExecutor 造好后不能缩线程。用一个够用的上限按需起线程，
-# 对外席位数由下面的 Condition 卡住；管理员把席位调到超过此值时再加执行器。
+# У ThreadPoolExecutor после создания нельзя уменьшить число потоков. Берём достаточный потолок и поднимаем потоки по потребности,
+# внешнее число слотов ограничено нижележащим Condition; когда администратор ставит слоты выше этого значения — добавляем ещё executor.
 _BOUNDED_EXECUTOR_THREAD_CEILING = 64
 
 
@@ -67,7 +67,7 @@ class BoundedExecutor:
         self._completed = 0
         self._failed = 0
         self._seats: list[dict | None] = [None] * workers
-        # (token, task) FIFO 预览；token 用于取消/起跑时精确移除。
+        # FIFO-предпросмотр (token, task); token нужен, чтобы точно удалять при отмене/старте.
         self._queued_tasks: deque[tuple[int, dict]] = deque()
         self._task_token = 0
         self._seat_order: deque[int] = deque()
@@ -377,9 +377,9 @@ class ClusterWriteQueue:
                 with self._lock:
                     self._running -= 1
 
-        # 计数与 submit 必须在同一把锁内：否则调用线程在「计数+1」之后、
-        # 「submit」之前被调度踢下 CPU，后到的调用会先 submit，单 worker
-        # 执行器便不再按调用进入顺序执行（CI 慢机上实测顺序翻转）。
+        # Счёт и submit должны идти под одним замком: иначе вызывающий поток после «счёт+1» но до
+        # «submit» может быть вытеснен планировщиком с CPU, и позже пришедший вызов сделает submit первым, и single-worker
+        # executor перестанет выполнять задачи в порядке поступления вызовов (на медленной CI-машине порядок реально переворачивался).
         with self._lock:
             self._queued += 1
             future = self._executor.submit(run)

@@ -349,8 +349,8 @@ def read_install_metadata(dest: Path) -> dict | None:
 
 
 _GIT_COMMIT_SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
-# git tree 入口的 mode 高位（与 POSIX S_IFMT 同形）；勿只靠平台 S_IS*，
-# 个别环境下对原始 git mode 的宏判断会漏掉普通文件。
+# Старшие биты mode в записи дерева git (та же форма, что POSIX S_IFMT); не полагайтесь только на платформенные S_IS*,
+# в отдельных окружениях макросы для сырого git mode пропускают обычные файлы.
 _GIT_MODE_MASK = 0o160000
 _GIT_MODE_FILE = 0o100000
 _GIT_MODE_DIR = 0o040000
@@ -550,7 +550,7 @@ def _validated_head_sha(repo: Repo, skill_path: Path) -> str | None:
             refs = repo.refs.as_dict()
         except Exception:  # pylint: disable=broad-exception-caught
             _raise_git_head_error(skill_path, "GIT_REFS_DAMAGED")
-        # 正常空仓必须具有合法的 unborn symref，且没有任何已解析 ref。
+        # Нормальный пустой репозиторий обязан иметь корректный unborn symref и ни одного разрешённого ref.
         if not refs:
             return None
         _raise_git_head_error(skill_path, "GIT_HEAD_MISSING")
@@ -593,8 +593,8 @@ def read_skill_head_sha(skill_path: Path) -> str | None:
     except NotGitRepository:
         _raise_git_head_error(skill_path, "GIT_REPOSITORY_DAMAGED")
     except Exception:  # pylint: disable=broad-exception-caught
-        # Repo 是文件系统/对象库边界。第三方库可能按损坏形态抛出不同异常，
-        # 统一转成不携带底层文本和绝对路径的安全错误。
+        # Repo — граница файловой системы/объектного хранилища. Сторонние библиотеки могут бросать разные исключения о повреждённом состоянии,
+        # приводим их к безопасной ошибке, не несущей нижележащий текст и абсолютные пути.
         _raise_git_head_error(skill_path, "GIT_REPOSITORY_IO_ERROR")
 
     head_sha: str | None = None
@@ -780,9 +780,9 @@ def _safe_copy_file_fingerprints(
                     )
                 ):
                     continue
-                # Windows 的 DirEntry.stat() 可能直接使用 WIN32_FIND_DATA
-                # 缓存，其 st_dev/st_ino 为 0；后续 os.fstat() 则返回真实
-                # 文件身份，导致安全校验把正常文件误判成竞态替换。
+                # В Windows DirEntry.stat() может напрямую использовать кэш WIN32_FIND_DATA,
+                # где st_dev/st_ino равны 0; последующий os.fstat() возвращает реальные
+                # идентичность файла, и безопасная проверка ошибочно принимает нормальный файл за состязательную подмену.
                 entry_stat = Path(entry.path).lstat()
                 if _stat_is_reparse_point(entry_stat):
                     raise OSError("copy baseline contains reparse point")
@@ -1347,8 +1347,8 @@ def ensure_link_install_metadata(dest: Path, source: Path) -> None:
     except InstallationMetadataError as metadata_error:
         if metadata_error.error_type != "INSTALL_METADATA_DAMAGED":
             raise
-        # 上一次 write_text 可能留下半截 JSON；正确 link 指向 source 足以证明
-        # 本次重试可安全重建 sidecar。
+        # Прошлая write_text могла оставить обрезанный JSON; корректный link, указывающий на source, достаточен, чтобы
+        # доказать: при этом повторе sidecar можно безопасно пересобрать.
         metadata = None
     metadata_is_current = (
         metadata is not None

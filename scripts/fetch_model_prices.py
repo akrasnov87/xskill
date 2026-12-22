@@ -31,7 +31,7 @@ def main() -> int:
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=0), encoding="utf-8")
-    n = len(payload) - 1  # 减去 _meta
+    n = len(payload) - 1  # вычитаем _meta
     print(f"OK: wrote {OUT}  ({n} models)")
     return 0
 

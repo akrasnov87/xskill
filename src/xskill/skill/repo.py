@@ -77,7 +77,7 @@ class SkillRepo:
     def __len__(self) -> int:
         return sum(1 for _ in self)
 
-    # ─── 索引 ──────────────────────────────────────────────────
+    # ─── Индекс ────────────────────────────────────────────────
     def rebuild_index(
         self,
         *,
@@ -99,7 +99,7 @@ class SkillRepo:
             atom_store_roots=atom_store_roots, scope=scope,
         )
 
-    # ─── 清空（rebuild --force 用）──────────────────────────────
+    # ─── Очистка (для rebuild --force) ──────────────────────────
     def wipe_all_skills(self, *, db_path: Path | None = None) -> tuple[int, list[str]]:
         """删除仓里蒸馏所得 skill 子目录（含各自 ``.git`` 子仓）。
 
@@ -123,8 +123,8 @@ class SkillRepo:
                 continue
             if sub.name == "references":
                 continue
-            # 一个 skill 目录的判据：有 SKILL.md 或 .git 子仓（baby 态可能
-            # 只有 .git 还没写 SKILL.md）。
+            # Признак каталога навыка: есть SKILL.md или под-репозиторий .git (в состоянии baby
+            # может быть только .git, а SKILL.md ещё не записан).
             if not ((sub / "SKILL.md").is_file() or (sub / ".git").is_dir()):
                 continue
             if skill_kept_on_rebuild(sub):
@@ -133,7 +133,7 @@ class SkillRepo:
             _remove_tree(sub)
             removed.append(sub.name)
             n += 1
-        # 索引已失效，删掉避免指向不存在的 skill
+        # Индекс устарел — удаляем, чтобы он не указывал на несуществующий навык
         idx = self.root / ".skill_index.pkl"
         if idx.is_file():
             idx.unlink()
@@ -152,7 +152,7 @@ class SkillRepo:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 集合级 git 操作（原 skill_manager.py 集合部分）
+# Git-операции уровня набора навыков (бывшая коллекционная часть skill_manager.py)
 # ═══════════════════════════════════════════════════════════════════
 
 
@@ -225,8 +225,8 @@ def rebuild_skill_index(
         if not frontmatter:
             continue
         description = (frontmatter.get("description") or "").strip()
-        # 空 description（含宽松 frontmatter 恢复失败后的空串）发给 embedding
-        # 端点会 400 并拖死整轮 reindex（#200）。跳过并告警，局部降级。
+        # Пустой description (включая пустую строку после неудачного мягкого восстановления
+        # frontmatter) даст 400 на embedding-эндпоинте и положит весь раунд reindex (#200). Пропускаем и предупреждаем — локальная деградация.
         if not description:
             logger.warning(
                 "rebuild_skill_index: skip skill %s with empty description",
@@ -242,7 +242,7 @@ def rebuild_skill_index(
     skill_names, descriptions = zip(*entries)
     descriptions = list(descriptions)
 
-    # 主特征：description-only 向量（EmbedStore 按内容哈希复用，只算变化项）
+    # Основной признак: вектор только из description (EmbedStore переиспользует по хэшу содержимого, считает лишь изменённые)
     from xskill.utils.embed_store import EmbedStore
     embed_store = EmbedStore(skill_root / ".skill_embed_cache.pkl", embed_client)
     embeddings = embed_store.encode_cached(descriptions)
@@ -251,14 +251,14 @@ def rebuild_skill_index(
     norms[norms == 0] = 1
     embeddings = embeddings / norms
 
-    # 辅助属性 atom_feat：仅 scope=full；search 路径明确跳过 atom 扫描
+    # Вспомогательный признак atom_feat: только scope=full; путь search явно пропускает скан атомов
     dim = embeddings.shape[1]
     atom_feats = numpy.zeros((len(skill_names), dim), dtype=float)
     atom_present = [False] * len(skill_names)
 
     if scope == "full" and atom_store_roots:
-        # 一次扫完全部 atom，按 skill 聚最近 N 条，再对去重 summary 组批 embed
-        # ——避免旧实现「每 skill 重复全表扫」的 O(skills×atoms)。
+        # Одним проходом сканируем все атомы, по навыку собираем последние N, затем батчем embed
+        # по уникальным summary — без O(skills×atoms) «полного скана таблицы на каждый навык».
         from xskill.pipeline.atom import AtomTaskStore
 
         skill_name_set = set(skill_names)
@@ -321,7 +321,7 @@ def rebuild_skill_index(
             "atom_feats left absent"
         )
 
-    # 本轮已覆盖全部 description（+ full 时的 summary），压掉陈旧向量。
+    # Этот раунд покрыл все description (+ summary при scope=full) — сбрасываем устаревшие векторы.
     embed_store.flush_pruned()
 
     index_data = {

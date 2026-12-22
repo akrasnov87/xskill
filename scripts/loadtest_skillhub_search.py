@@ -27,8 +27,8 @@ import loadtest_300_control_plane as control_plane_harness
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ORIGINAL_USER_BASE = site.USER_BASE
 
-# 同一中文词先做冷并发 single-flight 探测；随后 8 个 ASCII 词测 max_embed
-# 峰值，再用全部 20 个中英文词做四波重复负载。
+# по одному и тому же китайскому слову сначала холодный конкурентный single-flight зонд; затем 8 ASCII-слов
+# замеряют пик max_embed, после чего все 20 китайских и английских слов дают четыре волны повторной нагрузки.
 PEAK_QUERY_TERMS = (
     "python", "docker", "kubernetes", "postgres",
     "redis", "terraform", "prometheus", "grafana",
@@ -288,8 +288,8 @@ async def warmup_sync_and_wait_idle(client, headers_list: list[dict[str, str]]) 
     profile_ended_at_before = control_plane_harness._profile_round_ended_at(
         profile_status_before
     )
-    # 首次 build_manifest 会填 SkillRecommendEngine 的 skillhub 索引缓存。若直接
-    # 让所有 client 同时走这条冷路径，测到的是初始化竞争而非稳态 sync 工况。
+    # первый build_manifest наполняет кэш индекса skillhub в SkillRecommendEngine. Если сразу
+    # пустить все client по этому холодному пути, замерим гонку инициализации, а не установившийся режим sync.
     first = await control_plane_harness._sync_one(client, headers_list[0], 0)
     if first["status"] != 200:
         raise RuntimeError(f"manifest warmup sync failed: {first}")
@@ -357,7 +357,7 @@ async def _run_scenario_a_round(
         state.embed_max_active = 0
     window_embed_start = state.snapshot()["embedding"]["request_count"]
 
-    # 冷 single-flight 与 max_embed 峰值是配置诊断，不计入场景 A 的缓存热 SLA。
+    # холодный single-flight и пик max_embed — диагностика конфигурации, в SLA «тёплого кэша» сценария A не входят.
     duplicate_query = HOT_QUERY_TERMS[0]
     duplicate_embed_start = state.snapshot()["embedding"]["request_count"]
     duplicate_results = await run_search_wave(
@@ -366,22 +366,22 @@ async def _run_scenario_a_round(
     duplicate_cold_embed_calls = (
         state.snapshot()["embedding"]["request_count"] - duplicate_embed_start
     )
-    # duplicate burst 已完全收敛，清零峰值后再独立验证 max_embed=1/4。
+    # duplicate burst полностью сошёлся; обнулиив пик, независимо проверим max_embed=1/4.
     with state.lock:
         state.embed_max_active = 0
     burst_results = await run_search_wave(client, headers_list[0], list(PEAK_QUERY_TERMS))
     observed_peak_embed = state.snapshot()["embedding"]["max_active"]
 
-    # 场景 A 的 SLA 是缓存热负载。峰值探测在 max_embed=1/4 时会让部分并发查询
-    # 立即走 BM25，因此这里逐个预热全部查询词，确保计时波次不再夹带 200ms embed。
+    # SLA сценария A — нагрузка при тёплом кэше. Пиковый зонд при max_embed=1/4 заставляет часть
+    # параллельных запросов сразу уйти в BM25, поэтому здесь заранее прогреваем все запросы, чтобы в замеряемой волне не было 200ms embed.
     warm_results: list[dict[str, Any]] = []
     for query_term in ALL_QUERY_TERMS:
         warm_result = await search_once(client, headers_list[0], query_term)
         warm_results.append(warm_result)
         if warm_result["status"] != 200:
             raise RuntimeError(f"steady search cache warmup failed: {warm_result}")
-    # 预热本身可能耗时接近扫描快照的 5s TTL。先明确跨过 TTL，再在计时窗外
-    # 完成一次刷新，确保随后测量的确是新鲜且缓存热的稳态负载。
+    # сам прогрев может длиться почти как TTL снапшота сканирования — 5s. Сначала явно переходим через TTL,
+    # затем вне замеряемого окна выполняем одно обновление, чтобы последующий замер был гарантированно свежей нагрузкой на тёплом кэше.
     await asyncio.sleep(SNAPSHOT_REFRESH_WAIT_S)
     snapshot_refresh = await search_once(client, headers_list[0], WARM_QUERY_TERM)
     if snapshot_refresh["status"] != 200:
@@ -495,7 +495,7 @@ async def run_all_scenarios(
             )
         return client
 
-    # 场景 A：两轮 max_embed（1 再 4），观测峰值并发都要贴合配置
+    # сценарий A: два прогона max_embed (сначала 1, потом 4); наблюдаемый пик конкурентности должен соответствовать конфигу
     for round_max_embed in (args.max_embed_low, args.max_embed_high):
         state.embed_release.set()
         state.embed_delay = args.embed_delay_s
@@ -519,7 +519,7 @@ async def run_all_scenarios(
         result["scenarios"][f"scenario_a_max_embed_{round_max_embed}"] = round_result
         checkpoint()
 
-    # 场景 B：embed 宕机（死端口拒连）→ 全 BM25 降级
+    # сценарий B: embed лежит (мёртвый порт, отказ в соединении) → полный откат на BM25
     state.embed_release.set()
     server = launch_server(
         run_dir, prepared, label="b-embed-down", port=control_plane_harness._free_port(),
@@ -530,14 +530,14 @@ async def run_all_scenarios(
     try:
         headers_list = _client_headers(prepared)
         threads_before_warmup = control_plane_harness._process_threads(server["process"].pid)
-        # 先串行填共享 manifest 缓存，避免后面的线程探测混入首次建索引。
+        # сначала последовательно наполняем общий кэш manifest, чтобы последующий потоковый зонд не смешал с собой первую постройку индекса.
         manifest_warmup = await control_plane_harness._probe(
             client, "GET", "/api/v1/dashboard/my/manifest", timeout=10,
         )
         if manifest_warmup["status"] != 200:
             raise RuntimeError(f"scenario B manifest warmup failed: {manifest_warmup}")
-        # 用比正式波更宽的拒连请求把 anyio worker 和固定大小 query executor
-        # 烧热；后续以这个稳态为基线，线程数增加一条就拦截。
+        # потоком отказов в соединении шире основной волны прогреваем anyio worker и query executor
+        # фиксированного размера; это установившееся состояние — база: +1 поток уже перехватывается.
         warmup_width = max(args.concurrency * 2, args.concurrency + 16)
         warmup_queries = [
             ALL_QUERY_TERMS[position % len(ALL_QUERY_TERMS)]
@@ -552,8 +552,8 @@ async def run_all_scenarios(
             warmup_thread_counts.append(
                 control_plane_harness._process_threads(server["process"].pid)
             )
-        # watcher 和控制面固定 worker 都可能延迟启动；跨过四个 0.5s poll
-        # 周期后再取稳态基线，避免把正常初始化误报成持续增长。
+        # watcher и фиксированные worker'ы контрольной панели могут стартовать с задержкой; переходим
+        # через четыре poll-цикла по 0.5s и только потом берём установившуюся базу — иначе нормальную инициализацию примут за рост.
         await asyncio.sleep(2.1)
         steady_queries = [
             ALL_QUERY_TERMS[position % len(ALL_QUERY_TERMS)]
@@ -608,7 +608,7 @@ async def run_all_scenarios(
     }
     checkpoint()
 
-    # 场景 C：冷启动，首查冷扫描 <3s，次查命中 <200ms
+    # сценарий C: холодный старт — первый холодный запрос <3s, следующий с попаданием в кэш <200ms
     state.embed_release.set()
     state.embed_delay = args.embed_delay_s
     server = launch_server(
@@ -630,7 +630,7 @@ async def run_all_scenarios(
     }
     checkpoint()
 
-    # 面板工况门：真数据 + 并发 /sync + 面板重端点轮询，全程 health 采事件循环滞后
+    # ворота дееспособности дашборда: реальные данные + конкурентный /sync + опрос тяжёлых эндпоинтов панели; health всё время снимает отставание event loop
     state.embed_release.set()
     state.embed_delay = args.embed_delay_s
     server = launch_server(
@@ -727,10 +727,10 @@ def validate_result(result: dict[str, Any], args: argparse.Namespace) -> list[st
             failures.append(f"{name}: search failures={search['failure_count']}")
         p95 = search["latency"]["p95_s"]
         p99 = search["latency"]["p99_s"]
-        # 门槛对共享 runner 的 CPU 饥饿敏感：同一代码在空闲/拥挤机器上
-        # cache-hot search p95 实测 0.13s ~ 0.57s（v0.6.29a2 发布门禁曾因此
-        # 抽签失败，本地四轮对照证实非代码回归）。同 scenario_b 的思路，
-        # 把绝对门槛放宽到只拦「离谱回归」，调度抖动交给重跑吸收。
+        # порог чувствителен к голоду CPU у общего runner: один и тот же код на свободной/загруженной машине
+        # даёт cache-hot search p95 от 0.13s до 0.57s (publish-gate v0.6.29a2 однажды провалился из-за этого;
+        # четыре локальных контрольных прогона доказали, что это не регрессия кода). Как и в scenario_b,
+        # поэтому ослабляем абсолютный порог до отлова только «возмутительных регрессий», а дрожание планировщика гасим перезапуском.
         if p95 is None or float(p95) >= 1.0:
             failures.append(f"{name}: search p95={p95}")
         if p99 is None or float(p99) >= 2.0:
@@ -793,9 +793,9 @@ def validate_result(result: dict[str, Any], args: argparse.Namespace) -> list[st
         if search["failure_count"] != 0:
             failures.append(f"scenario_b: search failures={search['failure_count']}")
         p95 = search["latency"]["p95_s"]
-        # 这里是 50 并发、embed 完全不可用时的端到端 HTTP 尾延迟；缓存
-        # 命中的串行诊断仍由 scenario C 的 200ms 门槛约束。降级并发门槛
-        # 留 300ms，避免把事件循环与网络调度抖动误判成 BM25 计算回归。
+        # здесь — сквозная HTTP хвостовая задержка при 50 параллельных запросах при полностью недоступном embed;
+        # последовательная диагностика по кэшу ограничена порогом 200ms из scenario C. Конкурентному порогу
+        # деградации оставлено 300ms — чтобы дрожание event loop и сети не приняли за регрессию BM25.
         if p95 is None or float(p95) >= 0.3:
             failures.append(f"scenario_b: BM25 p95={p95}")
         thread_growth = int(scenario_b["peak_threads"]) - int(scenario_b["baseline_threads"])

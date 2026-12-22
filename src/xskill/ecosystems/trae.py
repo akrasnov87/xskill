@@ -40,7 +40,7 @@ from xskill.ecosystems._shared import (
 
 logger = logging.getLogger("xskill.ecosystems")
 
-# state.vscdb 里可能出现的 chat blob 键（按优先级）
+# Ключи chat blob, которые могут встречаться в state.vscdb (по приоритету)
 _TRAE_CHAT_KEYS: tuple[str, ...] = (
     "memento/icube-ai-agent-storage",
     "chat.ChatSessionStore.index",
@@ -49,7 +49,7 @@ _TRAE_CHAT_KEYS: tuple[str, ...] = (
     "memento/icube-ai-ng-chat-storage-7467774676505887760",
 )
 
-# Trae Agent CLI 默认轨迹目录（相对 HOME）
+# Каталог траекторий Trae Agent CLI по умолчанию (относительно HOME)
 _TRAE_AGENT_TRAJ_DIRS: tuple[str, ...] = (
     "trajectories",
     ".trae-cn/trajectories",
@@ -75,7 +75,7 @@ def _trae_skills_roots(home: Path) -> list[Path]:
         if edition_home.is_dir() or skills.is_dir():
             roots.append(skills)
     if not roots:
-        # 未安装过 Trae 时默认国内路径，便于首次 install 落盘
+        # Если Trae ещё не устанавливали — по умолчанию путь для КНР, чтобы первая install сразу ложилась на диск
         roots.append(home / ".trae-cn" / "skills")
     return roots
 
@@ -633,10 +633,10 @@ class TraeIngester:
                     meta = {
                         "workspace_id": ws_dir.name,
                         "workspace_folder": folder,
-                        # 落盘 dedup_key（而非裸 sid），_scan_seen_sessions
-                        # 重启重建 seen 集时才能与下一轮 poll 的 key 对齐，
-                        # 否则每次重启首轮都会重桥同一 session、虚增计数。
-                        # 与 CLI 路径（_bridge_agent_trajectories）保持一致。
+                        # На диск пишется dedup_key (а не голый sid), чтобы _scan_seen_sessions
+                        # при перестроении множества seen после перезапуска совпадал с ключами следующего poll,
+                        # иначе после каждого перезапуска первый раунд заново бриджил бы ту же сессию и завышал счётчики.
+                        # Согласовано с путём CLI (_bridge_agent_trajectories).
                         "session_id": dedup_key,
                         "source_vscdb": str(db_path),
                         "chat_store_key": used_key,

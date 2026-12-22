@@ -46,7 +46,7 @@ UX_SCORES_FILENAME = ".ux_scores.jsonl"
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 配置
+# Конфигурация
 # ═══════════════════════════════════════════════════════════════════
 
 @dataclass
@@ -56,23 +56,23 @@ class CanaryConfig:
     min_samples: int = 5
     max_days_hold: int = 14
     rotate_interval: int = 300
-    # ── 模型分桶灰度（batch3）──
-    # scope_top_n: 只有"使用量 top-N 的用户模型"参与灰度（路由 + 打分）;
-    #              unknown 与 top-N 之外的模型一律走 main，不进 staging、不计分。
-    # total_samples: 每侧（main/staging）判定所需的总样本数（跨所有参与模型）。
+    # ── Canary по корзинам моделей (batch3) ──
+    # scope_top_n: в canary участвуют только «топ-N пользовательских моделей по объёму использования» (маршрутизация + оценивание);
+    #              unknown и модели вне топ-N всегда идут в main, не попадают в staging и не оцениваются.
+    # total_samples: общее число образцов, необходимое для решения на каждой стороне (main/staging) (по всем участвующим моделям).
     scope_top_n: int = 2
     total_samples: int = 20
-    # ── 轨迹堰塞强砍（jam）三条件合取 ────────────────────────────────
-    # staging 存在期间 hold 普通 SkillEdit；仅当同时满足：
+    # ── Принудительный срез затора траекторий (jam): конъюнкция трёх условий ────────────────────────────────
+    # Пока существует staging, обычные SkillEdit поставлены на hold; принудительный срез — только при одновременном выполнении:
     #   1) age(staging) >= min_jam_age_sec
-    #   2) 当前 (main_sha, staging_sha) 上距最近一条 ux 分（没有则从 staging
-    #      创建起算）已超过 jam_plateau_sec
+    #   2) на текущей паре (main_sha, staging_sha) с последнего ux-балла (либо с создания staging, если баллов нет)
+    #      прошло больше jam_plateau_sec
     #   3) candidates Σweightscore >= jam_threshold
-    # 才越过灰度强砍合并。三者缺一不可——避免「候选堆满就砍」抢走 A/B。
-    # jam_threshold 必须 > 正常毕业阈值 (ATOM_PROMOTION_THRESHOLD=10)。
+    # и только тогда разрешён срез-слияние вопреки canary. Все три условия обязательны — чтобы «срезать, как только кандидаты накопились» не отнимал A/B.
+    # jam_threshold обязан быть больше обычного порога выпуска (ATOM_PROMOTION_THRESHOLD=10).
     jam_threshold: int = 50
-    min_jam_age_sec: float = 1800.0      # 30min：最短灰度观察窗
-    jam_plateau_sec: float = 600.0       # 10min：该 sha 对最近一条 ux 分过了多久
+    min_jam_age_sec: float = 1800.0      # 30min: минимальное окно наблюдения canary
+    jam_plateau_sec: float = 600.0       # 10min: сколько прошло с последнего ux-балла для этой пары sha
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "CanaryConfig":
@@ -209,7 +209,7 @@ def evaluate_jam_gates(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Git 分支辅助
+# Вспомогательные средства для веток Git
 # ═══════════════════════════════════════════════════════════════════
 
 def _rev_parse(skill_dir: Path, ref: str) -> str | None:
@@ -223,9 +223,9 @@ def _rev_parse(skill_dir: Path, ref: str) -> str | None:
             candidate = Path(marker.removeprefix("gitdir:").strip())
             git_dir = candidate if candidate.is_absolute() else skill_dir / candidate
 
-    # manifest 扫描只查询本地分支。直接读 loose/packed refs 可避免一个 300
-    # skill 仓的请求波次启动 600 个 git 子进程；reftable 等特殊布局仍走
-    # rev-parse 回退。
+    # Сканирование manifest запрашивает только локальные ветки. Прямое чтение loose/packed refs
+    # позволяет не запускать 600 git-подпроцессов на волну запросов для репозитория из 300
+    # навыков; для специальных раскладок вроде reftable по-прежнему используется откат на rev-parse.
     if git_dir is not None:
         loose = git_dir / "refs" / "heads" / ref
         if loose.is_file():
@@ -243,7 +243,7 @@ def _rev_parse(skill_dir: Path, ref: str) -> str | None:
                 sha, _, name = line.partition(" ")
                 if name == target:
                     return sha
-        # 传统 loose/packed 布局中没有该分支就是确实不存在，无需起子进程。
+        # В классической loose/packed-раскладке отсутствие ветки означает, что её действительно нет; запускать подпроцесс не нужно.
         if (git_dir / "refs").exists() or packed.exists():
             return None
 
@@ -293,7 +293,7 @@ def staging_created_at(skill_dir: Path) -> datetime | None:
         cwd=str(skill_dir),
     )
     if code != 0 or not out.strip():
-        # staging 已无领先 commit（可能已 merge），取 staging HEAD committer date
+        # У staging больше нет опережающих commit (возможно, уже выполнен merge); берём committer date HEAD staging
         code, iso, _ = run_git(
             ["log", "-1", "--format=%cI", STAGING_BRANCH],
             cwd=str(skill_dir),
@@ -331,7 +331,7 @@ def route_main_history_to_staging(
             return False
         new_sha = new_sha.strip()
         if new_sha == initial_main_sha:
-            return False  # 无新 commit
+            return False  # Нет новых commit
 
         code, _, err = run_git(["reset", "--hard", initial_main_sha], cwd=cwd)
         if code != 0:
@@ -392,7 +392,7 @@ def merge_staging_to_main(skill_dir: Path) -> bool:
             cwd=cwd,
         )
         if code != 0:
-            # 非 ff 情况降级为 --no-ff
+            # В случае не-ff понижаем до --no-ff
             code2, _, err2 = run_git(
                 ["merge", "--no-ff", STAGING_BRANCH, "-m", "canary: promote staging to main"],
                 cwd=cwd,
@@ -433,8 +433,8 @@ def discard_staging(skill_dir: Path) -> bool:
     with skill_repo_lock(skill_dir):
         if not has_staging(skill_dir):
             return False
-        # D9：删分支前把被拒 commit 挂到只读 ref，保持对 git log 可达——
-        # 进化图要能画出回滚节点并 diff；否则历史被拒版本永久失联。
+        # D9: перед удалением ветки вешаем отклонённые commit на read-only ref, чтобы они оставались достижимы из git log —
+        # граф эволюции должен уметь рисовать узлы отката и делать diff; иначе исторические отклонённые версии навсегда теряются.
         s_sha = staging_sha(skill_dir)
         if s_sha:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -461,7 +461,7 @@ def discard_staging(skill_dir: Path) -> bool:
         if code != 0:
             logger.error(f"{skill_dir.name}: discard staging failed: {err}")
             return False
-    # 清理物化目录（materialize_staging 留下的 .canary/<name>/）
+    # Очистка материализованных каталогов (.canary/<name>/, оставленные materialize_staging)
     canary_copy = skill_dir.parent / ".canary" / skill_dir.name
     require_auxiliary_write(canary_copy, skill_dir)
     if canary_copy.is_symlink() or (
@@ -480,7 +480,7 @@ def discard_staging(skill_dir: Path) -> bool:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Staging 物化：git 分支 → 文件系统可读副本
+# Материализация staging: ветка git → читаемая копия в файловой системе
 # ═══════════════════════════════════════════════════════════════════
 
 def materialize_staging(skill_dir: Path, canary_root: Path) -> Path | None:
@@ -549,7 +549,7 @@ def _materialize_restricted_staging(skill_dir: Path, canary_root: Path) -> Path:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 流量分流：轨迹粒度锁定
+# Маршрутизация трафика: фиксация на уровне траектории
 # ═══════════════════════════════════════════════════════════════════
 
 def pick_side(traj_id: str, skill_name: str, probability: float) -> str:
@@ -627,16 +627,16 @@ def auto_canary_side(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 有状态分流：CanaryRouter —— 在线偏差最小化 + pick_side hash 随机
+# Состоянная маршрутизация: CanaryRouter — онлайн-минимизация отклонения + псевдослучайность через hash pick_side
 # ═══════════════════════════════════════════════════════════════════
-# pick_side 是无状态哈希：client 很少时（team-CS 常少量 worker）可能全落 main，
-# staging 饿死。CanaryRouter 按 skill 记账，新 client 选「加入后 staging 比例
-# 最接近 probability」的一侧。
+# pick_side — Stateless-хэш: при малом числе клиентов (в team-CS обычно мало worker) все могут попасть в main,
+# и staging голодает. CanaryRouter ведёт учёт по навыку, а новый клиент выбирает сторону, где «доля staging
+# после добавления наиболее близка к probability».
 #
-# 随机手段沿用 pick_side（sha256），不用 random.random()：
-#   - 首个 client（种子）→ pick_side(client_id, skill, p)
-#   - 误差打平（破平）→ pick_side(client_id, skill, 0.5)
-# 高基数路径（traj_id）仍直接用 pick_side。
+# Случайность по-прежнему через pick_side (sha256), без random.random():
+#   - первый клиент (семя) → pick_side(client_id, skill, p)
+#   - устранение ничьей по ошибке (break tie) → pick_side(client_id, skill, 0.5)
+# Высококардинальный путь (traj_id) по-прежнему использует pick_side напрямую.
 
 
 class CanaryRouter:
@@ -710,14 +710,14 @@ class CanaryRouter:
             return "staging"
         total = n_main + n_staging
         if total == 0:
-            # 种子：沿用 pick_side 哈希伪随机（可复现）
+            # Семя: сохраняем псевдослучайность хэша pick_side (воспроизводимо)
             return pick_side(client_id, skill_name, probability)
         ratio_if_staging = (n_staging + 1) / (total + 1)
         ratio_if_main = n_staging / (total + 1)
         err_staging = abs(ratio_if_staging - probability)
         err_main = abs(ratio_if_main - probability)
-        # 数学上对称时（如 p=0.5 且当前 1:1）浮点可能让一侧略小，
-        # 必须用 isclose 走 hash 破平，否则无法保证「破平=pick_side」。
+        # При математической симметрии (например, p=0.5 и текущее соотношение 1:1) float может сделать одну сторону чуть меньше;
+        # нужно через isclose переходить к устранению ничьей по hash, иначе нельзя гарантировать «ничья=pick_side».
         if math.isclose(err_staging, err_main, rel_tol=0.0, abs_tol=1e-12):
             return pick_side(client_id, skill_name, 0.5)
         if err_staging < err_main:
@@ -776,7 +776,7 @@ def resolve_skill_for_traj(
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 用户体验分明细
+# Детализация ux-оценок пользователей
 # ═══════════════════════════════════════════════════════════════════
 
 def _ux_scores_path(skill_dir: Path) -> Path:
@@ -962,7 +962,7 @@ def aggregate_ux_by_version(rows: list[dict]) -> list[dict]:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Controller：事件触发判定
+# Controller: решение по событию
 # ═══════════════════════════════════════════════════════════════════
 
 def eligible_models(model_share: list[dict], top_n: int) -> dict[str, float]:
@@ -1027,8 +1027,8 @@ def plan_decision(skill_dir: Path, config: CanaryConfig | None = None,
     cfg = config or CanaryConfig()
     skill_dir = Path(skill_dir)
 
-    # P2-2.4c:已下线 skill 不再参与灰度判定——不晋升、不翻牌,staging 原样
-    # 冻结(数据保留;恢复在役后按剩余样本继续)。
+    # P2-2.4c: уже выведенные из эксплуатации навыки больше не участвуют в решениях canary — без продвижения, без переворота карточки; staging замораживается как есть
+    # (данные сохраняются; после возврата в строй продолжаем по оставшимся образцам).
     from xskill.pipeline.registry import retired_skills
     if skill_dir.name in retired_skills():
         return {"action": "retired"}
@@ -1048,7 +1048,7 @@ def plan_decision(skill_dir: Path, config: CanaryConfig | None = None,
 
     scoped = weights is not None
     need = cfg.total_samples if scoped else cfg.min_samples
-    # 单桶用通配权重 {"*": 1.0}，并把样本的 user_model 临时视作 "*"。
+    # Когда бакет один — используется универсальный вес {"*": 1.0}, а user_model образца временно считается "*".
     eff_weights = weights if scoped else {"*": 1.0}
 
     n_collect = max(need * (len(eff_weights) or 1), need)
@@ -1174,7 +1174,7 @@ def _record_decision(skill_dir, action: str, main_avg: float, staging_avg: float
 
 
 # ═══════════════════════════════════════════════════════════════════
-# 子仓库 .gitignore 模板
+# Шаблон .gitignore для подрепозитория
 # ═══════════════════════════════════════════════════════════════════
 
 GITIGNORE_TEMPLATE = """# canary runtime data — NOT versioned
@@ -1191,7 +1191,7 @@ def ensure_gitignore(skill_dir: Path) -> None:
         current = p.read_text(encoding="utf-8")
         if ".ux_scores.jsonl" in current:
             return
-        # 追加缺失条目
+        # Добавить отсутствующие записи
         added = []
         if ".ux_scores.jsonl" not in current:
             added.append(".ux_scores.jsonl")
@@ -1204,20 +1204,20 @@ def ensure_gitignore(skill_dir: Path) -> None:
 
 
 # =============================================================================
-# AtomCanary —— 灰度分数落盘以 atom_id 为主键
+# AtomCanary — сохранение canary-оценок на диск с первичным ключом atom_id
 # =============================================================================
-# 底层复用本模块的 git 分支管理 + 判定逻辑（grain-agnostic）；AtomCanary 只换
-# ``.ux_scores.jsonl`` 文件的主键字段：从 ``traj_id`` 改成 ``atom_id``。
+# Нижний уровень переиспользует управление git-ветками и логику решений этого модуля (grain-agnostic); AtomCanary меняет только
+# поле первичного ключа в файле ``.ux_scores.jsonl``: с ``traj_id`` на ``atom_id``.
 #
-# 为什么换主键
+# Почему сменён первичный ключ
 # ------------
-# 旧 traj-level 打分一条 traj 一条分；同一条 traj 内多个 atom 的体验差异被均化。
-# atom-level 后每条 atom 独立打分，能更准确反映"用户在哪个意图段对 skill 的体验"。
-# ``(atom_id, skill_name, side)`` 三元组保证幂等（同一 atom 在同侧 skill 上只
-# 打分一次）。
+# Старое оценивание на уровне traj давало один балл на траекторию; разница в опыте между несколькими атомами внутри одной traj усреднялась.
+# На уровне atom каждый атом оценивается независимо, что точнее отражает «на каком сегменте интента пользователь получил опыт работы с навыком».
+# Тройка ``(atom_id, skill_name, side)`` гарантирует идемпотентность (один атом на навыке той же стороны
+# оценивается лишь однажды).
 #
-# 判定 / 翻牌仍走 ``check_and_decide``：它只依赖 ``side`` + ``commit_sha``
-# + ``score`` + ``scored_at``，不关心主键字段叫什么。
+# Решения / переворот карточки по-прежнему идут через ``check_and_decide``: она зависит только от ``side`` + ``commit_sha``
+# + ``score`` + ``scored_at`` и не заботится о том, как называется поле первичного ключа.
 
 
 @dataclass
@@ -1278,24 +1278,24 @@ class AtomCanary:
 
 
 # =============================================================================
-# SessionAssignments —— CC session → (side, sha, used_skill) 持久化映射
+# SessionAssignments — персистентное отображение CC session → (side, sha, used_skill)
 # =============================================================================
-# 设计动机（呼应"灰度链路 session 内一致性"的需求）：
+# Мотивация дизайна (перекликается с потребностью «согласованности внутри session в canary-цепочке»):
 #
-# daemon 翻牌子是事件驱动的——每见到一个真正"用了"灰度 skill 的 CC session，
-# 立刻翻一次让下个 session 拿对面 side。但如果有人事后问"session A 用的是哪
-# side？"，单看 install_history 反推得出"session 启动那一刻盘上装的内容"——这
-# 没问题。问题是**同一 session 内**的一致性如果要"问得到"（比如同一 session
-# 触发多个内部子查询），就需要一个权威的 sid→side 表。
+# Переворот карточки daemon'ом событийно: как только замечена CC session, которая действительно
+# «использовала» canary-навык, сразу переворачиваем, чтобы следующая session получила противоположную сторону. Но если кто-то потом спросит «какую
+# сторону использовала session A?», аналитика только по install_history даёт «что было установлено на диске в момент старта session» — это
+# в порядке. Вопрос в том, чтобы согласованность **внутри одной session** тоже можно было «спросить» (например, когда одна session
+# порождает несколько внутренних подзапросов) — нужна авторитетная таблица sid→side.
 #
-# 这个类维护那张表。append-only jsonl，每行一条 assignment：
+# Этот класс и хранит ту таблицу. append-only jsonl, каждая строка — одна assignment:
 #
 #   {"sid": "abc-uuid", "side": "main", "sha": "abc1234",
 #    "used_skill": true, "t": 1700000000.123}
 #
-# ``used_skill`` 标识"这条 session 是否真触发了 Skill tool 调用我们关心的灰度
-# skill"。仅 used_skill=true 的 session 进 ux 评分链路、消耗灰度配额、触发翻牌。
-# 其他 session 桥过来但**透明跳过**，不影响 A/B。
+# ``used_skill`` отмечает, действительно ли эта session вызывала Skill tool с интересующим нас canary-
+# навыком». Только сессии с used_skill=true попадают в цепочку ux-оценивания, расходуют canary-квоту и вызывают переворот.
+# Остальные сессии приходят через мост, но **прозрачно пропускаются** и не влияют на A/B.
 
 
 class SessionAssignments:
@@ -1347,7 +1347,7 @@ class SessionAssignments:
 
     def _consume_payload(self, payload: bytes) -> None:
         for record in self._parse_payload(payload):
-            # 后写覆盖前写（同一 sid 重复 record 时取最新）
+            # Последняя запись перекрывает предыдущую (при повторной записи того же sid берём свежую)
             self._cache[record["sid"]] = record
 
     def _repair_tail_locked(

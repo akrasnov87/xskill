@@ -76,33 +76,33 @@ class StreamLog:
                         encoding="utf-8")
 
 
-# 每个 namespace 单独一个 file handler；其余 xskill.* 子 logger 不单开文件，
-# 靠 propagate 冒泡进 xskill.log 汇总视图。
+# У каждого namespace свой отдельный file handler; остальные дочерние logger xskill.* отдельный файл не открывают —
+# через propagate всплывают в сводный вид xskill.log.
 #
-# 约定：**只给真会写 INFO 的 logger 单开文件**，否则就是永远空的死文件。
-#   - 关键教训（实测踩坑）：task_agent / task_cluster_agent 这两个 agent 源码里
-#     **一句 logger 都不打**——拆分/聚类的运行日志全在 runner.py 的 xskill.watcher
-#     名下；ux_score / registry 也只在解析失败时打 WARNING，平时无 INFO。给它们
-#     单开文件 = 一堆 0 字节空 .log。故**不给它们单开文件**，让其冒泡进 xskill.log。
-#   - 真会写 INFO 的才单开：流水线(watcher) / server / 灰度(canary) / 生态
-#     (ecosystems) / SkillEdit(只在真出 edit 时写,事件型) / 算法内核(kernel) 。
-#   - 非 xskill 命名空间的第三方（agno / httpx）单独隔离免污染。
+# Правило: **отдельный файл только тем logger-ам, которые реально пишут INFO**, иначе получится вечно пустой мёртвый файл.
+#   - Важный урок (выжжено на практике): в исходниках двух агентов task_agent / task_cluster_agent
+#     **нет ни одного вызова logger** — рабочие логи split/кластеризации все под именем xskill.watcher
+#     из runner.py; ux_score / registry тоже пишут WARNING только при ошибках парсинга, обычно INFO нет. Им
+#     отдельный файл = куча пустых .log по 0 байт. Поэтому **им отдельный файл не даём** — пусть всплывают в xskill.log.
+#   - Отдельный файл только тем, кто реально пишет INFO: конвейер (watcher) / server / канарейка (canary) /
+#     экосистемы (ecosystems) / SkillEdit (пишет только когда реально вышел edit, событийный) / ядро алгоритмов (kernel).
+#   - Сторонние не из namespace xskill (agno / httpx) изолируем отдельно, чтобы не загрязняли.
 _PER_LOGGER_FILES: dict[str, str] = {
-    "xskill":                    "xskill.log",        # 全 xskill.* 合并视图（兜底）
+    "xskill":                    "xskill.log",        # Сводный вид всех xskill.* (страховка)
     "xskill.watcher":            "xskill.watcher.log",
-    "xskill.process":            "xskill.watcher.log",  # 同属流水线，并入 watcher
+    "xskill.process":            "xskill.watcher.log",  # Тоже конвейер — объединяем с watcher
     "xskill.server":             "xskill.server.log",
     "xskill.canary":             "xskill.canary.log",
     "xskill.ecosystems":         "xskill.ecosystems.log",
-    "xskill.skill_edit_agent":   "xskill.skill_edit_agent.log",  # 事件型,出 edit 才写
-    "xskill.kernel":             "xskill.kernel.log",  # OpenEarth 等插件进度 logger
-    "agno":                      "agno.log",          # agno 内部，单独隔离免污染
+    "xskill.skill_edit_agent":   "xskill.skill_edit_agent.log",  # Событийный — пишет только когда вышел edit
+    "xskill.kernel":             "xskill.kernel.log",  # Logger прогресса плагинов вроде OpenEarth
+    "agno":                      "agno.log",          # Внутренности agno — изолируем отдельно, чтобы не загрязняли
     "httpx":                     "httpx.log",
     "httpcore":                  "httpx.log",
     "openai":                    "httpx.log",
 }
 
-# 日常 noisy 但不重要的 logger 默认 WARNING，避免 xskill.log 被淹
+# Ежедневно шумные, но неважные logger-ы — по умолчанию WARNING, чтобы xskill.log не тонул
 _QUIETER_LOGGERS = ("httpx", "httpcore", "openai")
 
 
@@ -133,7 +133,7 @@ def configure_logging(
 
     root_level = logging.DEBUG if debug else logging.INFO
     root = logging.getLogger()
-    # 幂等检测：xskill 自己加的 handler 都打了 _xskill_managed=True 标签
+    # Идемпотентная проверка: все handler-ы, добавленные самим xskill, помечены меткой _xskill_managed=True
     if any(getattr(h, "_xskill_managed", False) for h in root.handlers):
         return
     root.setLevel(root_level)
@@ -142,13 +142,13 @@ def configure_logging(
         "%(asctime)s [%(name)s] %(levelname)s %(message)s",
         datefmt="%H:%M:%S",
     )
-    # stdout 用更紧凑的格式（保留原 cli.py 风格）
+    # Для stdout — более компактный формат (в стиле прежнего cli.py)
     stdout_fmt = logging.Formatter(
         "%(asctime)s [%(name)s] %(message)s",
         datefmt="%H:%M:%S",
     )
 
-    # ── stdout handler：兼顾"运维 tail 看"和"避免被淹" ──
+    # ── stdout handler: и «операторский tail», и «не утонуть» ──
     if stdout:
         sh = logging.StreamHandler()
         sh.setLevel(logging.WARNING if quiet else logging.INFO)
@@ -156,17 +156,17 @@ def configure_logging(
         sh._xskill_managed = True  # type: ignore[attr-defined]
         root.addHandler(sh)
 
-    # ── 每个 namespace 一份独立文件 handler ──
-    # 注意：file handler 直接挂在 named logger 上而非 root，且关掉
-    # propagate=True 默认行为，否则 xskill.watcher 的消息会同时进
-    # xskill.watcher.log + 通过 propagate 进 xskill.log。我们**保留**
-    # propagate（用户要"一份全合并 xskill.log"），所以 xskill.* 下游
-    # 都会冒泡到 root 进 xskill.log；root 上不挂 file，只挂 stdout。
-    # xskill.log 这份汇总文件挂在 logger="xskill" 上，下面所有 xskill.*
-    # 都会经过它。
-    # 多个 logger 可能映射到同一文件（如 xskill.process + xskill.watcher 都进
-    # xskill.watcher.log）——按文件路径去重复用同一个 handler 对象，避免两个
-    # RotatingFileHandler 指同一文件时 rollover 互相打架。
+    # ── По одному независимому file handler на namespace ──
+    # Внимание: file handler вешается прямо на named logger, а не на root, и отключается
+    # поведение propagate=True по умолчанию — иначе сообщения xskill.watcher шли бы сразу
+    # в xskill.watcher.log и через propagate в xskill.log. Мы propagate **сохраняем**
+    # (пользователю нужен «один полностью сводный xskill.log»), поэтому весь xskill.* ниже
+    # всплывает до root и попадает в xskill.log; на root не вешаем file, только stdout.
+    # Сводный файл xskill.log висит на logger="xskill", и все xskill.* ниже
+    # проходят через него.
+    # Несколько logger-ов могут маппиться в один файл (например, xskill.process + xskill.watcher оба идут
+    # в xskill.watcher.log) — дедуплицируем по пути файла и переиспользуем один и тот же объект handler,
+    # иначе два RotatingFileHandler на один файл будут мешать друг другу при rollover.
     _handler_by_path: dict[Path, logging.Handler] = {}
     for name, fname in _PER_LOGGER_FILES.items():
         fpath = logs_dir / fname
@@ -177,8 +177,8 @@ def configure_logging(
                 maxBytes=rotate_max_bytes,
                 backupCount=rotate_backups,
                 encoding="utf-8",
-                delay=True,   # 关键：文件只在**第一次真写入**时才创建——
-                              # 没写过的 logger(死/事件型)就不落盘,从根上杜绝空 .log。
+                delay=True,   # Ключевое: файл создаётся только при **первой реальной записи** —
+                              # logger-ы, в которые не писали (мёртвые/событийные), на диск не попадают — так в корне устраняются пустые .log.
             )
             fh.setLevel(root_level)
             fh.setFormatter(common_fmt)
@@ -187,9 +187,9 @@ def configure_logging(
         logger = logging.getLogger(name)
         logger.addHandler(fh)
         logger.setLevel(root_level)
-        # 不显式关 propagate —— 让 xskill.watcher 等子 logger 同时进
-        # xskill.watcher.log 和（通过冒泡）xskill.log
+        # Propagate намеренно не выключаем — пусть дочерние logger-ы вроде xskill.watcher пишут одновременно
+        # в xskill.watcher.log и (через всплытие) в xskill.log
 
-    # ── 已知"刷屏"的 logger 降级 ──
+    # ── Понижение уровня для logger-ов, известных «заспамом лога» ──
     for name in _QUIETER_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)

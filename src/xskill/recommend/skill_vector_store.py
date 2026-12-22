@@ -18,11 +18,11 @@ from typing import Callable, Iterable, Optional, Protocol, Sequence
 logger = logging.getLogger("xskill.skill_vector_store")
 
 COLLECTION = "skill_vectors"
-DEFAULT_DIM = 8  # fake/tests；生产由首条真实向量决定或配置
+DEFAULT_DIM = 8  # фейк/тесты; в проде определяется первым реальным вектором или конфигом
 
-# 未装 / 打不开 Milvus 时的节流警告（写进 xskill.log）。
-# ``None`` = 从未 warn；勿用 0.0——``time.monotonic()`` 从开机起算，
-# CI / 短寿命机器 uptime < 1h 时会把「首次」误判成仍在节流窗口内。
+# Троттлинг предупреждения, если Milvus не установлен / не открывается (пишется в xskill.log).
+# ``None`` = предупреждений ещё не было; не использовать 0.0 — ``time.monotonic()`` отсчитывается
+# от старта машины, и на CI / машинах с uptime < 1h «первое» ошибочно попало бы в окно троттлинга.
 _MILVUS_WARN_INTERVAL_S = 3600.0
 _milvus_last_warn_mono: Optional[float] = None
 _pymilvus_import_ok: Optional[bool] = None
@@ -97,7 +97,7 @@ class MemorySkillVectorIndex:
         self.dim = dim
         self._capacity = max(int(capacity), 0)
         self._matrix = np.empty((self._capacity, dim), dtype=np.float64)
-        self._size = 0  # 已分配（含空闲槽）的行数上界
+        self._size = 0  # верхняя граница числа выделенных строк (с учётом свободных слотов)
         self._key_to_row: dict[str, int] = {}
         self._meta: dict[str, dict] = {}
         self._free_rows: list[int] = []
@@ -196,8 +196,8 @@ class MemorySkillVectorIndex:
             (self._key_to_row[key] for key in keys),
             dtype=np.int64, count=len(keys),
         )
-        # 一次性切片整块矩阵，不逐行 np.asarray 转换；归一化和打分都是
-        # 向量化操作，不是 Python 循环里一条条算。
+        # Срез всей матрицы сразу, без построчного np.asarray; нормализация и скоринг —
+        # векторизованные операции, а не поэлементный расчёт в цикле Python.
         candidates = self._matrix[rows]
         norms = np.linalg.norm(candidates, axis=1)
         norms[norms == 0] = 1.0
@@ -205,8 +205,8 @@ class MemorySkillVectorIndex:
         qn = float(np.linalg.norm(q)) or 1.0
         scores = (candidates / norms[:, None]) @ (q / qn)
         k = min(top_k, len(keys))
-        # top_k 通常远小于候选数：先用 argpartition 圈出前 k 个（均摊
-        # O(n)），再对这一小撮排序，比对全量做一次 argsort 省时间。
+        # top_k обычно сильно меньше числа кандидатов: argpartition выбирает лучшие k
+        # (амортизированно O(n)), сортируется только этот срез — быстрее argsort по всему массиву.
         top_indices = np.argpartition(-scores, k - 1)[:k] if k > 0 else np.array([], dtype=np.int64)
         top_indices = top_indices[np.argsort(-scores[top_indices])]
         return [(keys[i], float(scores[i])) for i in top_indices]
@@ -240,8 +240,8 @@ class MilvusLiteSkillVectorIndex:
                 return
             if current_dim is None or current_dim == self.dim:
                 return
-            # 向量索引是 skills_catalog 的可重建投影。维度变化时 Milvus 不能原地
-            # 修改 schema，只能删 collection 后由本轮 model_changed 全量重灌。
+            # Векторный индекс — перестраиваемая проекция skills_catalog. При смене размерности
+            # Milvus не меняет schema на месте: можно лишь удалить collection и перелить всё заново.
             logger.info(
                 "Milvus skill vector dimension changed: %s -> %s; rebuilding",
                 current_dim,
@@ -320,7 +320,7 @@ class MilvusLiteSkillVectorIndex:
         }
 
     def list_keys(self) -> set[str]:
-        # query all catalog_key；Lite 小规模可接受
+        # запрос всех catalog_key; для Lite-масштаба приемлемо
         try:
             rows = self._client.query(
                 collection_name=COLLECTION,
@@ -370,8 +370,8 @@ def catalog_row_is_indexable(row: dict) -> bool:
         return False
     if not (row.get("description") or "").strip():
         return False
-    # SkillHub 条目没有 native Git 分支，历史上 distributable 固定为 0，
-    # 但仍是可检索第三方技能；native 则只索引 main/staging 成品。
+    # У записей SkillHub нет нативной Git-ветки, distributable исторически всегда 0,
+    # но это индексируемые сторонние навыки; native индексирует только готовые main/staging.
     return row.get("source") == "skillhub" or bool(row.get("distributable", 1))
 
 
@@ -430,8 +430,8 @@ def reconcile_catalog_to_index(
         r["catalog_key"]: r for r in indexable_catalog_rows(catalog_rows)
     }
     existing_keys = index.list_keys()
-    # 已知这批最终最多写入多少行，提前把索引（若支持，如
-    # MemorySkillVectorIndex）预留够容量，避免逐条 upsert 时反复翻倍扩容。
+    # Заранее известно, сколько строк максимум будет записано: резервируем ёмкость индекса
+    # (если поддерживается, напр. MemorySkillVectorIndex), чтобы не удваивать её при каждом upsert.
     reserve = getattr(index, "reserve", None)
     if callable(reserve):
         reserve(len(existing_keys) + len(wanted))
@@ -447,8 +447,8 @@ def reconcile_catalog_to_index(
         ):
             skipped += 1
             continue
-        # content 未变、仅 source/name 元数据变化时复用旧向量，避免一次无意义的
-        # embedding；模型切换的 force_upsert 仍强制重算。
+        # Если content не менялся, а изменились лишь метаданные source/name — переиспользуем
+        # старый вектор, избегая лишнего embedding; force_upsert при смене модели пересчитает.
         if (
             not force_upsert
             and cur

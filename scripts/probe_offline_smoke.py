@@ -38,11 +38,11 @@ if str(SRC) not in sys.path:
 import numpy as np  # noqa: E402
 
 # ─────────────────────────────────────────────────────────────────
-# 演示 fixtures：目标 skill + 诱饵（诱饵走真 git baby→main，main_sha 非空）
+# демо-фикстуры: целевой навык + приманки (приманки — через настоящий git baby→main, main_sha непустой)
 # ─────────────────────────────────────────────────────────────────
 
 _TARGET = ("log-analyzer",
-           "does stuff with files")          # 故意写烂，留给选优空间
+           "does stuff with files")          # заведомо плохо написано — оставлено место для оптимизации описания
 _DECOYS = [
     ("react-form-builder",
      "Build React components and frontend forms with validation"),
@@ -99,7 +99,7 @@ class HashEmbed:
 
 
 # ─────────────────────────────────────────────────────────────────
-# mock 模型：真 agno Agent，模型层换确定性词袋决策
+# mock-модель: настоящий agno Agent, слой модели заменён на детерминированный мешок слов
 # ─────────────────────────────────────────────────────────────────
 
 _STOP = {"the", "a", "an", "my", "in", "to", "for", "with", "at", "this",
@@ -122,7 +122,7 @@ def _scripted_invoke_factory():
             if getattr(m, "role", "") == "user":
                 query = getattr(m, "content", "") or ""
                 break
-        best_name, best_score = None, 1   # 需要重叠 ≥2 才触发
+        best_name, best_score = None, 1   # нужно пересечение ≥2, чтобы сработало
         qw = _words(query)
         for t in tools or []:
             fn = (t or {}).get("function", {}) if isinstance(t, dict) else {}
@@ -197,8 +197,8 @@ def build_fixtures(skill_root: Path) -> Path:
 # main
 # ─────────────────────────────────────────────────────────────────
 
-# 全脚本墙钟看门狗：要求 <60s 跑完。任何组件意外阻塞（网络/SDK/agno 内部）
-# 都不许吊死冒烟——超时直接打印 FAIL + 强制退出（守护线程，正常跑完零影响）。
+# wall-clock watchdog всего скрипта: требует уложиться в <60s. Ни один компонент не имеет права
+# намертво подвесить прогон при неожиданной блокировке (сеть/SDK/внутренности agno) — по таймауту сразу печатаем FAIL + принудительный выход (поток-наблюдатель, при штатном прогоне нулевое влияние).
 _WATCHDOG_SECONDS = 55.0
 
 
@@ -235,7 +235,7 @@ def main() -> int:
     workdir = args.workdir or Path(tempfile.mkdtemp(prefix="probe_smoke_"))
     workdir.mkdir(parents=True, exist_ok=True)
 
-    # registry 隔离：record_trigger_eval 落 workdir，不污染真 ~/.xskill
+    # изоляция registry: record_trigger_eval пишет в workdir, не заражая настоящий ~/.xskill
     import xskill.pipeline.registry as REG
     REG.get_registry_db_path = lambda: workdir / "registry.db"
 
@@ -247,7 +247,7 @@ def main() -> int:
         target = build_fixtures(skill_root)
     print(f"skill_root = {skill_root}\ntarget     = {target.name}")
 
-    # 故意删掉索引：验证"index 缺失 → 现场从 main 重建"这条必现路径
+    # намеренно удаляем индекс: проверяем обязательный путь «индекс отсутствует → перестроение с main на месте»
     idx = skill_root / ".skill_index.pkl"
     if idx.is_file():
         idx.unlink()
@@ -263,7 +263,7 @@ def main() -> int:
         skill_root=skill_root,
     )
 
-    # ── 逐 case 触发结果 ───────────────────────────────────────
+    # ── результаты срабатывания по каждому кейсу ───────────────────────────
     exp_dir = Path(out["exp_dir"])
     print("\n══ 逐 case 触发结果（per-case 落盘 → 原样回放）══")
     for f in sorted(exp_dir.glob("*/*.json")):
@@ -289,7 +289,7 @@ def main() -> int:
     for r in rows:
         print(f"  {r}")
 
-    # 冒烟判定：有竞争 catalog、落库 1 条、逐 case 文件非空
+    # вердикт смоука: есть конкурирующий catalog, 1 запись в БД, файлы по каждому кейсу непустые
     ok = (out["catalog_size"] > 0 and len(rows) == 1
           and any(exp_dir.glob("*/*.json")))
     elapsed = _time.monotonic() - t_start

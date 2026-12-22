@@ -434,7 +434,7 @@ class InstallLedger(_SqliteStore):
             (now, key),
         )
         count = cur.rowcount if cur.rowcount is not None else 0
-        # 清理对应 staging（best-effort，不在事务失败路径）
+        # Чистим соответствующий staging (best-effort, вне пути сбоя транзакции)
         for row in conn.execute(
             "SELECT job_id FROM removal_jobs WHERE dest_key=? AND state='superseded'",
             (key,),
@@ -464,7 +464,7 @@ class InstallLedger(_SqliteStore):
             if row is None:
                 conn.commit()
                 return None
-            # 已有活 job：直接返回，避免重复刷
+            # Уже есть живой job: сразу возвращаемся, чтобы не дублировать прогон
             existing = conn.execute(
                 """
                 SELECT * FROM removal_jobs
@@ -476,7 +476,7 @@ class InstallLedger(_SqliteStore):
             if existing is not None:
                 conn.commit()
                 return dict(existing)
-            # generation 已变但旧 job 不应存在；若有 aborted 忽略
+            # generation уже сменилась, старого job быть не должно; если есть aborted — игнорируем
             job_id = secrets.token_hex(12)
             identity_json = (
                 json.dumps(list(target_identity))
@@ -693,8 +693,8 @@ class InstallLedger(_SqliteStore):
                             entry.unlink(missing_ok=True)
                             stats["files_removed"] += 1
                         else:
-                            # 导入失败必须保留原文件等下轮重试：账本行缺失时
-                            # sidecar 是该 dest 唯一的安装记录，删掉即成孤儿。
+                            # При сбое импорта исходный файл обязательно сохраняем для повтора в следующем раунде: когда строка реестра отсутствует,
+                            # sidecar — единственная запись об установке этого dest; удалим — получится сирота.
                             stats["errors"] += 1
                     elif ".removal-transaction-" in name:
                         if self._import_removal_record(entry, root):
@@ -706,7 +706,7 @@ class InstallLedger(_SqliteStore):
                     elif ".removing-" in name or name.startswith(
                         ".xskill-removing-target-",
                     ):
-                        # 旁路隔离物：直接清掉（用户目录不再保留）
+                        # Побочные изолированные объекты: удаляем начисто (в каталоге пользователя не оставляем)
                         if entry.is_symlink() or entry.is_file():
                             entry.unlink(missing_ok=True)
                         else:
@@ -715,7 +715,7 @@ class InstallLedger(_SqliteStore):
                     elif entry.is_dir() and not entry.is_symlink():
                         marker = entry / _COPY_MARKER
                         if marker.is_file():
-                            # 身份已在 sidecar 导入；只删 marker
+                            # Identity уже импортирован в sidecar; удаляем только marker
                             marker.unlink(missing_ok=True)
                             stats["files_removed"] += 1
                 except OSError:
@@ -744,7 +744,7 @@ class InstallLedger(_SqliteStore):
             or not isinstance(content_identity, str)
         ):
             return False
-        # 已有更新 generation 则不覆盖
+        # Не перезаписываем, если уже есть более новая generation
         existing = self.read_install_row(dest)
         if existing is not None and existing["status"] == "active":
             return False
@@ -783,7 +783,7 @@ class InstallLedger(_SqliteStore):
             return False
         if not isinstance(record, dict):
             return False
-        # 文件名: .xskill-install-meta-<dest>.json.removal-transaction-<id>
+        # Имя файла: .xskill-install-meta-<dest>.json.removal-transaction-<id>
         name = record_path.name
         marker = ".json.removal-transaction-"
         if marker not in name or not name.startswith(_INSTALL_META_PREFIX):
@@ -796,7 +796,7 @@ class InstallLedger(_SqliteStore):
             job_id = secrets.token_hex(12)
         key = dest_key(dest)
         now = time.time()
-        # 旧事务一律标 superseded：盘上多半已换代；活卸装由新状态机重开
+        # Старые транзакции помечаем superseded: на диске, скорее всего, уже следующее поколение; живые удаления заново открывает новая машина состояний
         conn = self._conn()
         try:
             conn.execute(
@@ -907,7 +907,7 @@ def remove_owned_dest(
         except (OSError, KeyError, TypeError):
             return False
 
-    # copy：删除前复核 dest 内容指纹，挡住同路径带外替换后的误删。
+    # copy: перед удалением сверяем отпечаток содержимого dest — защищаем от ошибочного удаления после подмены по тому же пути вне контура.
     if meta.get("mode") == "copy" and not is_link_or_junction(dest):
         expected_fp = meta.get("file_fingerprints")
         expected_baseline = meta.get("baseline_identity")
@@ -942,7 +942,7 @@ def remove_owned_dest(
     if job is None:
         return False
 
-    # 活 job 来自更早一代（重装未 supersede 的极端窗口）：丢弃
+    # Живой job из более раннего поколения (крайнее окно переустановки без supersede): отбрасываем
     if int(job["expected_generation"]) != int(meta.get("generation", -1)):
         lg.finish_removal(job["job_id"], ok=False, error="generation_drift")
         return False

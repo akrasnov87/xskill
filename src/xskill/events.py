@@ -33,11 +33,11 @@ from xskill.pipeline.registry import pooled_connection
 
 logger = logging.getLogger("xskill.events")
 
-# D7 扇出阈值:贡献者在该 skill 的累计 weightscore(atom_adoption 求和,
-# 单 atom 量纲 1-10)达到该值才收通知——过滤 ws=1 的琐碎贡献者。
+# Порог веера D7: контрибьютор получает уведомление, когда накопленный weightscore
+# по этому навыку (сумма atom_adoption, шкала одного атома 1-10) достигает значения — отсев тривиальных контрибьюторов с ws=1.
 CONTRIBUTOR_MIN_WEIGHT = 3
 
-# ux 分数段 → 评价措辞(3.3 口径;score_atom 量纲 1-10)
+# Диапазон ux-балла → формулировка оценки (калибровка из 3.3; шкала score_atom 1-10)
 UX_GOOD_MIN = 7
 UX_BAD_MAX = 4
 
@@ -153,7 +153,7 @@ class EventStore:
     def __init__(self, db_path: Optional[Path] = None):
         self._db_path = db_path
 
-    # ── 写入 ─────────────────────────────────────────────────────
+    # ── Запись ─────────────────────────────────────────────────────
 
     def emit(self, *, kind: str, actor: str = "", skill: str = "",
              traj_id: str = "", payload: Optional[dict] = None,
@@ -172,7 +172,7 @@ class EventStore:
             if cur.rowcount == 0:
                 return None
             event_id = cur.lastrowid
-            for user in dict.fromkeys(targets):  # 去重保序
+            for user in dict.fromkeys(targets):  # Дедупликация с сохранением порядка
                 if user and user != actor:
                     conn.execute(
                         "INSERT OR IGNORE INTO event_targets(event_id,user_key)"
@@ -223,7 +223,7 @@ class EventStore:
             targets=tuple(targets),
         )
 
-    # ── 查询 ─────────────────────────────────────────────────────
+    # ── Запросы ─────────────────────────────────────────────────────
 
     @staticmethod
     def _row_to_event(row) -> dict:

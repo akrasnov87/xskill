@@ -40,7 +40,7 @@ _REGISTRY_DB_LOCKS_GUARD = threading.Lock()
 _REGISTRY_WAL_LOCKS: dict[Path, threading.Lock] = {}
 _REGISTRY_SCHEMA_LOCKS: dict[Path, threading.Lock] = {}
 _REGISTRY_WAL_READY: dict[Path, tuple[int, int]] = {}
-# 线程本地的按 DB 连接槽位（pooled_connection 用）；线程死亡随 GC 释放
+# Thread-local слоты по соединениям DB (для pooled_connection); после гибели потока освобождаются через GC
 _REGISTRY_THREAD_POOL = threading.local()
 _REGISTRY_THREAD_POOL_CAPACITY = 4
 
@@ -77,7 +77,7 @@ class ProcessAction(str, Enum):
     NOT_FIT = "not_fit"
 
 
-# 流水线尚未处理完的状态；不含 error（重试由 max_retries 有界，耗尽即终态）。
+# Статусы, ещё не обработанные пайплайном; без error (повторы ограничены max_retries, исчерпание — терминальное состояние).
 PENDING_TRAJECTORY_STATUSES = (
     TrajectoryStatus.DISCOVERED.value,
     TrajectoryStatus.UPDATED.value,
@@ -87,8 +87,8 @@ PENDING_TRAJECTORY_STATUSES = (
     TrajectoryStatus.CLUSTERING.value,
 )
 
-# 暂停目录在面板上仍保留已有处理结果，只隐藏尚未完成拆分的积压。恢复目录后
-# auto_index=1，所有状态会立即重新纳入展示和统计，无需改写 trajectory 行。
+# Приостановленный каталог на панели сохраняет уже готовые результаты обработки и скрывает лишь незавершённую разбивку накопившегося. После восстановления каталога
+# auto_index=1 все статусы немедленно возвращаются в отображение и статистику, переписывать строки trajectory не нужно.
 DASHBOARD_VISIBLE_WHEN_PAUSED_STATUSES = (
     TrajectoryStatus.SPLIT_DONE.value,
     TrajectoryStatus.INDEXED.value,
@@ -765,10 +765,10 @@ def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
         with _REGISTRY_DB_LOCKS_GUARD:
             wal_ready = _REGISTRY_WAL_READY.get(db_key) == db_identity
         if not wal_ready:
-            # 新 DB 的多个首请求可能同时打开 delete-mode
-            # connection。SQLite 会让这些已打开连接保留旧查询结果，
-            # 所以不能只在锁内重查，还要记录本进程已成功设置。
-            # 记录文件 inode，同路径 DB 被删除重建时会重新初始化。
+            # Несколько первых запросов к новой DB могут одновременно открыть
+            # connection в delete-mode. SQLite оставляет таким уже открытым соединениям старые результаты запросов,
+            # поэтому мало перезапросить под замком — нужно ещё отметить, что этот процесс уже успешно всё настроил.
+            # Фиксируем inode файла: при удалении и пересоздании DB по тому же пути инициализация повторится.
             with wal_lock:
                 db_identity = _registry_db_identity(db_key)
                 with _REGISTRY_DB_LOCKS_GUARD:
@@ -780,13 +780,13 @@ def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
                     with _REGISTRY_DB_LOCKS_GUARD:
                         _REGISTRY_WAL_READY[db_key] = _registry_db_identity(db_key)
         conn.execute("PRAGMA foreign_keys=ON")
-        # schema 内容指纹存 DB 头：指纹一致则跳过建表/迁移（此函数在热路径高频调用）
+        # Отпечаток содержимого schema лежит в голове DB: при совпадении пропускаем создание таблиц/миграции (функция высокочастотно вызывается на горячем пути)
         schema_fingerprint = zlib.crc32(
             (_SCHEMA_SQL + _WATCH_STATUS_INDEX_SQL).encode()
         ) & 0x7FFFFFFF
         if conn.execute("PRAGMA user_version").fetchone()[0] != schema_fingerprint:
-            # WAL 设置完成不代表 schema 已就绪。首次并发连接的
-            # 建表/迁移也必须按 DB 串行，并在锁内重查指纹。
+            # Завершение настройки WAL не означает готовность schema. Создание таблиц/миграции при первом
+            # конкурентном подключении тоже должно идти строго последовательно по DB, с повторной проверкой отпечатка под замком.
             with schema_lock:
                 if conn.execute("PRAGMA user_version").fetchone()[0] != schema_fingerprint:
                     conn.executescript(_SCHEMA_SQL)
@@ -851,7 +851,7 @@ def pooled_connection(db_path: Optional[Path] = None) -> Iterator[sqlite3.Connec
                 logger.debug("evicting pooled connection failed", exc_info=True)
         slots[db_key] = slot
     else:
-        # 手动 LRU：命中的槽位挪到 dict 尾部，淘汰永远从头部取最旧
+        # Ручной LRU: попавший слот переносится в хвост dict, вытеснение всегда берёт самое старое из головы
         slots.pop(db_key)
         slots[db_key] = slot
     slot.busy = True
@@ -942,7 +942,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     # ── trajectories ──
     cur = conn.execute("PRAGMA table_info(trajectories)")
     cols = {row[1] for row in cur.fetchall()}
-    # status 列是否本次才补上——决定要不要跑下方那条历史状态回填(只该一次性)。
+    # Был ли столбец status добавлен прямо сейчас — решает, запускать ли нижележащий backfill исторических статусов (он должен быть одноразовым).
     status_was_missing = "status" not in cols
     discovered_at_was_missing = "discovered_at" not in cols
     migrations = [
@@ -954,23 +954,23 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("error_msg", "TEXT"),
         ("retry_count", "INTEGER DEFAULT 0"),
         ("file_mtime", "REAL DEFAULT 0"),
-        # SQLite 的 ADD COLUMN 不接受 CURRENT_TIMESTAMP 等非恒定默认值。
-        # 旧表先补普通 TEXT 列、下方回填；新写入则显式写 discovered_at。
+        # ADD COLUMN в SQLite не принимает неконстантные дефолты вроде CURRENT_TIMESTAMP.
+        # В старой таблице сначала добавляем обычный TEXT-столбец и бэкфиллим ниже; новые записи явно пишут discovered_at.
         ("discovered_at", "TEXT"),
         ("updated_at", "TEXT"),
         ("process_log", "TEXT"),
-        # v2: AtomTask 流水线状态
+        # v2: статусы пайплайна AtomTask
         ("tasks_extracted", "INTEGER DEFAULT 0"),
         ("last_offset", "INTEGER DEFAULT 0"),
         ("last_atom_id", "TEXT"),
-        # 用户 agent 模型(批2,Issue #43 关联):discover 时从 .json sidecar 写入
+        # Модель user-agent'а (партия 2, связано с Issue #43): при discover пишется из .json sidecar
         ("source_model", "TEXT"),
-        # 用户 coding agent(harness):discover 时从 .json sidecar 的 harness 写入。
-        # team server 据此按真实 coding agent 分组,替代把所有上传一律标 team_client。
+        # Пользовательский coding agent (harness): при discover пишется из harness в .json sidecar.
+        # team server по нему группирует по реальному coding agent вместо тотальной пометки всех загрузок как team_client.
         ("source_harness", "TEXT"),
-        # P2-2.1 归因地基(D5):canonical 身份键=user_name。team_client 桶
-        # discover 时从 watch_dirs.label(=sessions 桶目录名)写入;存量用
-        # scripts/backfill_user_key.py 一次性回填。非 team 目录留空。
+        # Фундамент атрибуции P2-2.1 (D5): канонический ключ идентичности = user_name. Бакет team_client
+        # при discover пишется из watch_dirs.label (= имя каталога бакета sessions); для имеющихся записей —
+        # одноразовый backfill через scripts/backfill_user_key.py. Не-team каталоги остаются пустыми.
         ("user_key", "TEXT DEFAULT ''"),
     ]
     for col, typedef in migrations:
@@ -982,9 +982,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
             " WHERE discovered_at IS NULL"
         )
     # ── watch_dirs ──
-    # ── recommendation_log ──（审计 P0-2：曝光去重根治注水）
-    # 加 sha 列 + (client_id,skill,side,sha) 唯一索引；建索引前一次性清历史重复行
-    # （每次 sync 每 slot 插一条的注水数据），只保留每组最早一条（保住首次曝光时间）。
+    # ── recommendation_log ── (аудит P0-2: дедупликация показов — устранение накрутки в корне)
+    # Добавляем столбец sha + уникальный индекс (client_id,skill,side,sha); перед построением индекса одноразово чистим исторические дубли
+    # (накрученные данные — по одной записи на каждый sync и каждый slot), оставляем самую раннюю в каждой группе (сохраняем время первого показа).
     cur = conn.execute("PRAGMA table_info(recommendation_log)")
     reco_cols = {row[1] for row in cur.fetchall()}
     if "sha" not in reco_cols:
@@ -1003,7 +1003,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
             " recommendation_log(client_id, skill, side, sha)"
         )
 
-    # ── canary_decision ──（D9：裁决可定位到 commit——进化图数据地基）
+    # ── canary_decision ── (D9: вердикт можно привязать к commit — фундамент данных графа эволюции)
     cur = conn.execute("PRAGMA table_info(canary_decision)")
     cd_cols = {row[1] for row in cur.fetchall()}
     for col in ("main_sha", "staging_sha"):
@@ -1017,7 +1017,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE watch_dirs ADD COLUMN ecosystem TEXT DEFAULT 'manual'"
         )
-        # 已有行历史上都是用户手动 register，标 'manual'
+        # Имеющиеся строки исторически — ручной register пользователем, помечаем 'manual'
         conn.execute("UPDATE watch_dirs SET ecosystem='manual' WHERE ecosystem IS NULL")
     if "source_scope_id" not in wd_cols:
         conn.execute("ALTER TABLE watch_dirs ADD COLUMN source_scope_id TEXT")
@@ -1118,7 +1118,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
             " ADD COLUMN generator_json TEXT NOT NULL DEFAULT '{}'"
         )
 
-    # skills_catalog.content_sha：与 Milvus 向量索引对齐的一致性键
+    # skills_catalog.content_sha: ключ согласованности, выравнивающий с векторным индексом Milvus
     cur = conn.execute("PRAGMA table_info(skills_catalog)")
     sc_cols = {row[1] for row in cur.fetchall()}
     if "content_sha" not in sc_cols:
@@ -1126,9 +1126,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "ALTER TABLE skills_catalog ADD COLUMN content_sha TEXT NOT NULL DEFAULT ''"
         )
 
-    # skills_catalog_meta.generation：Cluster 路由表的跨进程失效键。必须先补列，
-    # 后续 catalog 写出口才能在同一事务内 bump；旧库从 0 起步，下一次目录
-    # 语义变化会推进版本。
+    # skills_catalog_meta.generation: кросс-процессный ключ инвалидации таблицы роутинга Cluster. Столбец обязан быть добавлен первым —
+    # только тогда последующие точки записи catalog смогут bump'ать его в той же транзакции; старые базы стартуют с 0, следующее
+    # семантическое изменение каталога продвинет версию.
     cur = conn.execute("PRAGMA table_info(skills_catalog_meta)")
     scm_cols = {row[1] for row in cur.fetchall()}
     if "generation" not in scm_cols:
@@ -1137,7 +1137,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
             " ADD COLUMN generation INTEGER NOT NULL DEFAULT 0"
         )
 
-    # skill_prefs.side：pin 时可钉灰度侧（空=自动分流）
+    # skill_prefs.side: при pin можно закрепить canary-сторону (пусто = автоматическое распределение)
     cur = conn.execute("PRAGMA table_info(skill_prefs)")
     pref_cols = {row[1] for row in cur.fetchall()}
     if "side" not in pref_cols:
@@ -1145,12 +1145,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "ALTER TABLE skill_prefs ADD COLUMN side TEXT NOT NULL DEFAULT ''"
         )
 
-    # catalog_vector_sync_meta.sweep_seeded_fingerprint：全量对账「已播种但
-    # 还没追平」的目标指纹（issue #328 review）。只在这里非空时代表某个
-    # bootstrap/model_changed/periodic/ephemeral 触发的全量播种正在进行中；
-    # 不能只看 catalog_vector_dirty 是否为空来判断——那张表也会因为普通的
-    # catalog 编辑产生脏项，和「已经播种过」是两回事，混用会导致播种被
-    # 有机脏项误判为「已经播种」而永久跳过，见 review 复现。
+    # catalog_vector_sync_meta.sweep_seeded_fingerprint: отпечаток цели полной сверки «засеяно, но
+    # ещё не догнано» (review issue #328). Непустым он бывает только здесь и означает, что идёт
+    # полная засевка, триггернутая bootstrap/model_changed/periodic/ephemeral;
+    # судить об этом только по пустоте catalog_vector_dirty нельзя — та таблица тоже получает dirty-записи от обычных
+    # правок catalog, и это не то же самое, что «уже засеяно»; их подмена приведёт к тому, что засевку
+    # ложно примут за «уже засеяно» из-за органических dirty-записей и навечно пропустят — см. воспроизведение в review.
     cur = conn.execute("PRAGMA table_info(catalog_vector_sync_meta)")
     cvsm_cols = {row[1] for row in cur.fetchall()}
     if "sweep_seeded_fingerprint" not in cvsm_cols:
@@ -1161,11 +1161,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
     _migrate_atom_candidate_pending(conn)
 
-    # Backfill status from has_meta/has_embedding —— **只在首次补 status 列时跑一次**。
-    # 以前每次 get_connection 都跑这条,会把任何 status='discovered' 的**活行**
-    # （rebuild 重置 / error 重试 / 僵尸清理刚翻回的）在下次连接时打回 'indexed'，
-    # 导致 watcher 永不重拆（0 atom/0 skill 的真凶,见 test_rebuild_resplit_repro）。
-    # 真·一次性迁移只该在那个加列的连接里跑,之后 status 是权威状态,不能再覆盖。
+    # Backfill status from has_meta/has_embedding — **запускается один раз, только при первом добавлении столбца status**.
+    # Раньше каждый get_connection выполнял этот SQL, и любая **живая строка** со status='discovered'
+    # (сброшенная rebuild / на повторе после error / только что возвращённая zombie-cleanup) при следующем подключении откатывалась в 'indexed',
+    # из-за чего watcher никогда не переразбивал заново (настоящий виновник 0 atom/0 skill, см. test_rebuild_resplit_repro).
+    # По-настоящему одноразовая миграция должна выполняться только в том подключении, которое добавило столбец; дальше status — авторитетное состояние, перезаписывать его нельзя.
     if status_was_missing:
         conn.execute(
             "UPDATE trajectories SET status='indexed'"
@@ -1175,14 +1175,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "UPDATE trajectories SET status='meta_done'"
             " WHERE has_meta=1 AND has_embedding=0 AND (status IS NULL OR status='discovered')"
         )
-    # 旧表先补齐并回填 status / discovered_at / file_mtime，再一次性建索引，
-    # 避免历史状态更新额外维护刚创建的索引。
+    # В старой таблице сначала добавляем и бэкфиллим status / discovered_at / file_mtime, и лишь потом одним заходом строим индексы,
+    # чтобы обновления исторических статусов не поддерживали только что созданные индексы лишней работой.
     conn.execute(_WATCH_STATUS_INDEX_SQL)
     conn.commit()
 
 
 # ---------------------------------------------------------------------------
-# LLM usage / cost accounting  (Issue #43)  —— 唯一"无家可归"数据的持久化
+# LLM usage / cost accounting  (Issue #43) — единственное персистентное хранилище «бездомных» данных
 # ---------------------------------------------------------------------------
 
 def record_usage(*, step: str, model: str, prompt: Optional[int],
@@ -1273,7 +1273,7 @@ def record_usage(*, step: str, model: str, prompt: Optional[int],
 
 
 # ---------------------------------------------------------------------------
-# #106 画像散点物化缓存 —— 事件触发重算写入，scatter 端点只读命中
+# Материализованный кэш scatter-точек профиля (#106) — перезапись по событию, scatter-эндпоинт только читает попадания
 # ---------------------------------------------------------------------------
 
 def read_scatter_cache(user_key: str, method: str, *,
@@ -1309,8 +1309,8 @@ def write_scatter_cache(user_key: str, method: str, fingerprint: str,
 
 
 # ---------------------------------------------------------------------------
-# 埋点(instrumentation)：三类事件的记录 + 聚合，供看板算衍生率
-# 记录函数走旁路 telemetry——调用点用 try/except 包，记录失败绝不阻断管线。
+# Инструментация (instrumentation): запись + агрегация трёх типов событий, чтобы дашборд считал производные метрики
+# Функции записи идут обходным путём telemetry — точка вызова обёрнута в try/except, сбой записи никогда не блокирует пайплайн.
 # ---------------------------------------------------------------------------
 
 GLOBAL_PREF_KEY = "*global*"
@@ -1420,7 +1420,7 @@ def _check_pin_quota(conn, *, user_key: str, skill_name: str,
             "SELECT DISTINCT user_key FROM skill_prefs WHERE user_key!=?",
             (GLOBAL_PREF_KEY,),
         ).fetchall()]
-        for uk in user_keys + [None]:  # None=只有全局 pin 的裸用户基线
+        for uk in user_keys + [None]:  # None = «голый» пользователь — только глобальный pin
             merged = global_pinned | (pinned_set(uk) if uk else set())
             if len(merged) > max_pinned:
                 raise PinQuotaExceeded(
@@ -1568,7 +1568,7 @@ def auto_canary_users_by_skill(
 ) -> dict[str, set[str]]:
     """短 TTL 缓存：每个 skill 的自动灰度对象集合。"""
     key = _auto_canary_cache_key(db_path)
-    # 重建在锁内进行：过期瞬间只有一个线程重建，其余线程等它的结果
+    # Перестроение идёт под замком: в момент истечения только один поток перестраивает, остальные ждут его результата
     with _auto_canary_cache_lock:
         now = time.monotonic()
         hit = _auto_canary_cache.get(key)
@@ -1723,7 +1723,7 @@ def effective_prefs_from_snapshot(snapshot: dict, user_key: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# P2-2.4c skill 生命周期
+# P2-2.4c жизненный цикл навыка
 # ---------------------------------------------------------------------------
 
 def retire_skill(*, skill_name: str, set_by: str,
@@ -2278,8 +2278,8 @@ def usage_summary(db_path: Optional[Path] = None) -> dict:
             "SELECT COALESCE(SUM(total),0) t, COALESCE(SUM(cost_usd),0) c, COUNT(*) n"
             " FROM llm_usage"
         ).fetchone()
-        # 本地日界（ts 存的是 UTC；'localtime','start of day','utc' = 本地零点的
-        # UTC 表示）。旧口径 date('now') 是 UTC 日界，UTC+8 每天 08:00 前错位 8h。
+        # Локальная граница суток (ts хранится в UTC; 'localtime','start of day','utc' = UTC-выражение
+        # локальной полуночи). Старый вариант date('now') даёт границу суток по UTC, в UTC+8 до 08:00 ежедневно сдвиг на 8 ч.
         today = conn.execute(
             "SELECT COALESCE(SUM(cost_usd),0) FROM llm_usage"
             " WHERE ts >= datetime('now','localtime','start of day','utc')"
@@ -2317,14 +2317,14 @@ def _sidecar_model(md_path: Path) -> Optional[str]:
     return _sidecar_field(md_path, "model")
 
 
-# 每条轨迹的 coding agent(harness)推断：
-#   1) 优先 client 上报的 source_harness（team 上传带）；
-#   2) 缺失时,非 team_client 目录的 ecosystem 本身就是 harness
-#      （本机 claude_code / codex / opencode sessions 目录）；
-#   3) 都没有（团队上传但旧 client 没带 harness）→ 兜底标签（默认 'unknown'，
-#      看板可经 config 的 dashboard.default_harness 改成别的已知 harness）。
-# 这样既替代了"全是 team_client"的无信息分组,也不需要为本机轨迹回填。
-# 兜底标签经 SQL 命名绑定参数 ``:hlabel`` 注入（自由字符串，防注入/引号问题）。
+# Вывод coding agent'а (harness) для каждой траектории:
+#   1) приоритет source_harness, заявленного клиентом (приносят team-загрузки);
+#   2) если он отсутствует, у не-team_client каталогов ecosystem сам по себе и есть harness
+#      (локальные каталоги sessions claude_code / codex / opencode);
+#   3) ничего из этого нет (team-загрузка, но старый client не принёс harness) → запасная метка (по умолчанию 'unknown',
+#      дашборд может заменить её на другой известный harness через dashboard.default_harness в config).
+# Так мы и заменяем неинформативную группировку «всё — team_client», и не делаем backfill для локальных траекторий.
+# Запасная метка инжектится через именованный SQL-параметр ``:hlabel`` (свободная строка — защита от инъекций и проблем с кавычками).
 _HARNESS_EXPR = (
     "COALESCE(NULLIF(t.source_harness,''),"
     " CASE WHEN wd.ecosystem NOT IN ('team_client','manual')"
@@ -2539,9 +2539,9 @@ def get_watch_dir(dir_path: str | Path, *, db_path: Optional[Path] = None) -> di
 # Trajectory tracking
 # ---------------------------------------------------------------------------
 
-# mtime 变更检测时**不触碰**的中间态：split / cluster 正在 in-flight 跑，
-# 此刻翻 updated 会和在飞 future 的状态回写打架。留着旧 mtime,等它落定下一轮
-# scan 再检出变更（续写重拆最终收敛,不丢更新）。
+# Промежуточное состояние, которое detection изменения mtime **не трогает**: split / cluster прямо сейчас in-flight,
+# перевод в updated сейчас поссорится с записью состояния in-flight future. Оставляем старый mtime, ждём, пока он уляжется, и на следующем
+# scan обнаружим изменение (дозапись и переразбивка в итоге сходятся, обновления не теряются).
 _ACTIVE_STATUSES = ("splitting", "clustering")
 
 
@@ -2561,11 +2561,11 @@ def discover_trajectories(
     dir_path = Path(dir_path)
     new_files: list[str] = []
     with pooled_connection(db_path) as conn:
-        # P2-2.1 归因(D5):入库即把 watch_dir 的 label 写进 user_key,聚合层
-        # 不再 JOIN watch_dirs.label——source 唯一。CS 模式各用户桶(label=
-        # sessions 桶目录名=user_name/client_id)不论 ecosystem 是 team_client
-        # 还是 bridge 检出的真实生态(ngagent 等)都归因;无 label 的本地目录
-        # 留空,聚合层显示 '(local)'。
+        # Атрибуция P2-2.1 (D5): при ingest label из watch_dir сразу пишется в user_key, агрегационному слою
+        # больше не нужен JOIN к watch_dirs.label — источник один. В CS-режиме бакеты пользователей (label=
+        # имя каталога бакета sessions = user_name/client_id) атрибутируются независимо от того, team_client ли ecosystem
+        # или реальная экосистема, обнаруженная bridge'ом (ngagent и т.п.); локальные каталоги без label
+        # остаются пустыми, агрегационный слой показывает '(local)'.
         wd = conn.execute(
             "SELECT label FROM watch_dirs WHERE id=?",
             (watch_dir_id,),
@@ -2581,7 +2581,7 @@ def discover_trajectories(
             ).fetchall()
         }
 
-        # 文件系统扫描（stat / sidecar 读取）全部在开写事务之前完成
+        # Сканирование файловой системы (stat / чтение sidecar) полностью завершается до открытия write-транзакции
         insert_rows: list[tuple] = []
         mtime_only_rows: list[tuple] = []
         updated_rows: list[tuple] = []
@@ -2600,14 +2600,14 @@ def discover_trajectories(
 
             stored_mtime = row["file_mtime"] or 0
             if mtime <= stored_mtime:
-                continue  # 没变化
+                continue  # Без изменений
             status = row["status"]
             if status in _ACTIVE_STATUSES:
-                # 正在 split/cluster——别打架,留旧 mtime,落定后下一轮再检出。
+                # Идёт split/cluster — не мешаем, оставляем старый mtime, после улегшейся работы обнаружим на следующем круге.
                 continue
             if status == "discovered":
-                # 还没开拆,后续 split 会读到最新内容（last_offset=0 全量拆）。
-                # 只更 mtime,不必翻 updated。
+                # Разбивка ещё не начата, последующий split прочитает свежее содержимое (last_offset=0 — полная разбивка).
+                # Обновляем только mtime, переводить в updated не нужно.
                 mtime_only_rows.append((mtime, watch_dir_id, md.name))
                 continue
             if (
@@ -2617,8 +2617,8 @@ def discover_trajectories(
                 # Interest-filtered trajectories re-enter only after interests change.
                 mtime_only_rows.append((mtime, watch_dir_id, md.name))
                 continue
-            # 已落定（done/indexed/split_done/error/filtered/updated）+ 内容变更
-            # → 翻 updated,等下一轮重新 split（续接点续拆）。
+            # Улеглось (done/indexed/split_done/error/filtered/updated) + изменение содержимого
+            # → переводим в updated, ждём следующего круга и переразбивки (с точки продолжения).
             updated_rows.append((mtime, watch_dir_id, md.name))
 
         conn.executemany(
@@ -2986,7 +2986,7 @@ def reset_not_fit_for_interest_change(
             trajectories_by_directory.setdefault(row["path"], set()).add(
                 trajectory_stem,
             )
-        # 写事务内只跑 SQL；atom 文件在 commit 之后再删
+        # Внутри write-транзакции только SQL; файлы атомов удаляем после commit
         conn.executemany(
             "UPDATE trajectories SET status=?, process_action=NULL, "
             "error_msg=NULL, interest_fingerprint=NULL, last_offset=0, "
@@ -3093,7 +3093,7 @@ def reset_trajectories(
                 trajectory_row["path"],
                 set(),
             ).add(trajectory_stem)
-        # 写事务内只跑 SQL；atom 文件在 commit 之后再删
+        # Внутри write-транзакции только SQL; файлы атомов удаляем после commit
         conn.executemany(
             "UPDATE trajectories SET status='discovered', process_action=NULL, "
             "error_msg=NULL, interest_fingerprint=NULL, last_offset=0, "
@@ -3104,7 +3104,7 @@ def reset_trajectories(
             "updated_at=datetime('now') WHERE id=?",
             [(trajectory_row["id"],) for trajectory_row in trajectory_rows],
         )
-        # tasks_extracted 已归零——采纳事件一并清，否则采纳率分子留历史累计（审计 P1-7）
+        # tasks_extracted уже обнулён — событие adoption чистим вместе с ним, иначе числитель доли adoption сохранит историческое накопление (аудит P1-7)
         conn.executemany(
             "DELETE FROM atom_adoption WHERE atom_id GLOB ?",
             adoption_glob_rows,
@@ -3143,7 +3143,7 @@ def reset_trajectories(
             AtomTaskStore(Path(directory_path)).remove_locations_for_trajs(
                 trajectory_ids,
             )
-        # 向量投影行已按轨迹清理；再删兼容发现标记，等待重拆后重新发布。
+        # Строки векторной проекции очищены по траектории; дополнительно снимаем совместимые discovery-метки — ждём переразбивки и повторной публикации.
         for directory_path in directories_seen:
             index_path = Path(directory_path) / "index.pkl"
             if index_path.is_file():
@@ -3196,7 +3196,7 @@ def get_pending_traj_ids(
             rows = conn.execute(base_sql, PENDING_TRAJECTORY_STATUSES).fetchall()
             return [row["id"] for row in rows]
         pending_ids: list[int] = []
-        # 分块进 IN 子句：老版本 SQLite 绑定变量上限只有 999。
+        # Раскладываем по кускам в IN-клаузу: в старых SQLite лимит bound-переменных всего 999.
         for chunk_start in range(0, len(trajectory_ids), 500):
             chunk = trajectory_ids[chunk_start:chunk_start + 500]
             id_placeholders = ",".join("?" * len(chunk))
@@ -3239,9 +3239,9 @@ def get_status_counts(
 
 
 # =============================================================================
-# Registry 实体类 —— 包装上面的模块函数为 OOP 接口
+# Класс-сущность Registry — оборачивает модульные функции выше в OOP-интерфейс
 # =============================================================================
-# 所有 watch_dir + trajectory 反查走这个类。
+# Все обратные поиски по watch_dir + trajectory идут через этот класс.
 
 
 class Registry:
@@ -3252,9 +3252,9 @@ class Registry:
     """
 
     def __init__(self, db_path: Optional[Path] = None):
-        self._db_path = db_path  # None = 用 config 默认
+        self._db_path = db_path  # None = брать дефолт из config
 
-    # ─── watch_dir 管理 ───────────────────────────────────────────
+    # ─── Управление watch_dir ───────────────────────────────────────
     def add(self, path: str | Path, label: str = "",
             ecosystem: str = "manual") -> WatchDir:
         p = Path(path).expanduser().resolve()
@@ -3292,7 +3292,7 @@ class Registry:
             ecosystem=row.get("ecosystem", "manual"),
         )
 
-    # ─── trajectory 反查 ────────────────────────────────────────
+    # ─── Обратный поиск по trajectory ───────────────────────────────
     def trajectory_status(self, traj_path: str | Path) -> Optional[dict]:
         """返回某条 traj 在 trajectories 表里的全部字段（含 skill_used / canary_side / ux_score）。
         未找到返回 None。"""

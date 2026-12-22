@@ -1,4 +1,4 @@
-/* Tailwind 构建入口（仅构建期使用）。见同目录 BUILD.md。 */
+/* Точка входа сборки Tailwind (используется только на этапе сборки). См. BUILD.md в том же каталоге. */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

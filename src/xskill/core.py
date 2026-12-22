@@ -66,7 +66,7 @@ class XSkill:
             self._embed = create_embed_client(self.config)
         return self._embed
 
-    # ─── 检索（跨所有 registry）─────────────────────────────────
+    # ─── Поиск (по всем registry) ──────────────────────────────────
     def search_trajectories(self, query: str, top_k: int = 5,
                             min_similarity: float = 0.0) -> list[TrajectoryHit]:
         """跨所有注册目录搜索轨迹。"""
@@ -93,8 +93,8 @@ class XSkill:
     def search_skills(self, query: str, top_k: int = 5) -> list[SkillHit]:
         """跨 skill_repo 搜索 skill。"""
         from xskill.skill.repo import search_skill_index
-        # 参数求值会触发 ``self.embed`` → create_embed_client；索引未建或
-        # embedding 未配时先返回空，避免首次安装就炸。
+        # Вычисление аргументов вызывает ``self.embed`` → create_embed_client; если индекс ещё не построен
+        # или embedding не настроен — сначала вернуть пустое, чтобы не падать сразу после первой установки.
         index_path = self.skill_repo.root / ".skill_index.pkl"
         if not index_path.exists():
             logger.warning(
@@ -128,7 +128,7 @@ class XSkill:
             ))
         return out[:top_k]
 
-    # ─── UX 打分（主动；v2 atom 粒度）──────────────────────────
+    # ─── UX-оценивание (активное; v2, гранулярность атома) ──────────────────
     def score_trajectory_ux(self, traj: Trajectory) -> UxScoreResult:
         """主动给一条 traj 的所有 atom 补 UX 分（幂等：已落盘的跳过）。
 
@@ -171,10 +171,10 @@ class XSkill:
             commit_sha=header.get("sha", ""),
             canary_config=canary_cfg,
         )
-        # v2 返回 {scored: int, skipped: int, decision}；UxScoreResult.scored 是 bool
+        # v2 возвращает {scored: int, skipped: int, decision}; UxScoreResult.scored — это bool
         return UxScoreResult(
             scored=bool(d.get("scored", 0) > 0),
-            score=None,  # 多 atom 没有单一分数；调用方需读 .ux_scores.jsonl 细看
+            score=None,  # У нескольких атомов нет единого балла; вызывающей стороне нужно читать .ux_scores.jsonl для деталей
             reasons=f"scored={d.get('scored')}, skipped={d.get('skipped')}",
             decision=d.get("decision", {}),
         )
@@ -219,10 +219,10 @@ class XSkill:
             print(f"xskill serve at http://{host}:{port}/")
             print(f"  standalone mode — skills 留在本机。team 共享用:"
                   f" xskill serve --server")
-        # timeout_graceful_shutdown：SIGTERM 后最多等 10s 在途请求（SSE 长
-        # 连接不会自己结束），到点强制取消并触发 lifespan shutdown → 竖
-        # SHUTTING_DOWN 旗叫停 LLM 重试循环。不设的话 uvicorn 无限等在途
-        # 请求，SIGTERM 石沉大海，supervisor 只能 SIGKILL。
+        # timeout_graceful_shutdown: после SIGTERM ждём не более 10s входящие запросы (длинные SSE-
+        # соединения сами не завершаются), по истечении — принудительная отмена и запуск lifespan shutdown →
+        # поднимаем флаг SHUTTING_DOWN, чтобы остановить цикл повторов LLM. Без этого uvicorn бесконечно
+        # ждёт входящие запросы, SIGTERM уходит впустую, и supervisor остаётся только SIGKILL.
         uvicorn.run(app, host=host, port=port, timeout_graceful_shutdown=10)
 
     def __repr__(self) -> str:

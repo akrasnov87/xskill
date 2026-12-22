@@ -35,7 +35,7 @@ def _survey_has_rows(root: Path) -> bool:
         return False
     for line in lines:
         text = line.strip()
-        # 模型追加的行可能是表格行（| 开头）也可能是列表行（- 开头），都算数
+        # Строки, добавленные моделью, могут быть строкой таблицы (начинается с |) или списка (начинается с -) — обе считаются
         if "traj_" in text and text[:1] in "|-" and "traj_id" not in text:
             return True
     return False
@@ -63,7 +63,7 @@ def apply_after_compact_hint(messages) -> None:
         from agno.models.message import Message
 
         messages.append(Message(role="user", content=hint))
-    except Exception:  # noqa: BLE001 — agno 不可用时退回 dict
+    except Exception:  # noqa: BLE001 — при недоступности agno откат на dict
         messages.append({"role": "user", "content": hint})
 
 _SCHEMA = """# Generate 会话证据 wiki
@@ -246,7 +246,7 @@ def wiki_edit(path: str, old_string: str, new_string: str) -> str:
         return f"error: 没有这一页: {path}，新页面用 wiki_write 创建"
     new_text = new_string or ""
     if not new_text.strip() and (old_string or "").strip():
-        # 替换成空 = 删除，允许；追加空串没意义
+        # Замена на пустое = удаление, разрешено; добавление пустой строки бессмысленно
         pass
     text = target.read_text(encoding="utf-8")
     old = old_string or ""

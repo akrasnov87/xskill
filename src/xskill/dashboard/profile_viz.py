@@ -26,11 +26,11 @@ from xskill.recommend.profile_store import ProfileStore
 
 logger = logging.getLogger("xskill.dashboard.profile_viz")
 
-SIMILARITY_THRESHOLD = 0.6   # §2.5:mean_tensor 余弦相似度连边阈值
+SIMILARITY_THRESHOLD = 0.6   # §2.5: порог рёбер по косинусной схожести mean_tensor
 
-# 聚类 graph 每次要给每个用户读两次画像库（load + load_points）再做 O(用户²)
-# 的两两相似度，且 §2.5 面板每次打开就整块重算——按 (画像库, 阈值) 短时缓存 +
-# 单飞，一个请求波次只算一次。
+# Graph кластеризации при каждом показе читает профильную БД дважды на пользователя (load + load_points) и делает O(пользователей²)
+# попарных схожестей, причём панель §2.5 пересчитывает всё целиком при каждом открытии — короткий кэш по (БД профилей, порог) +
+# singleflight: за одну волну запросов считается один раз.
 _CLUSTER_GRAPH_TTL_SECONDS = 5.0
 _cluster_graph_cache = SingleFlightTtlCache(
     ttl_seconds=_CLUSTER_GRAPH_TTL_SECONDS, max_entries=32)
@@ -61,8 +61,8 @@ def skillhub_index_for(db_path: Optional[Path]) -> Path:
     return skillhub_config(get_config())["dir"] / ".skillhub_index.pkl"
 
 
-_PCA_PREDIM = 50  # 高维 embedding 进降维算法前的 PCA 预降维目标维度
-_SCATTER_MAX_POINTS = 300  # 散点单次投影的原子数上限(超出按兴趣中心分层抽样)
+_PCA_PREDIM = 50  # Целевая размерность предварительного PCA-сжатия высокомерных эмбеддингов перед алгоритмом снижения размерности
+_SCATTER_MAX_POINTS = 300  # Максимум атомов за одну проекцию scatter (при превышении — стратифицированная выборка по центрам интереса)
 
 
 def _stratified_sample_indices(assignment: np.ndarray, cap: int) -> list[int]:
@@ -123,9 +123,9 @@ class _TSNE2D:
     n<=2 时没有"邻域结构"可言，直接给一条由数据本身决定的确定性直线。
     """
 
-    _EXAGGERATION = 4.0      # early exaggeration 系数（小样本实测优于 12）
-    _EXAGGERATION_ITER = 100  # exaggeration 阶段轮数
-    _MOMENTUM_SWITCH = 250   # 动量 0.5→0.8 的切换轮(论文标准,与放大阶段解耦)
+    _EXAGGERATION = 4.0      # Коэффициент early exaggeration (на малых выборках по замерам лучше 12)
+    _EXAGGERATION_ITER = 100  # Число итераций фазы exaggeration
+    _MOMENTUM_SWITCH = 250   # Итерация переключения momentum 0.5→0.8 (стандарт из статьи, отвязано от фазы усиления)
 
     def __init__(self, *, perplexity: float = 15.0, n_iter: int = 700):
         self._perplexity = perplexity
@@ -140,11 +140,11 @@ class _TSNE2D:
         x = _preprocess_embeddings(x)
         perplexity = min(self._perplexity, max(1.0, (n - 1) / 3))
         p = self._joint_probabilities(x, perplexity)
-        p_early = p * self._EXAGGERATION  # early exaggeration:放大簇间距
+        p_early = p * self._EXAGGERATION  # early exaggeration: увеличиваем расстояния между кластерами
         y = self._pca_init(x)
         y_inc = np.zeros_like(y)
-        gains = np.ones_like(y)  # 自适应增益(参考 van der Maaten 原始实现):
-        for it in range(self._n_iter):  # 梯度反号则升、同号则降,收敛更稳,不像固定学习率后期震荡
+        gains = np.ones_like(y)  # Адаптивный gain (по исходной реализации van der Maaten):
+        for it in range(self._n_iter):  # сменил знак градиента — повышаем, сохранил знак — понижаем; сходимость устойчивее, чем с фиксированной скоростью обучения, без осцилляций в конце
             q, num = self._low_dim_affinities(y)
             pq = ((p_early if it < self._EXAGGERATION_ITER else p) - q) * num
             grad = 4 * (y * pq.sum(axis=1, keepdims=True) - pq @ y)
@@ -265,7 +265,7 @@ class _UMAP2D:
         y = self._spectral_init(graph)
         return self._optimize(y, graph, a, b)
 
-    # ── 高维模糊图 ────────────────────────────────────────────────
+    # ── Нечёткий граф в высоких измерениях ────────────────────────────────────
     def _fuzzy_simplicial_set(self, x: np.ndarray) -> np.ndarray:
         """平滑 kNN 隶属度 + 模糊并集对称化,返回 (n,n) 加权邻接。"""
         n = x.shape[0]
@@ -282,7 +282,7 @@ class _UMAP2D:
             sigma = self._smooth_knn_sigma(dneigh, rho, target)
             membership[i, neighbors] = np.exp(
                 -np.maximum(dneigh - rho, 0.0) / sigma)
-        # 模糊并集（probabilistic t-conorm）: P = A + Aᵀ − A∘Aᵀ
+        # Нечёткое объединение (probabilistic t-conorm): P = A + Aᵀ − A∘Aᵀ
         return membership + membership.T - membership * membership.T
 
     @staticmethod
@@ -303,7 +303,7 @@ class _UMAP2D:
                 sigma = sigma * 2 if hi == np.inf else (lo + hi) / 2
         return max(sigma, 1e-3)
 
-    # ── a,b 曲线拟合 min_dist/spread ─────────────────────────────
+    # ── Аппроксимация кривой a,b для min_dist/spread ───────────────────────────
     @staticmethod
     def _fit_ab(min_dist: float, spread: float) -> tuple[float, float]:
         """拟合 1/(1+a·d^{2b}) 逼近目标隶属函数 ψ(d)（grid + 局部精修,确定性）。"""
@@ -320,7 +320,7 @@ class _UMAP2D:
                     best_sse, best = sse, (float(a), float(b))
         return best
 
-    # ── 谱初始化 ─────────────────────────────────────────────────
+    # ── Спектральная инициализация ─────────────────────────────────────────────
     @staticmethod
     def _spectral_init(graph: np.ndarray) -> np.ndarray:
         """归一化图拉普拉斯的第 2、3 特征向量;退化→PCA 初始化。"""
@@ -335,19 +335,19 @@ class _UMAP2D:
             if y.shape[1] < 2 or float(np.abs(y).max()) < 1e-9:
                 raise np.linalg.LinAlgError("degenerate spectral init")
         except np.linalg.LinAlgError:
-            return _TSNE2D._pca_init(graph) * 1e4  # 回退:图当特征做 PCA
+            return _TSNE2D._pca_init(graph) * 1e4  # Откат: берём граф как признак и делаем PCA
         scale = float(np.abs(y).max())
-        return y / scale * 10.0  # 缩放到 ±10（umap 同款初始尺度）
+        return y / scale * 10.0  # Масштабируем в ±10 (та же начальная шкала, что у umap)
 
-    # ── 交叉熵布局（全批）────────────────────────────────────────
-    _MAX_STEP_NORM = 4.0  # 单点每轮位移范数上限(对齐 umap-learn 逐负样本 clip 的量级)
+    # ── Layout по кросс-энтропии (весь батч) ───────────────────────────────────
+    _MAX_STEP_NORM = 4.0  # Максимум нормы смещения одной точки за итерацию (соответствует масштабу clip по каждому негативному сэмплу в umap-learn)
 
     def _optimize(self, y: np.ndarray, graph: np.ndarray,
                   a: float, b: float) -> np.ndarray:
         n = y.shape[0]
         neg = 1.0 - graph
         np.fill_diagonal(neg, 0.0)
-        # 全批斥力项数=n,随 n 线性膨胀;缩回 umap-learn 负采样等价量级(~5*k),避免大 n 时首轮步长爆炸把点甩飞。
+        # Член отталкивания на полном батче = n, линейно растёт с n; ужимаем до эквивалента негативной выборки umap-learn (~5*k), чтобы при больших n первый шаг не взорвался и не разбросал точки.
         neighbor_k = min(self._n_neighbors, n - 1)
         neg_row_mass = float(neg.sum(axis=1).mean())
         rep_scale = (5.0 * neighbor_k / neg_row_mass) if neg_row_mass > 0 else 1.0
@@ -359,10 +359,10 @@ class _UMAP2D:
             d2b = np.zeros((n, n))
             d2b[pos] = np.power(d2[pos], b)
             denom = a * d2b + 1.0
-            # 吸引力系数（沿边,权重=模糊隶属度）
+            # Коэффициент притяжения (вдоль рёбер, вес = нечёткая принадлежность)
             att = np.zeros((n, n))
             att[pos] = (-2.0 * a * b * np.power(d2[pos], b - 1.0)) / denom[pos]
-            # 斥力系数（负采样,权重=非隶属度,缩放见上）
+            # Коэффициент отталкивания (негативная выборка, вес = 1−принадлежность, масштабирование см. выше)
             rep = np.zeros((n, n))
             rep[pos] = (2.0 * self._gamma * b) / ((0.001 + d2[pos]) * denom[pos])
             coeff = graph * att + rep_scale * neg * rep  # (n,n)
@@ -516,9 +516,9 @@ class ProfileViz:
         self._store = ProfileStore(profile_db)
         self._skill_dir = skill_dir
         self._db_path = db_path
-        self._skillhub_index = skillhub_index  # 三方 skill 向量缓存路径(读不到→不画)
+        self._skillhub_index = skillhub_index  # Путь кэша векторов сторонних навыков (нет доступа → не рисуем)
 
-    # ── §2.3 画像散点 ────────────────────────────────────────────
+    # ── §2.3 Scatter профилей ──────────────────────────────────────────────────
 
     def scatter_input_fingerprint(self, user_key: str) -> Optional[str]:
         """散点输入的廉价内容指纹:画像修订(原子集+embedding 模型) + skill/skillhub
@@ -564,8 +564,8 @@ class ProfileViz:
         centers = (np.asarray(centers, dtype=float) if centers is not None
                    else np.zeros((0, points.shape[1])))
 
-        # 自产 skill 向量取自 .skill_index.pkl,三方(skillhub)取自 skillhub 缓存;
-        # 同名以自产优先。两个缓存都拿不到 → 不画(D6),绝不现场调 embedding。
+        # Векторы собственных навыков берутся из .skill_index.pkl, сторонних (skillhub) — из кэша skillhub;
+        # при одинаковых именах приоритет у собственных. Ни одного кэша нет → не рисуем (D6), никогда не дёргаем embedding на ходу.
         native_vecs = _skill_index_vecs(self._skill_dir)
         hub_vecs = _skillhub_index_vecs(self._skillhub_index)
         skill_entries = []  # (name, use_count, vec, source)
@@ -576,19 +576,19 @@ class ProfileViz:
             elif name in hub_vecs:
                 vec, source = hub_vecs[name], "skillhub"
             else:
-                continue  # 两个缓存都没有该 skill 的向量 → 不画(D6),不现算
+                continue  # В обоих кэшах нет вектора этого навыка → не рисуем (D6), не считаем на лету
             if vec.shape[0] != points.shape[1]:
-                continue  # 维度不一致(换过 embedding 模型)→ 不画,不报错
+                continue  # Размерности не совпадают (сменялась модель эмбеддингов) → не рисуем, без ошибки
             skill_entries.append((name, entry.get("use_count", 0), vec, source))
 
-        # 簇归属:最近兴趣中心(高维余弦,向量均已 L2 归一——投影前算,分层抽样也据它)
+        # Принадлежность кластеру: ближайший центр интереса (косинус в высоких измерениях, векторы уже L2-нормированы — считаем до проекции, страт-выборка тоже по нему)
         if len(centers):
             assignment = np.argmax(points @ centers.T, axis=1)
         else:
             assignment = np.zeros(len(meta), dtype=int)
 
-        # 点数超上限 → 按兴趣中心分层抽样(每簇留代表点),把投影成本压在上限内。
-        # 兴趣中心 ◆/skill ▲ 永远全保留;页面显式标注"显示 N/M",不假装全画了。
+        # Точек больше лимита → стратифицированная выборка по центрам интереса (по representative point на кластер), удерживаем стоимость проекции в пределах лимита.
+        # Центры интереса ◆ и навыки ▲ сохраняются всегда полностью; страница явно помечает «показано N/M», не делая вид, что нарисовано всё.
         total = len(points)
         sampled = total > _SCATTER_MAX_POINTS
         if sampled:
@@ -624,7 +624,7 @@ class ProfileViz:
         时的直算回退与既有调用方使用。"""
         return compute_scatter_payload(self.gather_scatter_inputs(user_key, method))
 
-    # ── §2.5 admin 用户聚类 graph ────────────────────────────────
+    # ── §2.5 Graph кластеризации пользователей (admin) ─────────────────────────
 
     def cluster_graph(self,
                       threshold: float = SIMILARITY_THRESHOLD) -> dict:
@@ -670,7 +670,7 @@ class ProfileViz:
             for i in range(len(users)):
                 for j in range(i + 1, len(users)):
                     if vectors[i].shape != vectors[j].shape:
-                        continue  # 维度不一致(换过 embedding 模型)——不可比,不连边
+                        continue  # Размерности не совпадают (сменялась модель эмбеддингов) — несравнимо, рёбра не рисуем
                     sim = float(vectors[i] @ vectors[j])
                     if sim <= threshold:
                         continue
@@ -683,7 +683,7 @@ class ProfileViz:
                     })
                     connected.update((a, b))
             for node in nodes:
-                node["isolated"] = node["user"] not in connected  # 前端灰标"冷启动"
+                node["isolated"] = node["user"] not in connected  # Фронт серым помечает «холодный старт»
             return {"threshold": threshold, "nodes": nodes, "edges": edges}
 
         return copy.deepcopy(_cluster_graph_cache.get_or_build(

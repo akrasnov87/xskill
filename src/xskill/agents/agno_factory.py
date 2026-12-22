@@ -112,7 +112,7 @@ def _wrap_with_rate_limit(
     rl_cfg = llm_cfg.get("rate_limit")
 
     if not rl_cfg:
-        # 无限流也要记账(Issue #43):只包一层 record-only wrapper。
+        # Учёт ведём даже без rate limit (Issue #43): оборачиваем только record-only wrapper.
         def record_only_invoke(messages, **kwargs):
             resp = original_invoke(messages, **kwargs)
             ledger.record_llm(current_step(), model_name, resp)
@@ -141,7 +141,7 @@ def _wrap_with_rate_limit(
             inner_call=partial(original_invoke, messages, **kwargs),
             timeout=60,
         )
-        # 旁路记账;record_llm 内部 best-effort,绝不抛。
+        # Учёт в обходном пути; record_llm внутри best-effort, никогда не бросает исключений.
         ledger.record_llm(current_step(), model_name, resp)
         return resp
 
@@ -174,15 +174,15 @@ def build_chat_model(
     model_id = llm_cfg.get("model", "gpt-4o")
     api_key = llm_cfg.get("api_key") or os.environ.get("LLM_API_KEY", "")
 
-    # ── 显式网络超时（fail-loud，绝不挂死）────────────────────────
-    # 不可达端点（防火墙 DROP / 黑洞路由）下，openai SDK 缺省行为可能长时间
-    # 阻塞在 connect/DNS；这里给底层 httpx 显式 connect + 总超时，数秒内抛
-    # 清晰异常。agno 的 ``timeout`` kwarg 直通 openai client。使用 SDK 导出的
-    # Timeout 类型：openai 1/2 对应 httpx.Timeout，openai 3 对应 httpx2.Timeout。
-    # 配置（``llm`` 段，全可选）：``request_timeout``(默认 60s 单次请求总上限)
-    # / ``connect_timeout``(默认 10s 建连上限) / ``client_max_retries``
-    # (默认 0——瞬时错误重试统一由 ``_wrap_with_retry`` 负责，client 层再
-    #  retry 会跟它相乘，故缺省关掉)。
+    # ── Явные сетевые таймауты (fail-loud, никогда не виснем) ────────────────
+    # На недоступных эндпоинтах (DROP на файрволе / чёрная дыра маршрутов) дефолт
+    # openai SDK может надолго блокироваться на connect/DNS; здесь нижнему httpx
+    # задаём явные connect + общий таймаут, в секунды бросаем понятное исключение.
+    # Кврг ``timeout`` у agno идёт напрямую в openai client. Тип Timeout из SDK:
+    # openai 1/2 → httpx.Timeout, openai 3 → httpx2.Timeout. Конфиг (``llm``, всё
+    # опционально): ``request_timeout`` (60s, общий лимит запроса) / ``connect_timeout``
+    # (10s на соединение) / ``client_max_retries`` (0 — ретраи транзиентных ошибок
+    #  целиком на ``_wrap_with_retry``, client retry умножился бы, поэтому выключен).
     from openai import Timeout as OpenAITimeout
     request_timeout = float(llm_cfg.get("request_timeout", 60.0) or 60.0)
     connect_timeout = float(llm_cfg.get("connect_timeout", 10.0) or 10.0)
@@ -252,7 +252,7 @@ def build_chat_model(
     return _wrap_with_trace(model)
 
 
-# 瞬时错误特征（可重试）；明确不可重试的(上下文超长/400 invalid)单独排除。
+# Признаки транзиентных ошибок (можно повторять); явно неповторяемые (context-too-long / 400 invalid) исключены отдельно.
 _TRANSIENT_HINTS = (
     "429", "rate limit", "ratelimit", "too many requests", "rpm exhausted",
     "timeout", "timed out", "connection", "connreset", "reset by peer",
@@ -266,9 +266,9 @@ _NON_RETRYABLE_HINTS = (
 
 
 def _is_transient_error(exc: Exception) -> bool:
-    # 本地限流桶耗尽只是"等一等就有令牌"，必须按瞬时错误重试——不能靠字符串
-    # 匹配：消息是 "RPM bucket exhausted"，与 hint "rpm exhausted" 子串对不上，
-    # 曾被误判为非瞬时 → 1/8 一击致命，高并发下 cluster 会话成片死亡。
+    # Исчерпание локального bucket rate limit — это "подожди, токен будет", потому
+    # ретраить как транзиентную ошибку обязательно; подстрока не ловит: сообщение
+    # "RPM bucket exhausted" не бьётся с hint "rpm exhausted" — раньше это губило сессии.
     from xskill.agents.context_budget import CompactFailedError
     from xskill.utils.rate_limit import RateLimitExhausted
     if isinstance(exc, CompactFailedError):
@@ -342,8 +342,8 @@ def _wrap_with_retry(model, llm_cfg: dict):
                 logging.getLogger("xskill.agno_factory").warning(
                     "LLM 瞬时错误,第 %d/%d 次重试(%.0fs 后): %s",
                     attempt, max_retries, delay, str(exc)[:160])
-                # 用 Event.wait 代替 time.sleep：进程优雅退出时立即放弃重试，
-                # 否则退避睡眠会把 worker join 拖到分钟级 → supervisor SIGKILL
+                # Event.wait вместо time.sleep: при graceful shutdown процесса
+                # ретраи бросаются сразу, иначе backoff-сон затянет join worker'ов до минут → SIGKILL
                 from xskill.utils.rate_limit import begin_retry_wait, end_retry_wait
                 begin_retry_wait("llm", base_url)
                 try:
@@ -439,16 +439,16 @@ def make_default_factory(
             usage_ledger=usage_ledger,
             spill_root=spill_root,
         )
-        # 弃窗单趟拆分必须开重试 + 指数退避：agno 默认 retries=0,限流时工具调用
-        # 会静默返回空 submitted（被 TaskAgent 的 0 提交抛错兜住,但白白丢一趟）。
-        # 调用方显式传 retries 时尊重其值,否则给安全缺省。
+        # Для single-pass сплита без окна ретраи + exponential backoff обязательны:
+        # у agno retries=0, при rate limit инструмент молча вернёт пустой submitted
+        # (TaskAgent поймает через 0-submit, но забег пропадёт зря); явные retries уважая.
         kwargs.setdefault("retries", 3)
         kwargs.setdefault("exponential_backoff", True)
         kwargs.setdefault("delay_between_retries", 2)
-        # agno 遥测默认开（telemetry=True）：每次 agent.run() 结束会同步 POST
-        # https://os-api.agno.com/telemetry/runs。无外网/丢包环境下该请求长时间
-        # 阻塞甚至挂死（实测单次 run 多挂 3~60s+，这正是探针冒烟测试/脚本
-        # "吊死"的根因）。生产/探针都不该把运行数据报给厂商——一律关掉。
+        # Телеметрия agno включена по умолчанию (telemetry=True): после каждого
+        # agent.run() идёт синхронный POST https://os-api.agno.com/telemetry/runs.
+        # Без внешнего сети/при потерях пакетов запрос надолго блокируется или
+        # виснет (+3~60s+ на run — корень "зависаний" smoke-тестов). Продакшн/пробы — выключаем.
         kwargs.setdefault("telemetry", False)
         return Agent(
             model=model,

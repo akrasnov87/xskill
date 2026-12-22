@@ -24,8 +24,8 @@ from xskill._sqlite_connect import connect_with_lock
 
 logger = logging.getLogger(__name__)
 
-# 认证请求只把 last_seen 合并到内存；短暂延迟后由一个事务批量写回。
-# 这个窗口足以把同一波并发合并起来，同时远小于 last_seen 的秒级精度。
+# Auth-запросы только сливают last_seen в память; через короткую задержку одним транзактом пишем пачкой обратно.
+# Этого окна достаточно, чтобы объединить одну волну конкурентных запросов, и при этом далеко меньше секундной точности last_seen.
 _TOUCH_FLUSH_DELAY_SECONDS = 0.05
 _TOUCH_RETRY_DELAY_SECONDS = 0.25
 _TOUCH_CLOSE_ATTEMPTS = 3
@@ -212,17 +212,17 @@ class ClientRegistry:
             try:
                 conn.execute("PRAGMA journal_mode = WAL")
                 conn.executescript(_SCHEMA)
-                # 幂等迁移：CREATE TABLE IF NOT EXISTS 不会给已存在的表加列，
-                # 老 db 缺 user_name 列时显式 ALTER 补上。
+                # Идемпотентная миграция: CREATE TABLE IF NOT EXISTS не добавляет колонки к уже существующей таблице,
+                # когда в старой БД нет колонки user_name — дополняем явным ALTER.
                 cols = {row["name"] for row in conn.execute("PRAGMA table_info(clients)")}
                 if "user_name" not in cols:
                     conn.execute("ALTER TABLE clients ADD COLUMN user_name TEXT DEFAULT ''")
                 if "client_version" not in cols:
-                    # P2-2.10:client 上报的 xskill 版本,register/sync 时 upsert
+                    # P2-2.10: версия xskill, репортимая клиентом; upsert при register/sync
                     conn.execute(
                         "ALTER TABLE clients ADD COLUMN client_version TEXT DEFAULT ''")
                 if "dashboard_token" not in cols:
-                    # P2-2.2(Q2a):dashboard 登录凭证,--name 注册时发放并回传打印
+                    # P2-2.2 (Q2a): учётные данные dashboard-входа, выдаются при регистрации --name и возвращаются для печати
                     conn.execute(
                         "ALTER TABLE clients ADD COLUMN dashboard_token TEXT DEFAULT ''")
                 if "ingest_paused" not in cols:
@@ -318,7 +318,7 @@ class ClientRegistry:
         互相误匹配。
         """
         self._raise_if_closed()
-        # 优先级 ① — user_name 派生确定性 id（--name 权威身份）
+        # Приоритет ① — детерминированный id из user_name (--name — авторитетная идентификация)
         if user_name:
             norm = _normalize_user_name(user_name)
             client_id = client_id_from_name(user_name)
@@ -348,23 +348,23 @@ class ClientRegistry:
                     conn.commit()
                 finally:
                     conn.close()
-                # 数据库写入与认证快照发布共用 write -> state 的锁顺序。
-                # delete/close 因而不可能插入在这两步之间，让已删除 client
-                # 被重新放回内存索引。
+                # Запись в БД и публикация auth-снимка используют общий порядок блокировок write -> state.
+                # Поэтому delete/close не может вставиться между этими двумя шагами и вернуть удалённый клиент
+                # обратно в индекс в памяти.
                 self._remember_client(client_id)
             return client_id
-        # 优先级 ② — claimed_client_id 命中
+        # Приоритет ② — попадание по claimed_client_id
         if claimed_client_id and self.exists(claimed_client_id):
             self.touch(claimed_client_id, version=client_version or None)
             self._raise_if_closed()
             return claimed_client_id
-        # 优先级 ③ — (hostname, label) 指纹回查
+        # Приоритет ③ — поиск по отпечатку (hostname, label)
         existing = self._find_by_fingerprint(hostname=hostname, label=label)
         if existing:
             self.touch(existing, version=client_version or None)
             self._raise_if_closed()
             return existing
-        # 优先级 ④ — 发新 uuid
+        # Приоритет ④ — выдаём новый uuid
         client_id = uuid.uuid4().hex
         now = _now()
         with self._write_lock:
@@ -477,9 +477,9 @@ class ClientRegistry:
 
         client_id 不存在则静默 no-op。version=None（旧 client 未上报）不清
         既有值。显式 touch 保持同步落库语义；高频认证走下方的批量写回。"""
-        # 与批量 flush 串行，确保较早排队的认证版本不会在显式 touch 之后
-        # 反向覆盖；state lock 覆盖数据库写入，使同步 touch 与并发认证有明确
-        # 的先后顺序。
+        # Последовательно с пакетным flush: гарантируем, что более ранняя по очереди auth-версия не перекроет
+        # явный touch задним числом; блокировка state накрывает запись в БД, задавая явный порядок
+        # между синхронным touch и конкурентной аутентификацией.
         with self._touch_flush_lock:
             with self._write_lock:
                 with self._state_lock:
@@ -501,7 +501,7 @@ class ClientRegistry:
                         conn.commit()
                     finally:
                         conn.close()
-                    # 所有尚未被 flush 取走的触达都早于本次同步写入。
+                    # Все touch-отметки, ещё не забранные flush, происходят раньше этой синхронной записи.
                     self._pending_touches.pop(client_id, None)
                     if cursor.rowcount > 0:
                         self._client_ids.add(client_id)
@@ -579,7 +579,7 @@ class ClientRegistry:
                     timer.cancel()
                 pending = self._pending_touches
                 self._pending_touches = {}
-                # 已被删除的 id 不应再参与持久化。
+                # Уже удалённые id не должны участвовать в персистентности.
                 pending = {
                     client_id: touch
                     for client_id, touch in pending.items()
@@ -628,8 +628,8 @@ class ClientRegistry:
 
     def close(self) -> bool:
         """停止新的认证并同步写完已经接收的 last_seen 触达。"""
-        # write -> state 与 register/delete/touch 保持一致。close 获得 write
-        # lock 后，之前开始的注册已完整发布到快照；之后的注册会看到 closed。
+        # write -> state сохраняем согласованно с register/delete/touch. После того как close получил write
+        # lock, начавшиеся ранее регистрации уже полностью опубликованы в снимок; последующие увидят closed.
         with self._write_lock:
             with self._state_lock:
                 self._closed = True
@@ -638,13 +638,13 @@ class ClientRegistry:
                 if timer is not None:
                     timer.cancel()
 
-        # Timer.cancel() 不等待已经进入回调的线程。先 join，既避免关闭后遗留
-        # touch 线程，也让随后 flush 看见失败回调放回的 pending。
+        # Timer.cancel() не ждёт поток, уже вошедший в callback. Сначала join: и чтобы не осталось touch-потоков
+        # после закрытия, и чтобы последующий flush увидел pending, возвращённый callback-ом ошибки.
         if timer is not None and timer is not threading.current_thread():
             timer.join()
 
-        # 关闭态不会再创建重试 Timer，所以在调用线程内做有限次重试。
-        # 每次失败时 _flush_pending_touches 都会把完整批次合并回 pending。
+        # В закрытом состоянии retry Timer больше не создаётся, поэтому делаем ограниченные попытки в потоке-вызывающем.
+        # При каждой ошибке _flush_pending_touches сливает весь батч обратно в pending.
         for attempt in range(_TOUCH_CLOSE_ATTEMPTS):
             if self._flush_pending_touches():
                 return True

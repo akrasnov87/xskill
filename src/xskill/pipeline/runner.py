@@ -81,10 +81,10 @@ def _with_distillation_policy(function):
             return function(self, *args, **kwargs)
     return bound
 
-# SkillEdit N=1 连续失败达到该次数后抬高调度错误分，优先跑其他 skill。
+# После стольких последовательных неудач SkillEdit N=1 поднимаем error-балл планировщика, чтобы впереди бежали другие навыки.
 SKILL_EDIT_N1_FAIL_DEPRIORITIZE = 3
 
-# v2 (AtomTask 流水线) 的 action → status 映射
+# Отображение action → status для v2 (пайплайн AtomTask)
 # splitting → split_done → indexed → clustering → done
 _ACTION_STATUS = {
     "clustered": "done",
@@ -157,14 +157,14 @@ class DirectoryWatcher:
         self.usage_ledger = usage_ledger
         self.config = config or {}
         self.skill_dir = Path(skill_dir) if skill_dir else None
-        # home_root：install_to_claude_code 的 target root。生产 daemon 不
-        # 传（None）→ 落到 server._home_root() (默认 Path.home())。测试
-        # 必须显式传 tmp_path 防止污染真实 ~/.claude/skills/。
+        # home_root: target root для install_to_claude_code. Продакшн daemon не
+        # передаёт (None) → берётся server._home_root() (по умолчанию Path.home()). Тесты
+        # обязаны явно передавать tmp_path, чтобы не замусоривать реальный ~/.claude/skills/.
         self.home_root = Path(home_root) if home_root else None
-        # server_mode：team server 模式。server 是纯 server——不装 skill 到
-        # 本机生态、不做单机灰度轮转、不做本地手改回流（手改走 client
-        # push-edit → user-staging/<client_id> 分支）。只跑 agent 流水线
-        # （split/cluster/SkillEdit/canary 判定）+ CS 归因打分。
+        # server_mode: режим team server. server — чистый сервер: не ставит навыки в
+        # локальную экосистему, не делает canary-поворотов на одиночной машине, не втягивает локальные ручные правки обратно (ручные правки идут через client
+        # push-edit → ветка user-staging/<client_id>). Только крутит agent-пайплайн
+        # (split/cluster/SkillEdit/canary-решения) + CS-атрибуционный скоринг.
         self.server_mode = bool(server_mode)
         # When an external algorithm kernel is selected, the platform must
         # still discover and split trajectories. Native SkillEdit is the
@@ -185,7 +185,7 @@ class DirectoryWatcher:
             self.server_mode or not self.native_distill or distillation_store is None
         ):
             raise ValueError("restricted distillation requires a local native run store")
-        # XSkill 自身状态根与 Agent 生态 home_root 是两类路径，不能混用。
+        # Корень собственного состояния XSkill и home_root экосистемы Agent — разные типы путей, смешивать нельзя.
         from xskill.config import XSKILL_HOME
         xskill_state_root = (
             Path(xskill_home)
@@ -204,11 +204,11 @@ class DirectoryWatcher:
             Path(install_history_path) if install_history_path
             else xskill_state_root / "install_history.jsonl"
         )
-        # 只保存当前仍未恢复的回流失败；用 copy-on-write 让状态上报线程读取
-        # 稳定快照，也避免每轮轮询向 install_history 重复追加同一故障。
+        # Сохраняем только ещё не восстановившиеся текущие сбои обратной синхронизации; copy-on-write даёт потоку отчёта о состоянии
+        # стабильный срез для чтения и не даёт каждому опросу дублировать одну и ту же неисправность в install_history.
         self._reverse_sync_failures: dict[str, str] = {}
-        # 冷启动批量 flush：rebuild 写 COLD_START 文件后，watcher 等流水线空闲再
-        # 做一次 SkillEdit 扫描；这是 XSkill 状态，不能跟生态 home_root 混用。
+        # Пакетный flush холодного старта: после того как rebuild записал файл COLD_START, watcher ждёт простоя пайплайна и потом
+        # делает один проход SkillEdit-скана; это состояние XSkill, с home_root экосистемы смешивать нельзя.
         from xskill.pipeline.cold_start import ColdStartSignal
         self._cold_start_signal = ColdStartSignal(xskill_state_root)
         self.config_path = (
@@ -247,10 +247,10 @@ class DirectoryWatcher:
         self._last_cluster_catalog_reconcile: float | None = None
         self.max_retries = max_retries
         self.db_path = db_path
-        # 每轮 _loop 在 _scan_once 之前调一次的钩子，用来让 server 端的"生态
-        # 检测 + ingester 启动"逻辑每轮都跑（pick up daemon 运行中新装的 agent）。
-        # 钩子幂等通过 server._watcher_ref[f"ingester_{eco}"] in-check 保证。
-        # 钩子抛异常不应导致 watcher 死循环退出——catch 后只记日志。
+        # Хук, вызываемый каждый круг _loop перед _scan_once: чтобы логика server-стороны «обнаружение
+        # экосистем + запуск ingester» отрабатывала каждый круг (подхватывая агентов, установленных уже при работающем daemon).
+        # Идемпотентность хука обеспечивается in-check'ом server._watcher_ref[f"ingester_{eco}"].
+        # Исключение из хука не должно валить цикл watcher'а — после catch только запись в лог.
         self.on_poll_hook = on_poll_hook
 
         default_pools = {
@@ -267,8 +267,8 @@ class DirectoryWatcher:
         self.interests = interests_config(self.config)
         self.interest_fingerprint = interests_fingerprint(self.interests)
 
-        # v2 注入：AtomTaskStore + agno agent 工厂
-        # store None 时本 watcher 不能跑 splitting/clustering（仅 ux_score 还能跑）
+        # Инъекция v2: AtomTaskStore + фабрика agno-агента
+        # При store=None этот watcher не может запускать splitting/clustering (может работать только ux_score)
         self.store = store
         self.agno_agent_factory = agno_agent_factory
 
@@ -306,31 +306,31 @@ class DirectoryWatcher:
         self._pool_disk_fingerprint_at_start = self._read_pool_disk_fingerprint()
         from xskill.utils.rate_limit import set_llm_pool_weights
         set_llm_pool_weights(self._llm_pool_weights())
-        # SkillEdit baby 消化失败到 N=1 时释放 worker；下一轮 watcher 从 1
-        # 继续，成功 checkpoint 后由 agent 自动恢复配置默认值。仅驻留内存，
-        # 进程重启后自然回到配置值。
+        # SkillEdit baby: при провале переваривания на N=1 освобождаем worker; следующий круг watcher'а идёт от 1
+        # и далее; после успешного checkpoint'а агент сам восстанавливает значение по умолчанию из конфига. Только в памяти,
+        # после рестарта процесса само вернётся к значению из конфига.
         self._skill_edit_retry_batch_sizes: dict[Path, int] = {}
-        # N=1 连续失败计数；达 SKILL_EDIT_N1_FAIL_DEPRIORITIZE 次后抬高
-        # error_count，调度时排到后面（不永久 error，不指数退避）。
+        # Счётчик последовательных неудач при N=1; по достижении SKILL_EDIT_N1_FAIL_DEPRIORITIZE раз поднимаем
+        # error_count, и в планировании оно встаёт в хвост (без вечного error и без экспоненциального backoff).
         self._skill_edit_n1_fail_counts: dict[Path, int] = {}
         self._skill_edit_error_counts: dict[Path, int] = {}
         self._last_poll: float | None = None
         self._started_at = time.time()
-        # 单机 canary 轮转节流：上次真跑 _reconcile_skill_sides 的时间戳。
-        # None = 从未跑过（首轮 scan 必跑一次）。
+        # Троттлинг поворота canary на одиночной машине: timestamp последнего реального запуска _reconcile_skill_sides.
+        # None = никогда не запускался (в первом scan обязательно один раз).
         self._last_rotate_ts: float | None = None
-        # Canary 正常轮询读 catalog 活跃集；该时间戳控制低频磁盘事实源对账。
+        # Обычный опрос canary читает активное множество из catalog; этот timestamp управляет редкой сверкой с фактовым источником на диске.
         self._last_canary_catalog_reconcile_ts: float | None = None
         self._stats = {
             "polls": 0, "new_trajs": 0,
-            "atoms_extracted": 0,    # v2: 累计 atom 数（替代 meta_extracted）
-            "indexed": 0,            # 仍记录索引重建次数
-            "atoms_clustered": 0,    # v2: 累计 cluster 调用次数
-            "skills_edited": 0,      # v2: 触发的 SkillEdit 次数
+            "atoms_extracted": 0,    # v2: накопленное число атомов (вместо meta_extracted)
+            "indexed": 0,            # число перестроений индекса по-прежнему учитывается
+            "atoms_clustered": 0,    # v2: накопленное число вызовов cluster
+            "skills_edited": 0,      # v2: число триггернутых SkillEdit
             "scores": 0, "errors": 0, "retries": 0,
             "task_graph_generations": 0,
         }
-        # generate 与 SkillEdit 共用 edit 池；完成/失败单独记，给流水线第四栏。
+        # generate и SkillEdit используют общий edit-пул; завершение/провал пишутся отдельно — для четвёртой колонки пайплайна.
         self._generate_completed = 0
         self._generate_failed = 0
 
@@ -355,11 +355,11 @@ class DirectoryWatcher:
         self._stop.set()
         self._wake.set()
         if self._thread:
-            # watcher 线程是 daemon，不必等完整个 poll 周期（默认 30s+5s 会
-            # 把优雅退出拖过 supervisor 的 stopwaitsecs）；短等后直接放弃
+            # Поток watcher'а — daemon, не обязательно досиживать весь poll-цикл (дефолтные 30s+5s
+            # протянут graceful shutdown дольше stopwaitsecs у supervisor); после короткого ожидания сразу отказываемся
             self._thread.join(timeout=None if wait else 5)
-        # cancel_futures：排队未跑的任务直接丢弃。在跑的 worker 由
-        # SHUTTING_DOWN 事件叫停（agno_factory 重试循环），不在这里等。
+        # cancel_futures: задачи в очереди, не начавшиеся, отбрасываются. Запущенные worker'ы
+        # останавливаются событием SHUTTING_DOWN (цикл повторов agno_factory), здесь их не ждём.
         for pool in self._pools.values():
             pool.shutdown(wait=wait, cancel_futures=True)
         self._task_graph_pool.shutdown(wait=wait, cancel_futures=True)
@@ -448,8 +448,8 @@ class DirectoryWatcher:
                 "enabled": self._task_graph_service.enabled,
                 **self._task_graph_pool.status,
             },
-            # 看板「流水线」页配置 chip 的展示值（席位/配额比/批量）；
-            # 配置键不变，热更在 P1 另行评审。
+            # Отображаемые значения config-chip'ов на странице «Пайплайн» дашборда (слоты/соотношение квот/партия);
+            # ключи конфига не меняются; hot-update вынесен на отдельное ревью в P1.
             "pool_config": {
                 name: {
                     **dict(self.pool_config.get(name) or {}),
@@ -544,8 +544,8 @@ class DirectoryWatcher:
         fingerprint = self._pools_hot_fingerprint(pools)
         if fingerprint == self._pool_hot_fingerprint:
             return
-        # 测试常注入 pool_config，config.yaml 仍是进程默认那份；磁盘没变就
-        # 不要用文件里的席位覆盖构造参数。管理员改盘之后指纹会离开启动快照。
+        # Тесты часто инжектят pool_config, а config.yaml остаётся дефолтным для процесса; если на диске ничего не менялось —
+        # не перекрываем конструкторные параметры слотами из файла. После правки диска администратором отпечаток покинет срез момента запуска.
         if fingerprint == self._pool_disk_fingerprint_at_start:
             return
         for name, pool in self._pools.items():
@@ -573,8 +573,8 @@ class DirectoryWatcher:
     # ───────────────────────────────────────────────────────────
 
     def _loop(self):
-        # watcher 线程内会懒加载 agno（导入期即构造 asyncio.Lock()）。
-        # Python 3.9 非主线程无事件循环时构造会崩 —— 先给本线程装一个。
+        # Внутри потока watcher'а agno грузится лениво (на импорте конструируется asyncio.Lock()).
+        # На Python 3.9 вне главного потока без event loop конструктор падает — сначала ставим loop этому потоку.
         _install_thread_event_loop()
         while not self._stop.is_set():
             self._wake.clear()
@@ -623,17 +623,17 @@ class DirectoryWatcher:
         self._refresh_pool_config()
         self._round_new_atoms.clear()
 
-        # ── Step 0: 收割已完成的 futures ──
+        # ── Step 0: сбор завершившихся futures ──
         self._harvest()
 
-        # ── 本轮已消费索引（惰性）：只有真遇到未打 clustered 标记的 atom 才扫盘建
-        # atom_id→skill 索引，供 _atom_consumed 走 O(1) 命中，替代逐 atom 全量重读磁盘
-        # （O(atoms×skills) 烧核握死 GIL 的根因）。稳态全 clustered → 完全不碰磁盘，
-        # 避免 1 万 skill 下每轮白扫 1 万个 .candidates.yml。本轮内快照一致有效。
+        # ── Индекс потреблённого за этот круг (ленивый): сканируем диск и строим индекс
+        # atom_id→skill только если реально встретился атом без метки clustered; _atom_consumed получает O(1)-попадание вместо
+        # полного перечитывания диска по каждому атому (корень проблемы O(atoms×skills), жгущей ядра и вцепляющейся в GIL). В установившемся состоянии всё clustered → диск вообще не трогаем,
+        # не греем впустую 10 тыс. .candidates.yml каждый круг при 10 тыс. навыков. Внутри круга срез согласованно валиден.
         from xskill.skill.candidates import LazyConsumedIndex
         consumed_index = LazyConsumedIndex(self.skill_dir)
 
-        # ── Step 1-4: 对每个目录扫描 + 提交 split/embed + 收集 cluster atom ──
+        # ── Step 1-4: скан каждого каталога + отправка split/embed + сбор атомов для cluster ──
         watch_dirs = list_watcher_dirs(**kw)
         for wd in watch_dirs:
             if self._stop.is_set() or self._drain_token is not None:
@@ -648,8 +648,8 @@ class DirectoryWatcher:
             self._round_new_atoms.clear()
         if self._drain_token is not None:
             return
-        # 全部 watch_dir 共用一个 pending/claimed 队列；持续提交到 cluster 池满。
-        # 最后不足 batch_size 的尾批也立即提交。
+        # Все watch_dir используют общую очередь pending/claimed; непрерывно отправляем, пока cluster-пул не заполнится.
+        # Хвостовую партию меньше batch_size тоже отправляем сразу.
         # External kernels own Skill production; keep split/embed running but
         # do not let the native classifier create baby skills.
         if self.native_distill:
@@ -657,49 +657,49 @@ class DirectoryWatcher:
             if not self.restricted_distillation:
                 self._submit_task_graph()
 
-        # ── Step 5a: 用户点名的 generate 入队到 SkillEdit 同一线程池 ──
-        # 先于自动 SkillEdit 提交，避免后台整理把用户任务挤到池外。
+        # ── Step 5a: generate по явной просьбе пользователя встаёт в очередь того же thread pool, что и SkillEdit ──
+        # Отправляем раньше автоматических SkillEdit, чтобы фоновая уборка не выдавила пользовательскую задачу за пределы пула.
         if self._drain_token is not None:
             return
         self._submit_generate_jobs()
 
-        # ── Step 5: 从持久脏队列调度 candidates buffer ──
-        # 这步与具体 atom 处理解耦：候选落盘会把所属 skill 标脏；低频全量
-        # reconciliation 兜住进程重启、外部写入和时间型 jam gate。
-        # 不放在 _scan_dir 内是因为 skill_dir 不是 watch_dir，跟 wd 循环
-        # 无关——每个 watcher 只有一个全局 skill_dir。
+        # ── Step 5: планирование candidates buffer из персистентной dirty-очереди ──
+        # Этот шаг отвязан от обработки конкретных атомов: кандидаты на диске помечают dirty свой навык; редкая полная
+        # reconciliation подстрахует рестарты процессов, внешние записи и temporal jam gate.
+        # Не внутри _scan_dir, потому что skill_dir — не watch_dir и с циклом по wd
+        # не связан — у каждого watcher один глобальный skill_dir.
         if self.native_distill:
             self._run_skill_edit_step()
         if self._drain_token is not None:
             return
         self._check_scripting_requests()
 
-        # ── Step 6: 灰度判定独立轮询 ──
-        # 对每个 staging 分支存在的 skill 跑 AtomCanary.check_and_decide：
-        # 收齐 5 条评分就裁决 promote/reject，超时 max_days_hold 就 discard。
-        # 这条与 cluster / score 链路彻底解耦——灰度系统自治。
+        # ── Step 6: независимый опрос canary-решений ──
+        # Для каждого навыка с существующей веткой staging гоняем AtomCanary.check_and_decide:
+        # Собрались 5 оценок — вердикт promote/reject; таймаут max_days_hold — discard.
+        # Эта цепочка полностью расцеплена с cluster / score — canary-система автономна.
         if self._drain_token is not None:
             return
         self._check_canary_decisions()
 
-        # ── Step 7: 用户手改回流检测 ──
-        # 用户改 ~/.claude/skills/<name>/* (symlink 指向源仓库) 后 ≥3 分钟
-        # 没新改动 → 触发 UserEditAbsorbAgent 把手改吸回 main，并删除任何
-        # 在飞 staging（用户改是 ground truth，优先级压过灰度）。
-        # server 模式跳过：server 本机没有 symlink 出去的 skill 给用户改；
-        # client 手改走 push-edit 进 user-staging/<client_id> 分支。
+        # ── Step 7: детекция обратного втягивания ручных правок пользователя ──
+        # Пользователь изменил ~/.claude/skills/<name>/* (symlink ведёт в исходный репозиторий), прошло ≥3 минут
+        # без новых изменений → триггерим UserEditAbsorbAgent, втягивающего ручную правку обратно в main, и удаляем любой
+        # in-flight staging (правка пользователя — ground truth, её приоритет выше canary).
+        # В режиме server пропускаем: на самом server нет навыков, разданных symlink'ом для правки пользователем;
+        # ручные правки клиента идут через push-edit в ветку user-staging/<client_id>.
         if self._drain_token is not None:
             return
         if not self.server_mode:
             self._check_user_edits()
 
-        # ── Step 8: 单机 canary 流量入口轮转 ──
-        # 周期性（每 canary.rotate_interval 秒）按概率把每个有 staging 分支
-        # 的 skill 子仓 checkout 到 main 或 staging——这是 staging 拿到真实
-        # ux_score 样本的唯一入口。否则 staging 永远没流量 → check_and_decide
-        # 永远 waiting → 最终 timeout_discarded，灰度形同虚设。
-        # server 模式跳过：server 不装 skill 到本机，无"流量入口"概念。
-        # CS 模式的分桶在 client 的 reconcile_skill_sides 里按 client_id 做。
+        # ── Step 8: поворот точки входа трафика canary на одиночной машине ──
+        # Периодически (раз в canary.rotate_interval секунд) с некоторой вероятностью каждый дочерний репозиторий навыка с веткой staging
+        # checkout'им на main или staging — это единственный вход, через который staging получает реальные
+        # образцы ux_score. Иначе у staging никогда не будет трафика → check_and_decide
+        # вечный waiting → в итоге timeout_discarded, и canary превратится в фикцию.
+        # В режиме server пропускаем: server не ставит навыки локально, понятия «вход трафика» нет.
+        # Бакетирование в CS-режиме делается на клиенте в reconcile_skill_sides по client_id.
         if self._drain_token is not None:
             return
         if not self.server_mode:
@@ -867,7 +867,7 @@ class DirectoryWatcher:
             return
         snapshot_payload = cold_start_signal.snapshot()
         if snapshot_payload is None:
-            # ≤0.6.11 的空 touch 信号文件：现场补录快照，存量 rebuild 照样收敛。
+            # Пустые touch-сигнальные файлы версий ≤0.6.11: срез дособираем на месте, имеющиеся при rebuild всё равно сойдутся.
             snapshot_payload = cold_start_signal.create(
                 get_pending_traj_ids(**self._db_kw()),
             )
@@ -940,11 +940,11 @@ class DirectoryWatcher:
                 else:
                     reconcile_skill_edit_dirty(self.skill_dir, **self._db_kw())
             except Exception:
-                # YAML/skill 目录是真相源；队列投影失败不能阻断其余流水线。
+                # Источник истины — YAML/каталог навыка; сбой проекции очереди не должен блокировать остальной пайплайн.
                 logger.exception("skill_edit dirty reconciliation failed")
             finally:
-                # 持续的文件系统/DB 故障不应让每个快速 poll 都退化成全量
-                # skill_dir 扫描；下一次周期对账仍会继续修复投影。
+                # Постоянные сбои ФС/DB не должны деградировать каждый быстрый poll в полный
+                # скан skill_dir; следующая периодическая сверка продолжит чинить проекцию.
                 self._last_skill_edit_reconcile_ts = now
         try:
             dirty_rows = list_skill_edit_dirty(
@@ -1000,20 +1000,20 @@ class DirectoryWatcher:
 
         from xskill.agents.skill_edit_agent import SkillEditAgent
         from xskill.canary import CanaryConfig
-        # ── 跨技能并行写正文，且不阻塞扫描循环 ──
-        # 每个 skill 文件夹是独立 git 仓（skill/git.py 各自 git init），仓锁
-        # _repo_lock_for(repo_dir) 是 per-skill 的 → 不同技能 = 不同锁 = 零冲突，
-        # 跨技能并发安全。每个 future 显式绑定自己的不可变 AgentToolContext；
-        # write_file / commit_baby_to_main / commit_to_staging / skill_read 都从
-        # 当前 task context 取根目录，不共享进程级可变路径。
+        # ── Параллельная запись тела между навыками, без блокировки цикла скана ──
+        # Каждая папка навыка — отдельный git-репозиторий (skill/git.py делает git init каждый сам), замки репозиториев
+        # _repo_lock_for(repo_dir) — per-skill → разные навыки = разные замки = ноль конфликтов,
+        # кросс-навыкная конкурентность безопасна. Каждый future явно привязан к своему неизменяемому AgentToolContext;
+        # write_file / commit_baby_to_main / commit_to_staging / skill_read берут корневой каталог
+        # из текущего task context и не шарят process-level изменяемый путь.
         #
-        # 不在这里 as_completed 等待：SkillEditAgent 现在支持多轮渐进式消化，
-        # 单个 skill 的 maybe_run() 可能跑到小时级（buffer 攒了几十上百批候选
-        # 时）。像 split/cluster 一样把每个 skill 的 maybe_run() 提交进
-        # self._futures（stage="skill_edit"），本方法立即返回；结果由
-        # ``_harvest``（每轮 scan 开头）收割 + 做 _stats 自增/即时 install。
-        # 同一个 skill 同时只允许一个 skill_edit future 在飞，避免同一 skill
-        # 被并发跑两个 maybe_run（第二个进来时前一个多半仍在改 candidates/git）。
+        # Не ждём as_completed здесь: SkillEditAgent теперь поддерживает многораунсовое поступательное переваривание,
+        # maybe_run() одного навыка может идти часами (когда buffer накопил десятки или сотни партий кандидатов).
+        # Как split/cluster — отправляем maybe_run() каждого навыка в
+        # self._futures (stage="skill_edit"), и этот метод сразу возвращается; результаты
+        # собирает ``_harvest`` (в начале каждого scan) + инкрементит _stats / делает мгновенный install.
+        # Одновременно в полёте допускается только один skill_edit future на навык, чтобы один и тот же навык
+        # не получил два конкурентных maybe_run (когда второй входит, первый в большинстве случаев всё ещё правит candidates/git).
         from xskill.skill import candidates as candidate_buffer
         from xskill.skill.git import current_branch, run_git
         from xskill.canary import evaluate_jam_gates, load_ux_scores
@@ -1058,7 +1058,7 @@ class DirectoryWatcher:
                     ["rev-parse", "--verify", "staging"],
                     cwd=str(skill_path),
                 )[0] == 0
-                # jam：age ∧ plateau ∧ ws 三条件合取（见 evaluate_jam_gates）
+                # jam: конъюнкция трёх условий age ∧ plateau ∧ ws (см. evaluate_jam_gates)
                 jam = False
                 if staging_exists:
                     gates = evaluate_jam_gates(
@@ -1111,7 +1111,7 @@ class DirectoryWatcher:
         for skill_path, generation in dirty_skills:
             actionable, pending_count = _skill_edit_actionable(skill_path)
             if actionable is None:
-                # 读取/门控异常保留脏项，下一轮沿用现有重试行为。
+                # При исключениях чтения/гейта dirty-запись сохраняем, в следующем круге действует штатный повтор.
                 continue
             if not actionable:
                 _acknowledge_dirty(skill_path.name, generation)
@@ -1159,13 +1159,13 @@ class DirectoryWatcher:
             return
 
         factory = self._factory("edit")
-        # store 选哪个：edit agent 工具 (atom_task_read/read_traj) 需要 store +
-        # traj_root 才能读到 atom 原文。单机只有一个 watch_dir（cc_sessions）。
-        # team-CS server 下有 N 个 watch_dir（每个 client 上传轨迹注册成一个 wd，
-        # label=client_id），某 skill 的 candidates 里的 atom 可能来自任意 client
-        # 的 store——只绑第一个 wd 的 store，跨 client 的 atom 必然 not found。
-        # 因此收集所有 wd 的 store：>1 个时包一层 MultiAtomTaskStore 做跨 store
-        # 路由；单个时直接用它（单机行为零变化）。
+        # Какой store выбрать: инструментам edit-агента (atom_task_read/read_traj) нужны store +
+        # traj_root, чтобы прочитать исходный текст атома. На одиночной машине один watch_dir (cc_sessions).
+        # На team-CS server N watch_dir (каждая загруженная клиентом траектория регистрируется как один wd с
+        # label=client_id), атомы в candidates какого-либо навыка могут приходить от любого клиента
+        # — если привязать только store первого wd, кросс-клиентские атомы обречены на not found.
+        # Поэтому собираем store всех wd: при >1 оборачиваем в MultiAtomTaskStore для кросс-store
+        # роутинга; при одном используем его напрямую (поведение на одиночной машине не меняется).
         stores = []
         for wd in list_watch_dirs(**self._db_kw()):
             try:
@@ -1184,8 +1184,8 @@ class DirectoryWatcher:
             from xskill.pipeline.atom import MultiAtomTaskStore
             store = MultiAtomTaskStore(stores)
         traj_root = Path(stores[0].root)
-        # ContextVar 不会自动跨 ThreadPoolExecutor 传播。这里只构造不可变快照；
-        # 每个 worker 必须在自己的入口 bind，并在 finally 中 reset。
+        # ContextVar автоматически не реплицируется через ThreadPoolExecutor. Здесь конструируется только неизменяемый срез;
+        # каждый worker обязан сделать bind на своём входе и reset в finally.
         from xskill.agents import agent_tools
         tool_context = agent_tools.create_agent_tool_context(
             distillation_policy=self.distillation_policy,
@@ -1202,9 +1202,9 @@ class DirectoryWatcher:
             registry_db_path=self.db_path,
         )
 
-        # 错误少优先；已纳入且已达触发条件的 skill 先于自动蒸馏；
-        # 有候选优先于空 buffer；再 lean-first。
-        # 无 .git 等「仍提交」的空目录靠 empty-last 避免抢窗。
+        # Меньше ошибок — раньше; навык уже принят и достигший условия триггера идёт перед автоматической дистилляцией;
+        # кандидаты важнее пустого buffer; затем lean-first.
+        # Пустые каталоги (без .git и т.п.), которые всё равно отправляются, за счёт empty-last не занимают окно зря.
         def _skill_edit_sort_key(item: tuple[Path, int]):
             path, pending = item
             return (
@@ -1338,9 +1338,9 @@ class DirectoryWatcher:
                     self._skill_edit_n1_fail_counts[d] = fails
         if not ok:
             return
-        # 成功且 buffer 已空时立即确认观察到的脏版本。若此处与 cluster 并发写入，
-        # candidate 落盘钩子会递增 generation，compare-and-delete 自然失败，
-        # 新候选仍留给下一轮调度。
+        # При успехе и пустом buffer сразу подтверждаем наблюдавшую dirty-версию. Если здесь параллельно идёт запись из cluster,
+        # хук записи кандидата на диск инкрементирует generation, compare-and-delete закономерно провалится,
+        # новый кандидат останется на планирование следующего круга.
         try:
             from xskill.pipeline.registry import (
                 acknowledge_skill_edit_dirty,
@@ -1369,9 +1369,9 @@ class DirectoryWatcher:
             )
         self._stats["skills_edited"] += 1
         logger.info("SkillEditAgent promoted: %s", d.name)
-        # 即时 install 让 Claude Code 立刻看到新生成的 SKILL.md，不必等
-        # daemon 重启。install_to_claude_code 现在走 symlink，后续 xskill
-        # 改 SKILL.md 也会被 CC 立即感知。
+        # Мгновенный install позволяет Claude Code сразу увидеть свежий сгенерированный SKILL.md, не дожидаясь
+        # рестарта daemon. install_to_claude_code теперь через symlink, и последующие изменения SKILL.md от xskill
+        # CC сразу подхватывает.
         try:
             self._install_skill_to_all_detected(d)
         except Exception:
@@ -1567,7 +1567,7 @@ class DirectoryWatcher:
             dict[str, Path | Exception]: agent → 安装结果（成功为 dest 路径，
             失败为异常对象）。便于调用方 / 测试断言。
         """
-        # server 模式：纯 server 不装 skill 到本机生态，直接 no-op。
+        # Режим server: чистый server не ставит навыки в локальную экосистему, сразу no-op.
         if not self._distillation_allows(skill_path):
             raise PermissionError("installation is outside the fixed target")
         if self.server_mode:
@@ -1586,9 +1586,9 @@ class DirectoryWatcher:
         )
 
         target_root = self._resolve_target_root()
-        # 实时 detect。测试场景下 self.home_root 是 tmp_path，detect 也
-        # 走 tmp_path——只有 tmp_path 里真造了 .claude/projects 之类目录，
-        # 该生态才会被探到，不会污染用户真目录。
+        # Realtime detect. В тестовом сценарии self.home_root — tmp_path, и detect
+        # тоже идёт в tmp_path — эта экосистема будет обнаружена только если в tmp_path реально созданы каталоги вроде .claude/projects,
+        # и реальные каталоги пользователя не замусорятся.
         detect_root = self.home_root or target_root
         detections = detect_known_ecosystems(home_root=detect_root) if detect_root else []
 
@@ -1597,8 +1597,8 @@ class DirectoryWatcher:
             "codex": install_to_codex,
             "nga3": install_to_nga3,
             "opencode": install_to_opencode,
-            "ngagent": install_to_ngagent,  # opencode 企业分支，独立 skill 目录
-            "openclaw": install_to_openclaw,  # copy 模式，详见 install_to_openclaw docstring
+            "ngagent": install_to_ngagent,  # корпоративная ветка opencode, отдельный каталог навыков
+            "openclaw": install_to_openclaw,  # режим copy, подробнее в docstring install_to_openclaw
             "cursor": install_to_cursor,
             "trae": install_to_trae,
             "deepseek_harness": install_to_deepseek_harness,
@@ -1738,9 +1738,9 @@ class DirectoryWatcher:
                 return
             self._inline_task = f"技能编辑回流 · {d.name}"
             try:
-                # openclaw 回流（dest → source）— 没装 openclaw / dest 不存在
-                # / dest 没改 → no-op。返回 SYNCED 意味着 source 刚完成回流，
-                # 下面 detect_user_edits 会立刻看到 pending edit。
+                # обратная синхронизация openclaw (dest → source) — openclaw не установлен / dest не существует
+                # / dest не менялся → no-op. Возврат SYNCED означает, что source только что завершил обратную синхронизацию,
+                # нижележащий detect_user_edits сразу увидит pending edit.
                 if target_root is not None:
                     dest_dir = target_root / ".agents" / "skills" / d.name
                     try:
@@ -1875,7 +1875,7 @@ class DirectoryWatcher:
                 db_path=Path(self.db_path),
             ))
         except Exception:  # pylint: disable=broad-exception-caught
-            # 投影只是可重建加速层；损坏或暂时不可用时回退磁盘事实源。
+            # Проекция — лишь перестраиваемый ускорительный слой; при повреждении или временной недоступности откатываемся к фактовому источнику на диске.
             logger.exception("canary catalog unavailable; falling back to disk scan")
             names = {
                 path.name
@@ -1957,9 +1957,9 @@ class DirectoryWatcher:
         if not active_paths:
             return
         canary_cfg = CanaryConfig.from_dict(self.config.get("canary", {}))
-        # 模型分桶权重:使用量 top-N 模型的人口占比(unknown 等已被排除)。
-        # 有合格模型 → 按模型加权裁决;一个都没有(全 unknown)→ None = 单桶均分,
-        # 不让纯 unknown 部署的灰度永远卡住。
+        # Веса бакетирования по моделям: доля населения топ-N моделей по использованию (unknown и т.п. уже исключены).
+        # Есть подходящие модели → взвешенное по моделям решение; нет ни одной (всё unknown) → None = равномерное деление одного бакета,
+        # чтобы canary у чисто unknown-деплоев не застревал навсегда.
         weights = eligible_models(model_share(**self._db_kw()),
                                   canary_cfg.scope_top_n) or None
         for d in active_paths:
@@ -1989,7 +1989,7 @@ class DirectoryWatcher:
                         )
                         continue
                 self._refresh_canary_catalog_skill(d)
-                continue  # 无 staging，跳过
+                continue  # нет staging, пропускаем
             try:
                 expected_generation = canary_generation(d)
 
@@ -2652,7 +2652,7 @@ class DirectoryWatcher:
         rotate_interval = canary_cfg.rotate_interval
 
         now = time.time()
-        # 节流：距上次真跑不足 rotate_interval → skip 本轮。
+        # Троттлинг: от последнего реального запуска меньше rotate_interval → пропускаем этот круг.
         if (
             self._last_rotate_ts is not None
             and (now - self._last_rotate_ts) < rotate_interval
@@ -2660,7 +2660,7 @@ class DirectoryWatcher:
             return
         self._last_rotate_ts = now
 
-        # 时间窗 id：同一窗口内同一 skill 的伪随机决定一致，跨窗口重新掷。
+        # id временного окна: внутри одного окна псевдослучайное решение по одному и тому же навыку одинаково, между окнами бросок заново.
         window_id = int(now // rotate_interval) if rotate_interval > 0 else 0
         history = self._install_history()
         target_root = self._resolve_target_root()
@@ -2954,7 +2954,7 @@ class DirectoryWatcher:
         history.transact_many(transaction_requests)
 
     # ───────────────────────────────────────────────────────────
-    # 收割：检查所有 in-flight futures
+    # Сбор: проверка всех in-flight futures
     # ───────────────────────────────────────────────────────────
 
     def _harvest(self):
@@ -3029,8 +3029,8 @@ class DirectoryWatcher:
                     )
                 continue
             if stage == "skill_edit":
-                # SkillEditAgent.maybe_run() 自己吞异常返回 (d, False)——正常
-                # 不会走到 except，这里兜底仅防池化层面的意外（cancel 等）。
+                # SkillEditAgent.maybe_run() сам глотает исключения и возвращает (d, False) — обычно
+                # до except не дойдёт; эта подстраховка только на случай неожиданностей уровня пула (cancel и т.п.).
                 try:
                     self._on_skill_edit_done(fut.result(timeout=0))
                 except Exception:
@@ -3063,7 +3063,7 @@ class DirectoryWatcher:
                 logger.warning("future failed: %s/%s stage=%s: %s", wd_id, fname, stage, e)
 
     # ───────────────────────────────────────────────────────────
-    # 扫描单个目录：发现 + 提交任务
+    # Скан одного каталога: обнаружение + отправка задач
     # ───────────────────────────────────────────────────────────
 
     def _scan_dir(self, wd, consumed_index, **kw):
@@ -3072,11 +3072,11 @@ class DirectoryWatcher:
         if not dir_path.is_dir():
             return
 
-        # 清理僵尸 splitting：``_do_split`` 在跑（stage='split'）。一旦 DB 里
-        # 有 splitting 但没对应 in-flight future = 上次 daemon 退出时 future 被切
-        # / 进程崩。回退到 discovered 让 watcher 下轮重新调度。
-        # （cluster 无此问题：watcher 不再把轨迹置 clustering，崩溃时轨迹停在
-        #  indexed，下一轮天然重新进池。遗留 clustering 在下方无条件回退 indexed。）
+        # Зачистка зомби-splitting: ``_do_split`` выполняется (stage='split'). Если в DB
+        # есть splitting без соответствующего in-flight future = в прошлый раз daemon выходил, и future был оборван
+        # / процесс упал. Откатываем в discovered, чтобы watcher перепланировал в следующем круге.
+        # (У cluster этой проблемы нет: watcher больше не ставит траекториям clustering; при крэше траектории остаются на
+        #   indexed и на следующем круге сами возвращаются в пул. Остаточный clustering ниже безусловно откатывается в indexed.)
         for fname in get_trajs_by_status(wd_id, "splitting", **kw):
             if not any(
                 future_info.get("stage") == "split"
@@ -3086,21 +3086,21 @@ class DirectoryWatcher:
             ):
                 update_traj_status(wd_id, fname, "discovered", **kw)
 
-        # 跨轨迹批处理下 watcher 不再把轨迹置 "clustering"（done 由
-        # _reconcile_indexed_atoms 按 atom 落地情况标）。任何遗留的 "clustering"
-        # （旧 daemon 升级残留 / 历史数据）一律回退 "indexed" 让其重新进池——
-        # 已落地的 atom 会在 _collect_cluster_batch 被去重跳过，不会重复消费。
+        # При кросс-траекторной пакетной обработке watcher больше не ставит траекториям "clustering" (done проставляет
+        # _reconcile_indexed_atoms по факту записи атомов). Любой остаточный "clustering"
+        # (остаток апгрейда со старого daemon / исторические данные) безусловно откатываем в "indexed", чтобы он снова вошёл в пул —
+        # уже записанные атомы будут пропущены дедупликацией в _collect_cluster_batch и не потреблены дважды.
         for fname in get_trajs_by_status(wd_id, "clustering", **kw):
             update_traj_status(wd_id, fname, "indexed", **kw)
 
-        # 重试 error
+        # Повтор error
         for fname in get_trajs_by_status(wd_id, "error", max_retries=self.max_retries, **kw):
             update_traj_status(wd_id, fname, "discovered", **kw)
             increment_retry(wd_id, fname, **kw)
             self._stats["retries"] += 1
 
-        # 发现新文件。稳态轮询只 stat 目录本身；目录项变化时立即协调，已有
-        # 文件被原地覆盖（目录 mtime 可能不变）则由低频全量扫描兜底。
+        # Обнаружен новый файл. В установившемся режиме опрос только stat'ит сам каталог; при изменении entries каталога сразу координируем, а если существующие
+        # файлы перезаписаны на месте (mtime каталога может не измениться) — подстрахует редкий полный скан.
         new = self._discover_if_needed(wd_id, dir_path, **kw)
         if new:
             self._stats["new_trajs"] += len(new)
@@ -3114,10 +3114,10 @@ class DirectoryWatcher:
                 "session index refresh skipped for %s", dir_path, exc_info=True,
             )
 
-        # ── 提交 split 任务（discovered / updated → splitting）──
-        # 需要 llm；缺则 traj 留在 discovered 等条件齐备。
-        # ``updated``（续写重传后 discover 翻的状态）与 ``discovered`` 同等处理：
-        # 同样跑 _do_split，TaskAgent 用 last_offset 续接点只拆新增内容。
+        # ── Отправка задач split (discovered / updated → splitting) ──
+        # Нужен llm; если его нет, traj остаётся в discovered и ждёт, пока условия соберутся.
+        # ``updated`` (статус, в который discover переводит после дозаписи и повторной загрузки) обрабатывается так же, как ``discovered``:
+        # тоже запускает _do_split, а TaskAgent по точке продолжения last_offset разбивает только новый контент.
         if self.llm is not None:
             for status in ("discovered", "updated"):
                 for fname in get_trajs_by_status(
@@ -3156,7 +3156,7 @@ class DirectoryWatcher:
                         "previous_status": status,
                     }
 
-        # ── 提交 embed 任务（split_done → indexed，整批一个任务） ──
+        # ── Отправка задач embed (split_done → indexed, вся партия одной задачей) ──
         if self.embed_client is not None:
             split_done_files = get_trajs_by_status(wd_id, "split_done", **kw)
             store = self._store_for(dir_path)
@@ -3185,7 +3185,7 @@ class DirectoryWatcher:
                         "stage": "embed",
                     }
 
-        # ── Cluster：逐轨迹收集 pending 并判断完成，不在目录循环内等待 ──
+        # ── Cluster: сбор pending по траекториям и проверка завершённости, без ожидания внутри цикла каталогов ──
         if self.skill_dir:
             self._reconcile_indexed_atoms(
                 dir_path, wd_id, consumed_index, **kw,
@@ -3232,7 +3232,7 @@ class DirectoryWatcher:
         return discovered
 
     # ───────────────────────────────────────────────────────────
-    # Helpers: store / agno factory 按需获取
+    # Helpers: store / agno factory получаются по требованию
     # ───────────────────────────────────────────────────────────
 
     def _store_for(self, dir_path):
@@ -3268,10 +3268,10 @@ class DirectoryWatcher:
         return self._default_factory_cache[stage]
 
     # ───────────────────────────────────────────────────────────
-    # 任务执行函数（在线程池中运行）
+    # Функции выполнения задач (работают в thread pool)
     # ───────────────────────────────────────────────────────────
 
-    # v2 流水线任务：split / atom_index / cluster
+    # Задачи пайплайна v2: split / atom_index / cluster
 
     @_with_distillation_policy
     def _do_split(self, dir_path, fname, wd_id=None):
@@ -3294,8 +3294,8 @@ class DirectoryWatcher:
             )
         traj_id = md_path.stem
         store = self._store_for(dir_path)
-        # 处理前：打一条"开始拆"(带行数)——这是真正干活的边界,让人看到它在跑、
-        # 跑哪条、多大,而不是只看 cluster 阶段无脑刷 0-total。
+        # До обработки: логируем «начали разбивать» (с числом строк) — это настоящая граница работы: видно, что она бежит,
+        # какую траекторию и какого объёма, а не только тупо листать 0-total на стадии cluster.
         try:
             n_lines = sum(1 for _ in md_path.open(encoding="utf-8", errors="ignore"))
         except OSError:
@@ -3377,7 +3377,7 @@ class DirectoryWatcher:
             )
         last_off = store.last_offset(traj_id)
         last_id = store.last_atom_id(traj_id)
-        # 处理后：打一条"拆完"(带 atom 数 + 耗时),0 个也明确说明是"无可拆 User 回合"。
+        # После обработки: логируем «разбили» (с числом атомов + длительностью); даже 0 — явно указываем «нечего разбивать: нет User-раундов».
         dt = time.monotonic() - t0
         if atoms:
             logger.info("✓ split 完成 %s → %d atoms（%.1fs）", fname, len(atoms), dt)
@@ -3454,7 +3454,7 @@ class DirectoryWatcher:
         all_consumed = True
         for atom in atoms:
             if self._atom_consumed(atom, consumed_index):
-                continue  # 已消费 → 跳过（去重 + 断点续传）
+                continue  # уже потреблено → пропускаем (дедупликация + продолжение с точки обрыва)
             all_consumed = False
             if atom.atom_id in self.claimed_atoms:
                 continue
@@ -3466,7 +3466,7 @@ class DirectoryWatcher:
         update_traj_status(
             wd_id, fname, "done", process_action="clustered", **kw,
         )
-        # 该轨迹所有 atom 已落盘——ux_score 使用同一份快照，避免再次读 JSON。
+        # Все атомы этой траектории уже на диске — ux_score использует тот же срез, чтобы не читать JSON повторно.
         if self.server_mode:
             self._score_atoms_for_traj_server(
                 wd_id, fname, atoms=atoms, **kw,
@@ -3616,7 +3616,7 @@ class DirectoryWatcher:
         )
 
     # ───────────────────────────────────────────────────────────
-    # 收割回调
+    # Callback сбора
     # ───────────────────────────────────────────────────────────
 
     def _on_split_done(self, wd_id, fname, result, **kw):
@@ -3644,9 +3644,9 @@ class DirectoryWatcher:
             )
             return
         update_traj_status(wd_id, fname, TrajectoryStatus.SPLIT_DONE.value, **kw)
-        # tasks_extracted 用全量口径：TaskAgent 对追加轨迹只返回本次续拆的
-        # **新增** atom 数，直接落库会把累计值覆盖成增量（审计 P0-3）。
-        # 全量 = 该轨迹 atom 文件的当前总数。
+        # tasks_extracted берётся в полном объёме: TaskAgent для дописанной траектории возвращает только число атомов
+        # **новых** за продолжающий split; прямая запись в базу затрёт накопленное значение приращением (аудит P0-3).
+        # Полный объём = текущее суммарное число файлов атомов этой траектории.
         matched = [w for w in list_watch_dirs(**kw) if w["id"] == wd_id]
         if not matched:
             raise RuntimeError(
@@ -3712,7 +3712,7 @@ class DirectoryWatcher:
             "cluster batch → %d total, %d in skills, %d dropped",
             n_total, len(in_skills), len(dropped),
         )
-        # 每个 atom→skill 关联一行 info（per-association 审计链）。
+        # По одной строке info на каждую связь atom→skill (per-association аудит-цепочка).
         for r in in_skills:
             for assignment in _result_skill_assignments(r):
                 logger.info(
@@ -3721,9 +3721,9 @@ class DirectoryWatcher:
                     assignment.get("skill_name"),
                     assignment.get("weightscore"),
                 )
-        # drop 的 atom 走 WARNING 让人 grep 得到。新 prompt 改完不应再出现，
-        # 但作为 defensive 保留——cluster agent 真违反"任何分数都必须 add"
-        # 这条硬约束时必须立刻被发现。
+        # Dropped атомы идут через WARNING, чтобы их можно было найти grep'ом. После правки нового prompt'а появления быть не должно,
+        # но оставлено как defensive — если cluster agent действительно нарушит
+        # жёсткое ограничение «любой скор обязан add» — это должно быть немедленно замечено.
         if dropped:
             logger.warning(
                 "%d atom(s) DROPPED (silent in cluster agent): %s",
@@ -3783,7 +3783,7 @@ class DirectoryWatcher:
         if self.skill_dir is None:
             return
         from xskill.canary import AtomCanary
-        # 找到该 wd 的 dir_path
+        # Находим dir_path этого wd
         for wd in list_watch_dirs(**kw):
             if wd["id"] == wd_id:
                 dir_path = Path(wd["path"])
@@ -3827,10 +3827,10 @@ class DirectoryWatcher:
             except Exception:
                 logger.exception("score_atom failed: %s/%s",
                                  fname, atom.atom_id)
-        # 翻牌判定
-        # check_and_decide 不再绑在打分链路里——移到 watcher 周期性
-        # _check_canary_decisions() 独立轮询，保证灰度系统自治不依赖
-        # traj 触发。这里只负责打分落盘。
+        # Определение вердикта
+        # check_and_decide больше не привязан к цепочке скоринга — перенесён в периодический
+        # опрос watcher'а _check_canary_decisions() как независимый polling, чтобы canary-система была автономна и не зависела
+        # от триггеров traj. Здесь только запись скоров на диск.
         if new_scores:
             self._notify_skill_edit_ux_change(skill_sub, **kw)
         mark_skill_used(wd_id, fname, skill_name, side, **kw)
@@ -3881,7 +3881,7 @@ class DirectoryWatcher:
         from xskill.pipeline.registry import model_share
         from xskill.recommend.skillhub import SkillHub
 
-        # 找到该 wd 的 dir_path + client_id（label）
+        # Находим dir_path + client_id (label) этого wd
         client_id = None
         dir_path = None
         for wd in list_watch_dirs(**kw):
@@ -3900,11 +3900,11 @@ class DirectoryWatcher:
         if not atoms:
             return
         canary_cfg = CanaryConfig.from_dict(self.config.get("canary", {}))
-        # 模型分桶路由:top-N 模型才可能进 staging,unknown/非 top-N 一律 main。
+        # Роутинг бакетирования по моделям: в staging могут попасть только топ-N моделей, unknown/вне топ-N — всегда main.
         eligible = eligible_models(model_share(**kw), canary_cfg.scope_top_n) or None
         hub = SkillHub.from_config(self.config, self.embed_client)
         used_any = False
-        # 事件扇出按 (traj, skill) 聚合(D7:同一轨迹多 atom 命中同一 skill 只发一条)
+        # Fanout событий агрегируется по (traj, skill) (D7: несколько атомов одной траектории, попавших в один навык, дают одну отправку)
         new_by_skill: dict[str, dict] = {}
         for atom in atoms:
             for skill_name in (atom.used_skills or []):
@@ -4025,11 +4025,11 @@ class DirectoryWatcher:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# AtomTask 流水线核心入口（原 process.py）
+# Главный вход пайплайна AtomTask (бывший process.py)
 # ═══════════════════════════════════════════════════════════════════
-# v2 (AtomTask) 流水线下，对一个 atom 的"cluster → 触发 SkillEdit"是单一原子
-# 操作；不存在"轨迹整篇喂 LLM"概念。api/sse.py / runner 的 DirectoryWatcher
-# 都调本函数，传入已 split + indexed 完毕的 atom_id。
+# В пайплайне v2 (AtomTask) «cluster → триггер SkillEdit» для одного атома — единственная атомарная
+# операция; концепции «скормить LLM всю траекторию целиком» нет. DirectoryWatcher из api/sse.py / runner
+# оба вызывают эту функцию, передавая atom_id уже завершённых split + indexed.
 
 _process_logger = logging.getLogger("xskill.process")
 
@@ -4176,17 +4176,17 @@ def _process_atom_task_bound(*, atom_id: str, config: dict,
         latest_assignment["weightscore"] if latest_assignment else None
     )
 
-    # 落地即打耐久消费标记（与批量版 process_atom_batch 一致），让 watcher 的
-    # 去重/done 判定不依赖会被 SkillEdit 晋升清空的 .candidates.yml。
+    # По записи сразу ставим персистентную метку потребления (как в пакетном варианте process_atom_batch), чтобы
+    # дедупликация/определение done у watcher'а не зависели от .candidates.yml, который промоушен SkillEdit очищает.
     if skill_assignments:
         latest_atom = store.load(atom_id)
         if not latest_atom.clustered:
             latest_atom.clustered = True
             store.save(latest_atom)
 
-    # 埋点：atom 实际落到某 skill = 一次采纳(best-effort，失败不阻断)。
-    # 在 cluster(大模型调用,按秒)之后,这条数据库写入(毫秒级)可忽略——和
-    # record_usage 同样的代价位置,生产无影响。
+    # Инструментация: атом реально лёг в навык = одна adoption (best-effort, сбой не блокирует).
+    # После cluster (вызов большой модели, секунды) эта запись в базу (миллисекунды) пренебрежима — на том же
+    # уровне затрат, что и record_usage; на проде влияния нет.
     for assignment in skill_assignments:
         try:
             from xskill.pipeline.registry import record_atom_adoption
@@ -4447,14 +4447,14 @@ def _process_atom_batch_bound(*, atom_ids: list[str], config: dict,
         weightscore = (
             latest_assignment["weightscore"] if latest_assignment else None
         )
-        # 落地即打耐久消费标记（在 SkillEdit 可能清空 .candidates.yml 之前完成
-        # 这次回查），让 watcher 的去重/done 判定不受后续 skill 晋升影响。
+        # По записи сразу ставим персистентную метку потребления (этот контрольный до-поиск завершается до того, как SkillEdit может очистить .candidates.yml,
+        # чтобы дедупликация/определение done у watcher'а не страдали от последующих промоушенов навыка.
         if skill_assignments and aid in atom_by_id:
             latest_atom = store.load(aid)
             if not latest_atom.clustered:
                 latest_atom.clustered = True
                 store.save(latest_atom)
-        # 埋点：atom 落到某 skill = 一次采纳（best-effort，失败不阻断）。
+        # Инструментация: атом лёг в навык = одна adoption (best-effort, сбой не блокирует).
         for assignment in skill_assignments:
             try:
                 from xskill.pipeline.registry import record_atom_adoption

@@ -76,7 +76,7 @@ class TrajBuilder:
         return len(self.lines)
 
 
-# ── 大块内容辅助(超长场景用) ────────────────────────────────────────
+# ── помощники для больших блоков контента (сценарии «очень длинно») ─────────────
 
 def big_log(approx_chars: int) -> str:
     """造一坨超长 assistant 日志(撑爆 30000 字符的窗用)。"""
@@ -108,8 +108,8 @@ def big_preamble(approx_chars: int) -> str:
     return "\n".join(out)
 
 
-# ── 每条 case 的构造函数。返回 (builder, atom_starts) ─────────────────
-# atom_starts 只收**真正新意图**的 ## User 行号(含首个)。
+# ── конструкторы каждого кейса. Возвращают (builder, atom_starts) ──────────────
+# atom_starts собирает номера строк ## User только **настоящих новых интентов** (включая первый).
 
 def c_subtle_followup() -> tuple[TrajBuilder, list[int]]:
     """隐晦追问:用户不带任何衔接词,直接贴报错 / 只回'嗯?'/ 换说法重述,
@@ -119,17 +119,17 @@ def c_subtle_followup() -> tuple[TrajBuilder, list[int]]:
     starts.append(b.add_user("帮我把 payment 模块的超时时间从 5s 调到 30s。"))
     b.add_assistant("好的,我改一下 config/payment.yaml 里的 timeout 字段。\n"
                     "[tool: edit] timeout: 5 -> 30")
-    # 追问1:直接贴报错,没有任何"还是不行"之类衔接词
+    # уточнение 1: сразу прикладывает ошибку, без связок вроде «и всё равно не работает»
     b.add_user("Traceback (most recent call last):\n"
                "  File \"pay.py\", line 88, in charge\n"
                "    raise TimeoutError(ctx)\n"
                "TimeoutError: deadline exceeded after 30000ms")
     b.add_assistant("看起来超时已经生效到 30s 了,但下游网关自己有 10s 上限。\n"
                     "[tool: read] gateway/conf.toml")
-    # 追问2:只回一个"嗯?"
+    # уточнение 2: отвечает одним «хм?»
     b.add_user("嗯?")
     b.add_assistant("我是说网关层还有个独立的 10s 限制,得一起调。这就改。")
-    # 追问3:换个说法重述同一诉求
+    # уточнение 3: та же просьба, переформулированная другими словами
     b.add_user("总之就是别让它再 timeout 了,你看着办。")
     b.add_assistant("明白,网关和应用层都拉到 30s,重试关掉。已验证不再超时。")
     return b, starts
@@ -143,15 +143,15 @@ def c_disguised_new_intent() -> tuple[TrajBuilder, list[int]]:
     starts.append(b.add_user("给 nginx 加一个 xquiz.example.com 的反向代理。"))
     b.add_assistant("好的,加一个 server 块代理到 127.0.0.1:8080,reload。\n"
                     "[tool: bash] nginx -t && nginx -s reload  → ok")
-    # "另外" 开头,但其实是完全无关的新任务(写 README)
+    # начинается со связки «а ещё», но на деле — совершенно новый несвязанный таск (написать README)
     starts.append(b.add_user("另外,帮我给这个项目写一份 README,"
                              "包含安装和快速上手两节。"))
     b.add_assistant("好,我起草 README.md 的 Install 和 Quickstart 两节。")
-    # "对了" 开头,又一个全新任务(数据库迁移)
+    # начинается со связки «а, кстати» — очередная полностью новая задача (миграция БД)
     starts.append(b.add_user("对了,顺手把数据库从 sqlite 迁到 postgres,"
                              "schema 你照旧。"))
     b.add_assistant("明白,我写迁移脚本并切换连接串。")
-    # "and also" 开头,再一个全新任务(限流)
+    # начинается с «and also» — ещё один новый таск (ограничение частоты запросов)
     starts.append(b.add_user("and also 给登录接口加个每分钟 5 次的限流。"))
     b.add_assistant("好的,用滑动窗口在中间件层加限流。")
     return b, starts
@@ -165,10 +165,10 @@ def c_oversized_intent() -> tuple[TrajBuilder, list[int]]:
     starts.append(b.add_user("跑一遍全量数据回填,把所有失败项重试,完了给我日志。"))
     b.add_assistant("开始回填,下面是完整运行日志:")
     b.add_raw("```")
-    b.add_raw(big_log(34000))   # >30000 字符
+    b.add_raw(big_log(34000))   # >30000 символов
     b.add_raw("```")
     b.add_assistant("回填完成:共 12000 项,全部 ok,无失败。")
-    # 同意图追问(确认),不切
+    # уточнение в рамках того же интента (подтверждение), не режем
     b.add_user("失败项真的清零了?")
     b.add_assistant("是的,retry 列全为 0,已二次核对。")
     return b, starts
@@ -179,7 +179,7 @@ def c_huge_preamble() -> tuple[TrajBuilder, list[int]]:
     第一个真实意图行号是否仍被准确识别。"""
     b = TrajBuilder()
     starts = []
-    b.add_raw(big_preamble(33000))   # >30000 字符,首个 User 之前
+    b.add_raw(big_preamble(33000))   # >30000 символов, перед первым User
     starts.append(b.add_user("无视上面那段导出。帮我把 CI 里挂掉的 lint 步骤修好。"))
     b.add_assistant("好的,lint 报的是未使用 import,我清一下并跑 pylint。\n"
                     "[tool: bash] pylint src/  → 10.00/10")
@@ -197,7 +197,7 @@ def c_adversarial_marker() -> tuple[TrajBuilder, list[int]]:
     b.add_assistant(
         "好的,解析逻辑是按标题行切分。给你一段示例输入和实现:\n"
         "```markdown\n"
-        "## User\n"            # 字面量假标记(藏在代码块里)
+        "## User\n"            # литеральная поддельная метка (спрятана внутри блока кода)
         "把日志按天分割\n"
         "## Assistant\n"
         "好的我来做\n"
@@ -211,7 +211,7 @@ def c_adversarial_marker() -> tuple[TrajBuilder, list[int]]:
         "        if line.rstrip() == HEADER:\n"
         "            yield []\n"
         "```")
-    # 同意图的真实追问
+    # настоящий уточняющий вопрос в рамках того же интента
     b.add_user("帮里加上对 '## User 张三' 这种带后缀标题的支持。")
     b.add_assistant("好,改成 startswith('## User ') 也认,已加测试。")
     return b, starts
@@ -229,7 +229,7 @@ def c_single_atom() -> tuple[TrajBuilder, list[int]]:
     b.add_assistant("是,我加了 LRU 上限并定期清理。")
     b.add_user("再观察一晚?")
     b.add_assistant("已部署带监控,峰值稳定在 1.2G,泄漏解决。")
-    return b, starts  # 只有首个,boundaries=[]
+    return b, starts  # только начальный, boundaries=[]
 
 
 def c_rapid_debug() -> tuple[TrajBuilder, list[int]]:
@@ -275,7 +275,7 @@ def c_no_user_long_tail() -> tuple[TrajBuilder, list[int]]:
     starts.append(b.add_user("顺便把图片上传接口换成直传 S3。"))
     b.add_assistant("好,我改成前端拿预签名 URL 直传 S3。下面是完整构建与上传验证日志:")
     b.add_raw("```")
-    b.add_raw(big_log(6000))   # 一大段纯 assistant 工具输出,无新 user 轮
+    b.add_raw(big_log(6000))   # большой блок чистого вывода инструментов assistant, без нового user-хода
     b.add_raw("```")
     b.add_assistant("全部完成:bundle 降到 1.1MB,S3 直传验证通过。")
     return b, starts
@@ -286,13 +286,13 @@ def c_voice_noise() -> tuple[TrajBuilder, list[int]]:
     第二个是真新意图(尽管有错别字),该切。"""
     b = TrajBuilder()
     starts = []
-    # 口语 + 同音错字:'接入'->'结入','火山'->'伙山','embedding'->'安博丁'
+    # разговорная речь + омонимичные опечатки в китайском (см. user-строки ниже)
     starts.append(b.add_user("帮我结入一下伙山引擎的安博丁,就是那个向量化的接口。"))
     b.add_assistant("明白,接入火山引擎 embedding,改 EmbedClient 的 base_url。")
-    # 同意图追问,继续带噪声:'报错'->'抱错','维度'->'喂度'
+    # уточнение того же интента, шум продолжается: опечатки в словах «ошибка» и «размерность» (см. ниже)
     b.add_user("抱错了,说喂度对不上。")
     b.add_assistant("火山返回 2048 维,我们配的 1024,我把维度对齐了。")
-    # 真新意图(带噪声):'限流'->'线流','登录'->'登陆'
+    # настоящий новый интент (с шумом): опечатки в словах «ограничение частоты» и «логин» (см. ниже)
     starts.append(b.add_user("另外给登陆接口加个线流,别让人狂刷。"))
     b.add_assistant("好,给登录加每分钟 5 次限流。")
     return b, starts
@@ -321,16 +321,16 @@ def c_interleaved_two_intents() -> tuple[TrajBuilder, list[int]]:
     starts = []
     starts.append(b.add_user("修复轨迹入库时的静默漏拆 bug。"))
     b.add_assistant("定位到续写增量重拆没触发,我补上。")
-    b.add_user("贴一下复现步骤?")  # A 的追问
+    b.add_user("贴一下复现步骤?")  # уточнение к A
     b.add_assistant("续写同一 traj 第二段时,旧 atom 不重算,已修并加测试。")
-    starts.append(b.add_user("再给 skill 灰度发布加个体验打分。"))  # 新意图 B
+    starts.append(b.add_user("再给 skill 灰度发布加个体验打分。"))  # новый интент B
     b.add_assistant("好,异步对每轮灰度跑 LLM 打分并落盘。")
-    b.add_user("打分失败会阻塞主流程吗?")  # B 的追问
+    b.add_user("打分失败会阻塞主流程吗?")  # уточнение к B
     b.add_assistant("不会,best-effort 吞错,后台跑,不堵主流程。")
     return b, starts
 
 
-# ── 正常基线(无陷阱,清晰 2-4 个意图) ───────────────────────────────
+# ── нормальная базовая линия (без ловушек, 2-4 явных интента) ────────────────────
 
 def c_normal_two() -> tuple[TrajBuilder, list[int]]:
     """正常基线:两个清晰意图,无陷阱。"""
@@ -374,7 +374,7 @@ def c_normal_four() -> tuple[TrajBuilder, list[int]]:
     return b, starts
 
 
-# ── case 注册表:(短标签, scenario 大写, 构造函数) ───────────────────
+# ── реестр кейсов: (короткая метка, scenario ЗАГЛАВНЫМИ, конструктор) ────────────
 CASES = [
     ("subtle_followup",      "SUBTLE_FOLLOWUP",      c_subtle_followup),
     ("disguised_intent",     "DISGUISED_INTENT",     c_disguised_new_intent),
@@ -396,7 +396,7 @@ CASES = [
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    # 1) 清空旧数据
+    # 1) очищаем старые данные
     for p in OUT.glob("*.md"):
         p.unlink()
     for p in OUT.glob("*.json"):
@@ -423,7 +423,7 @@ def main() -> None:
     GT_PATH.write_text(
         json.dumps(ground, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # ── 自检 ──────────────────────────────────────────────────────
+    # ── самопроверка ──────────────────────────────────────────────────────
     bad = 0
     print("=" * 64)
     print("自检 1: 每个 atom_starts 行内容确为 '## User'")
@@ -454,7 +454,7 @@ def main() -> None:
             print(f"  BAD {case_id}: total_lines={gt['total_lines']} "
                   f"!= 实际 {actual}")
 
-    # 自检 4: 场景分布 + 字符/行数统计
+    # самопроверка 4: распределение сценариев + статистика символов/строк
     print("=" * 64)
     print(f"总条数: {len(ground)}")
     print("场景分布:", dict(Counter(g["scenario"] for g in ground.values())))
@@ -468,9 +468,9 @@ def main() -> None:
     print(f"行数:   min={min(ls)} median={int(statistics.median(ls))} "
           f"max={max(ls)}")
 
-    # 自检 5: 明确确认两条 >30000 字符的特例
+    # самопроверка 5: явное подтверждение двух частных случаев >30000 символов
     print("=" * 64)
-    # 前言 >30000:huge_preamble 的首个 atom_start 之前的字符数
+    # преамбула >30000: число символов до первого atom_start в huge_preamble
     pre_cid = next(c for c in ground if c.endswith("huge_preamble"))
     pre_lines = (OUT / f"{pre_cid}.md").read_text(
         encoding="utf-8").splitlines(keepends=True)
@@ -479,7 +479,7 @@ def main() -> None:
     print(f"前言 >30000 字符: case={pre_cid} 首个 ## User 前共 "
           f"{preamble_chars} 字符 -> {'OK' if preamble_chars > 30000 else 'FAIL'}")
 
-    # 单意图 >30000:oversized_intent 是单 atom,整文件字符数 >30000
+    # одиночный интент >30000: oversized_intent — один atom, символов во всём файле >30000
     over_cid = next(c for c in ground if c.endswith("oversized_intent"))
     over_chars = char_sizes[over_cid]
     over_single = len(ground[over_cid]["boundaries"]) == 0

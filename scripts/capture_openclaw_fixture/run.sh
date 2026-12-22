@@ -1,5 +1,5 @@
 #!/bin/bash
-# 容器入口：跑一次 openclaw agent --local，把产生的 trajectory.jsonl 输出到 /output/
+# точка входа контейнера: один раз прогнать openclaw agent --local и вывести полученный trajectory.jsonl в /output/
 set -e
 
 if [ -z "${DEEPSEEK_API_KEY:-}" ]; then
@@ -9,7 +9,7 @@ fi
 
 mkdir -p /work/.openclaw/workspace /output
 
-# 用一句明确要用工具的话触发 tool_use（exec 是 openclaw bundled tool）
+# триггерим tool_use фразой, явно требующей инструмент (exec — bundled tool у openclaw)
 echo "=== running openclaw agent ==="
 openclaw agent --local --message "Use the exec tool to run 'ls /etc | head -5' and show me the output." --json \
     > /output/agent_output.json 2> /output/agent_stderr.log \
@@ -18,7 +18,7 @@ openclaw agent --local --message "Use the exec tool to run 'ls /etc | head -5' a
 echo "=== agent done; trajectory files: ==="
 find /work/.openclaw/agents -name '*.trajectory.jsonl' -print0 | xargs -0 ls -la
 
-# 把产生的 trajectory 拷出
+# выносим полученную траекторию наружу
 TRAJ_FILE=$(find /work/.openclaw/agents -name '*.trajectory.jsonl' | head -1)
 if [ -z "$TRAJ_FILE" ]; then
     echo "no trajectory.jsonl produced" >&2
@@ -26,7 +26,7 @@ if [ -z "$TRAJ_FILE" ]; then
 fi
 cp "$TRAJ_FILE" /output/openclaw_session.trajectory.jsonl
 
-# 顺手也拷一份配套的 runtime jsonl 和 pointer，便于排查
+# заодно копируем соответствующие runtime jsonl и pointer — это упрощает разбор инцидентов
 RUNTIME_FILE=$(find /work/.openclaw/agents -name '*.jsonl' ! -name '*.trajectory.jsonl' ! -name '*.bak-*' ! -name '*.reset.*' | head -1)
 [ -n "$RUNTIME_FILE" ] && cp "$RUNTIME_FILE" /output/openclaw_session.runtime.jsonl
 

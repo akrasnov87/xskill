@@ -72,13 +72,13 @@ import tempfile
 import traceback
 from pathlib import Path
 
-# bench 目录自身在 sys.path 上(evaluate 是同目录平铺模块)。
+# каталог bench сам лежит в sys.path (evaluate — плоский модуль в том же каталоге).
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import evaluate as E  # noqa: E402
 
-# 把 src/ 挂上去,直接 import 生产代码(不装包也能跑)。
+# подключаем src/, напрямую импортируем продакшн-код (запуск без установки пакета).
 REPO_ROOT = HERE.parent.parent
 SRC = REPO_ROOT / "src"
 if str(SRC) not in sys.path:
@@ -101,7 +101,7 @@ DEEPSEEK_MODEL = "deepseek-v4-flash"
 
 
 # --------------------------------------------------------------------------- #
-# deepseek 工厂                                                                 #
+# Фабрика deepseek                                                            #
 # --------------------------------------------------------------------------- #
 def _read_deepseek_key() -> str:
     """从 ``~/.aikey`` 正则抠 ``DEEPSEEK_API_KEY``;缺则报错(不写 fallback)。"""
@@ -146,7 +146,7 @@ def make_deepseek_factory():
 
 
 # --------------------------------------------------------------------------- #
-# 单条 case 跑拆分器 -> 预测                                                     #
+# Прогон сплиттера по одному кейсу -> предсказание                       #
 # --------------------------------------------------------------------------- #
 def _atoms_to_prediction(atoms: list, total_lines: int) -> dict:
     """把一条 case 新产 atom 列折成评测器吃的预测 dict。
@@ -188,7 +188,7 @@ def run_one_case(factory, *, traj_id: str, src_md: Path,
             shutil.copyfile(sidecar, staged_md.with_suffix(".json"))
 
         store = AtomTaskStore(root=tmp_root)
-        # skill_dir 给个临时空目录满足白名单契约(本评测不读 skill)。
+        # даём skill_dir временной пустой каталог ради контракта whitelist (эта оценка навыки не читает).
         skill_dir = tmp_root / "_skills"
         skill_dir.mkdir(exist_ok=True)
         agent = TaskAgent(
@@ -199,7 +199,7 @@ def run_one_case(factory, *, traj_id: str, src_md: Path,
         )
         try:
             agent.run(traj_id=traj_id, traj_path=staged_md)
-        except Exception as exc:  # noqa: BLE001 — 把真实错误透传给评测器
+        except Exception as exc:  # noqa: BLE001 — пробрасываем реальные ошибки в evaluate
             return {"boundaries": [], "covered_eof": False, "n_atoms": 0,
                     "error": f"{type(exc).__name__}: {exc}",
                     "traceback": traceback.format_exc()}
@@ -210,7 +210,7 @@ def run_one_case(factory, *, traj_id: str, src_md: Path,
 
 
 # --------------------------------------------------------------------------- #
-# 合成集                                                                        #
+# Синтетический набор                                                        #
 # --------------------------------------------------------------------------- #
 def _synth_cases() -> dict:
     """{case_id: {"src_md": Path, "total_lines": int}}——读 ground_truth + data。"""
@@ -244,7 +244,7 @@ def run_synthetic(factory, *, limit: int | None,
 
 
 # --------------------------------------------------------------------------- #
-# 真实集                                                                        #
+# Реальный набор                                                             #
 # --------------------------------------------------------------------------- #
 def _find_real_md(traj_id: str) -> Path:
     for sub in SESSION_SUBDIRS:
@@ -263,7 +263,7 @@ def run_real(factory, *, limit: int | None,
     真实原文绝不入库:只在运行时从本机读,跑完临时 store 即删。
     """
     ann = json.loads(REAL_ANN.read_text(encoding="utf-8"))
-    # annotations key 带 .md 后缀;归一成 traj_id。
+    # ключи annotations имеют суффикс .md; нормализуем в traj_id.
     norm = {}
     for fname, meta in ann.items():
         tid = fname[:-3] if fname.endswith(".md") else fname
@@ -285,7 +285,7 @@ def run_real(factory, *, limit: int | None,
 
 
 # --------------------------------------------------------------------------- #
-# 选择 / 打印                                                                    #
+# Выбор / вывод                                                              #
 # --------------------------------------------------------------------------- #
 def _select_ids(all_ids: list[str], *, limit: int | None,
                 only: set[str] | None) -> list[str]:

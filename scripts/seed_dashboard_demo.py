@@ -20,7 +20,7 @@ from xskill.pipeline.registry import (
     get_connection, record_atom_adoption, record_canary_decision,
     record_recommendation, record_usage)
 
-# ── watch dirs + 轨迹 + 原子 ────────────────────────────────────────
+# ── watch dirs + траектории + атомы ──────────────────────────────────────────
 conn = get_connection(DB)
 users = [("alice", 6), ("bob", 4), ("m0032", 3)]
 now = datetime.now(timezone.utc)
@@ -65,7 +65,7 @@ for uname, n_traj in users:
 conn.commit()
 conn.close()
 
-# ── skill 仓（main+staging 历史 + 被拒 ref）────────────────────────
+# ── репозитории навыков (история main+staging + отклонённый ref) ───────────────
 SKILL = ROOT / "skill"
 def git(cwd, *args):
     subprocess.run(["git", "-C", str(cwd)] + list(args),
@@ -94,8 +94,8 @@ s1 = mk_skill("nginx-subpath-proxy", "nginx 单文件配置子路径反代到内
               ["v1: 初版蒸馏", "v2: 补 rewrite 规则", "v3: 静态资源相对路径"],
               with_staging=True)
 s2 = mk_skill("pytest-retry-fix", "flaky 单测重试与隔离修复手法", ["v1: 初版蒸馏"])
-# P3 散点 ▲:再补三个与画像主题对应的 skill——描述会被真实 embedding,
-# 三角自然落在各自语义簇附近(git/docker/frontend)。
+# P3 разброс ▲: добавляем ещё три навыка под темы профилей — описания будут считаться
+# настоящим embedding, и треугольники естественно сядут рядом со своими семантическими кластерами (git/docker/frontend).
 mk_skill("git-conflict-resolver",
          "多分支 rebase/merge 冲突的系统化排查与解决手法,含三方冲突整合",
          ["v1: 初版蒸馏"])
@@ -106,7 +106,7 @@ mk_skill("react-render-optimizer",
          "React 长列表卡顿与重渲染性能问题的优化清单(虚拟滚动/memo/懒加载)",
          ["v1: 初版蒸馏"])
 
-# 一次真实的"拒绝"：走 discard_staging 留 refs/rejected
+# одна настоящая «отвергнутая»: через discard_staging остаётся refs/rejected
 from xskill.canary import discard_staging, staging_sha, main_sha
 git(s2, "checkout", "-q", "-b", "staging")
 (s2 / "SKILL.md").write_text("---\nname: pytest-retry-fix\ndescription: bad rewrite\n---\n", encoding="utf-8")
@@ -125,7 +125,7 @@ record_canary_decision(skill="nginx-subpath-proxy", action="promoted",
                        main_sha=main_sha(s1) or "",
                        staging_sha=staging_sha(s1) or "", db_path=DB)
 
-# ── 使用打分（.ux_scores.jsonl）────────────────────────────────────
+# ── оценки использования (.ux_scores.jsonl) ───────────────────────────────────
 import random
 random.seed(7)
 m_sha = main_sha(s1)
@@ -147,7 +147,7 @@ with (s1 / ".ux_scores.jsonl").open("w", encoding="utf-8") as f:
             }) + "\n")
             i += 1
 
-# ── candidates（孵化进度）────────────────────────────────────────
+# ── candidates (прогресс инкубации) ───────────────────────────────────────────
 cand = SKILL / "traj2skill-release"
 cand.mkdir(parents=True)
 (cand / ".candidates.yml").write_text(
@@ -155,13 +155,13 @@ cand.mkdir(parents=True)
     "- atom_id: atom_traj_bob_00_0002\n  weightscore: 3\n"
     "- atom_id: atom_traj_m0032_00_0002\n  weightscore: 2\n", encoding="utf-8")
 
-# ── adoption + 推荐曝光 + 成本 ─────────────────────────────────────
+# ── adoption + показы рекомендаций + стоимость ─────────────────────────────────
 record_atom_adoption(atom_id="atom_traj_alice_00_0001", skill="nginx-subpath-proxy",
                      weightscore=4, was_new=True, db_path=DB)
 record_atom_adoption(atom_id="atom_traj_bob_00_0001", skill="nginx-subpath-proxy",
                      weightscore=3, was_new=True, db_path=DB)
 record_atom_adoption(atom_id="atom_traj_gone_0001", skill="nginx-subpath-proxy",
-                     weightscore=2, was_new=True, db_path=DB)  # 断链演示
+                     weightscore=2, was_new=True, db_path=DB)  # демонстрация обрыва связи
 for u, _ in users:
     record_recommendation(client_id=u, skill="nginx-subpath-proxy", side="main",
                           bucket="recommended", sha=m_sha or "", db_path=DB)
@@ -171,7 +171,7 @@ for step, cost in [("split", 0.8), ("cluster", 1.4), ("skill_edit", 1.2)]:
     record_usage(step=step, model="deepseek-v4", prompt=120000, completion=30000,
                  total=150000, cost_usd=cost, price_source="config", db_path=DB)
 
-# ── team_clients.db（连接状态）─────────────────────────────────────
+# ── team_clients.db (состояния подключений) ───────────────────────────────────
 cdb = sqlite3.connect(str(ROOT / "team_clients.db"))
 cdb.execute("CREATE TABLE clients (client_id TEXT PRIMARY KEY, label TEXT DEFAULT '',"
             " hostname TEXT DEFAULT '', user_name TEXT, joined_at TEXT, last_seen TEXT)")
@@ -182,16 +182,16 @@ for (u, _), ls in zip(users, seen):
                  ls.strftime("%Y-%m-%d %H:%M:%S")))
 cdb.commit(); cdb.close()
 
-# ── P3 画像 + events mini 样例（散点③ / 聚类图 / 世界消息·铃铛）────────
-# 画像 points/兴趣中心/skill 向量 SHALL 用真实 embedding API 计算——原子摘要
-# 文本各不相同、内容真实，走生产同款 SkillRecommendEngine.update_user_interest
-# 链路（含真实 numpy k-means 聚类出 feature_tensor），不再手造随机向量；
-# t-SNE 投影出来的簇分离必须来自真实语义差异，假向量投影出来的分离没有意义。
-# 需要真实 embedding 凭证：环境变量 EMBED_API_KEY / EMBED_BASE_URL / EMBED_MODEL
-# （不在脚本里硬编码密钥）。三个用户:alice/bob 都做 git+docker 开发任务→内容
-# 真实相似→聚类图有真实边;m0032 是 IT 支持角色（不写代码,处理账号/网络/
-# 设备类工单）→与研发内容语义上足够远→冷启动孤立点也是真实相似度算出来的，
-# 不是靠调阈值凑出来的。
+# ── P3 профили + mini-выборка events (разброс③ / график кластеризации / мировые сообщения·колокольчик) ────
+# points профилей / центры интересов / векторы навыков ДОЛЖНЫ считаться через настоящий embedding API — тексты
+# аннотаций атомов различны и содержательны, идёт тот же продакшн-путь SkillRecommendEngine.update_user_interest
+# (включая настоящую кластеризацию numpy k-means в feature_tensor), больше никаких вручную сгенерированных случайных векторов;
+# разделение кластеров на t-SNE-проекции обязано идти от настоящих семантических различий — разделение от фальшивых векторов бессмысленно.
+# Нужны настоящие креды embedding: переменные окружения EMBED_API_KEY / EMBED_BASE_URL / EMBED_MODEL
+# (секреты в скрипте не хардкодим). Три пользователя: alice/bob делают dev-задачи git+docker → содержимое
+# реально похоже → на графике кластеризации настоящие рёбра; m0032 — роль IT-поддержки (не пишет код, разбирает тикеты
+# по учёткам/сетям/оборудованию) → семантически далеко от разработки → точка-одиночка холодного старта тоже получена настоящей метрикой схожести,
+# а не подогнана подкруткой порогов.
 import os
 from xskill.utils.llm import EmbedClient
 from xskill.recommend.engine import SkillRecommendEngine
@@ -208,9 +208,9 @@ embed_client = EmbedClient.from_config({
 TRAJ_ROOT = ROOT / "team_traj"
 PROFILE_DB = ROOT / "team_profile.db"
 
-# 四主题各若干条真实、彼此不同、带具体情境的任务摘要（一到两句话,不是关键词
-# 短语）——t-SNE 靠这些文本本身的真实语义差异分簇,文本越具体、语义差异才
-# 越能被 embedding 模型分开,不是靠人工加噪声撑出来的假分离。
+# по четырём темам — несколько настоящих, различающихся между собой, с конкретным контекстом аннотаций задач
+# (одна-две фразы, а не ключевые слова) — t-SNE делит кластеры по реальным семантическим различиям самих этих текстов;
+# чем конкретнее текст, тем сильнее семантические различия удаётся разделить embedding-модели — никакой фальшивого разделения через искусственный шум.
 _GIT_SUMS = [
     "合并 release 分支时遇到 rebase 冲突,双方都改了同一处逻辑,逐行核对保留双方语义正确的改动后重新跑单测。",
     "误在 detached HEAD 状态下提交了三个 commit,排查后用 cherry-pick 挪回正确分支并清理游离提交。",
@@ -255,8 +255,8 @@ _FRONTEND_SUMS = [
     "路由懒加载的页面切换时会有一瞬间白屏闪烁,加了骨架屏做过渡体验。",
     "移动端点击弹层外部关闭时底层元素也被误触发了点击,修复了事件穿透问题。",
 ]
-# m0032 是 IT 支持角色，不写代码——处理账号/网络/设备类工单，语义上跟研发
-# 任务足够远，聚类图里应该自然孤立（不是调阈值凑出来的）。
+# m0032 — роль IT-поддержки, не пишет код: разбирает тикеты по учёткам/сетям/оборудованию, семантически
+# достаточно далеко от dev-задач — на графике кластеризации должен естественно быть одиноким (это не подогнано порогом).
 _SUPPORT_SUMS = [
     "同事反馈企业邮箱登录一直提示密码错误,远程协助确认账号被误锁,走后台重置密码并重新绑定多因素认证。",
     "新入职同事电脑连不上公司 VPN,排查是客户端证书过期,重新签发证书并指导对方重新导入配置。",
@@ -301,8 +301,8 @@ def _write_atoms(user, themes, *, skill_hits=None):
             }, ensure_ascii=False), encoding="utf-8")
 
 
-# alice: git+docker+frontend（24 原子）；命中五个 skill(原子序号按主题分段:
-# 1-10 git / 11-18 docker / 19-24 frontend),▲ 会散落在对应语义簇附近。
+# alice: git+docker+frontend (24 атома); попадания по пяти навыкам (номера атомов сегментами по темам:
+# 1-10 git / 11-18 docker / 19-24 frontend), ▲ разбросаются вблизи соответствующих семантических кластеров.
 _write_atoms("alice", [("git", _GIT_SUMS[:10]), ("docker", _DOCKER_SUMS[:8]),
                        ("frontend", _FRONTEND_SUMS[:6])],
             skill_hits={1: "nginx-subpath-proxy", 2: "nginx-subpath-proxy",
@@ -311,14 +311,14 @@ _write_atoms("alice", [("git", _GIT_SUMS[:10]), ("docker", _DOCKER_SUMS[:8]),
                        11: "pytest-retry-fix",
                        12: "docker-compose-doctor", 14: "docker-compose-doctor",
                        19: "react-render-optimizer", 21: "react-render-optimizer"})
-# bob: git+docker（14 原子，与 alice 主题重叠→内容真实相似→聚类图有边；
-# 原子序号 1-8 git / 9-14 docker）
+# bob: git+docker (14 атомов, темы пересекаются с alice → содержимое реально похоже → на графике кластеризации есть рёбра;
+# номера атомов 1-8 git / 9-14 docker)
 _write_atoms("bob", [("git", _GIT_SUMS[10:18]), ("docker", _DOCKER_SUMS[8:14])],
             skill_hits={1: "nginx-subpath-proxy", 2: "nginx-subpath-proxy",
                        3: "git-conflict-resolver",
                        9: "docker-compose-doctor", 10: "docker-compose-doctor"})
-# m0032: IT 支持角色，只处理账号/网络/设备工单（12 原子）→ 与 alice/bob 的
-# 研发内容语义不重叠→冷启动孤立点
+# m0032: роль IT-поддержки, только тикеты по учёткам/сетям/оборудованию (12 атомов) → семантически
+# не пересекается с dev-содержимым alice/bob → точка-одиночка холодного старта
 _write_atoms("m0032", [("support", _SUPPORT_SUMS)])
 
 engine = SkillRecommendEngine(
@@ -330,27 +330,27 @@ engine = SkillRecommendEngine(
 for uname, _ in users:
     engine.update_user_interest(ClientInterest(uname))
 
-# skill 向量缓存 .skill_index.pkl——复用生产同一份 rebuild_skill_index，从
-# SKILL.md 的 description 真实计算（与画像 points 同一模型/同一维度空间，
-# 散点里 ▲ 才能和圆点落在同一投影里）。
+# кэш векторов навыков .skill_index.pkl — переиспользуем тот же продакшн rebuild_skill_index, реально
+# считаем из description в SKILL.md (та же модель / то же пространство размерностей, что и points профилей,
+# чтобы ▲ на разбросе попали в одну проекцию с кружками).
 rebuild_skill_index(skill_dir=SKILL, embed_client=embed_client)
 
-# events：四类各来几条（feedback 好评+差劲 / push_edit / canary promoted+rejected
-# / pin）。actor/skill 用已有用户与 skill;贡献者 = nginx-subpath-proxy 的
-# atom_adoption 达阈值者（alice ws4 / bob ws3）→ 铃铛与世界消息有内容。
+# events: по несколько каждого из четырёх типов (feedback Good+Bad / push_edit / canary promoted+rejected
+# / pin). actor/skill — существующие пользователи и навыки; контрибьюторы = те, кто достиг порога atom_adoption
+# по nginx-subpath-proxy (alice ws4 / bob ws3) → в колокольчике и мировых сообщениях есть содержимое.
 estore = EventStore(DB)
 estore.emit_feedback(actor="bob", skill="nginx-subpath-proxy",
                      traj_id="traj_ext_good_01", score_avg=8.6, n_atoms=2,
-                     side="main", sha=m_sha or "")          # → 通知 alice（好评）
+                     side="main", sha=m_sha or "")          # → уведомление alice (хороший отзыв)
 estore.emit_feedback(actor="m0032", skill="nginx-subpath-proxy",
                      traj_id="traj_ext_bad_01", score_avg=3.4, n_atoms=1,
-                     side="main", sha=m_sha or "")          # → 通知 alice+bob（差劲）
+                     side="main", sha=m_sha or "")          # → уведомление alice+bob (плохой отзыв)
 estore.emit_push_edit(actor="m0032", skill="nginx-subpath-proxy",
                       branch="user-staging/m0032", ref_sha="a1b2c3d")
 estore.emit_canary(skill="nginx-subpath-proxy", action="promoted",
                    main_avg=7.0, staging_avg=8.1)
 estore.emit_canary(skill="pytest-retry-fix", action="rejected",
-                   main_avg=7.3, staging_avg=5.9)            # 无贡献者→仅世界消息
+                   main_avg=7.3, staging_avg=5.9)            # нет контрибьюторов → только мировое сообщение
 estore.emit_pin(actor="admin", skill="nginx-subpath-proxy",
                 target_user="alice", scope="user")
 

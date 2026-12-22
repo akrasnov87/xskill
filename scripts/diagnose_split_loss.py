@@ -26,11 +26,11 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-# split 已"完成"语义的状态：到了这些状态说明这条 traj 走过(或越过)了拆分。
+# статусы с семантикой «split уже завершён»: попадание в них значит, что traj прошёл (или перешагнул) разбивку.
 DONE_STATES = {"split_done", "indexed", "meta_done", "clustering", "done"}
-# 终态错误：硬中止落在这里。
+# терминальные ошибки: сюда попадают hard-аборты.
 ERROR_STATES = {"error", "filtered"}
-# 这次弱模型 bug 在 error_msg 里的指纹(用于把 ① 里"确实是本 bug"挑出来)。
+# отпечаток бага слабой модели в error_msg (чтобы вычленить из ① те, что «действительно этот баг»).
 BUG_SIGNATURES = (
     "BadRequestError", "never closed", "decode function",
     "Function bash not found", "not found", "Expecting",
@@ -46,8 +46,8 @@ class TrajRow:
     last_offset: int
     tasks_extracted: int
     error_msg: str
-    total_lines: int        # 原文物理行数；-1 表示文件缺失
-    coverage: float         # last_offset / total_lines，clamp 到 [0,1]
+    total_lines: int        # физическое число строк исходника; -1 = файл отсутствует
+    coverage: float         # last_offset / total_lines, clamp до [0,1]
     category: str           # hard_abort / silent_gap / file_missing / healthy / pending
 
     @property
@@ -81,15 +81,15 @@ def classify(row: sqlite3.Row, *, cov_warn: float) -> TrajRow:
         if status in ERROR_STATES:
             cat = "hard_abort"
         elif status in DONE_STATES:
-            # 拆"完"了却覆盖不足 / 大文件 0 atom → 疑似静默漏拆
-            big_enough = total >= 40   # 太短的轨迹本就可能 0 意图，不算
+            # «разбито», но покрытие неполное / у большого файла 0 atom → подозрение на silent gap
+            big_enough = total >= 40   # слишком короткие траектории могут законно иметь 0 интентов, не считаем
             if (cov < cov_warn) or (tasks == 0 and big_enough):
                 cat = "silent_gap"
             else:
                 cat = "healthy"
         else:
-            cat = "pending"   # discovered/updated/splitting…还没定论
-    # error 态但文件缺失也归 hard_abort（损失定性以状态为准）
+            cat = "pending"   # discovered/updated/splitting… ещё нет вердикта
+    # error-состояние с отсутствующим файлом тоже относим к hard_abort (квалификация потери — по состоянию)
     if status in ERROR_STATES and cat == "file_missing":
         cat = "hard_abort"
     return TrajRow(wd_path, filename, status, last_offset, tasks, err,

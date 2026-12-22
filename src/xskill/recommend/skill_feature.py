@@ -85,7 +85,7 @@ class SkillFeature:
         self._atom_feat: Optional[np.ndarray] = None
         self._atom_feat_resolved = False
 
-    # ── 索引读取 ──────────────────────────────────────────────────
+    # ── Чтение индекса ────────────────────────────────────────────
     def _index(self) -> dict | None:
         if self._skill_index is not None:
             return self._skill_index
@@ -106,7 +106,7 @@ class SkillFeature:
         client = self._embed_client if self._embed_client is not None else _get_embed_client()
         return np.asarray(client.encode(text), dtype=float)
 
-    # ── 主特征 vec ────────────────────────────────────────────────
+    # ── Главный признак vec ────────────────────────────────────────
     @property
     def vec(self) -> np.ndarray:
         """主特征 = description 向量（L2 归一）。优先读索引，缺则现算。"""
@@ -124,7 +124,7 @@ class SkillFeature:
                 self._vec = _normalize(self._embed(desc))
         return self._vec
 
-    # ── 辅助属性 atom_feat ────────────────────────────────────────
+    # ── Вспомогательный признак atom_feat ──────────────────────────
     @property
     def atom_feat(self) -> Optional[np.ndarray]:
         """辅助属性 = 最近 N atom 摘要均值（L2 归一），独立不并入 vec；无 atom 时 None。
@@ -140,8 +140,8 @@ class SkillFeature:
                     f"请跑 `xskill rebuild` 重建索引"
                 )
             if "atom_feats" not in idx:
-                # 旧索引（无 schema_version）→ 视作无 atom_feat（None），不 crash 生产；
-                # 新索引（schema_version=2）缺 atom_feats → 视为损坏，raise。
+                # Старый индекс (без schema_version) → atom_feat нет (None), не роняя продакшн;
+                # atom_feats отсутствует в новом индексе (schema_version=2) → битый, raise.
                 if idx.get("schema_version") is None:
                     import logging
                     logging.getLogger("xskill.recommend").debug(

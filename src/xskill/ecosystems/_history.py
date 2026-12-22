@@ -38,8 +38,8 @@ from typing import Any, Callable, Iterable, Optional
 
 logger = logging.getLogger("xskill.ecosystems.install_history")
 
-# 旧账本没有 append_sequence，升级后 sidecar 可能落后于行号。
-# 中间几条序号倒退或一行坏 JSON 不应把整台机器的安装停掉。
+# В старом реестре нет append_sequence — после обновления sidecar может отставать от номера строки.
+# Пара откатов номера посреди или одна испорченная JSON-строка не должны останавливать установку на всей машине.
 _SKIP_BAD_HISTORY_LINES = 64
 
 
@@ -1070,7 +1070,7 @@ class InstallHistory:
             self._seq_file_size is not None
             and size_now != self._seq_file_size
         ):
-            # 别的进程用旧格式追加过，sidecar 可能已经落后于行号。
+            # Другой процесс дописывал в старом формате — sidecar мог отстать от номера строки.
             self._sequence_validated = False
         stored: int | None = None
         sequence_present = self._sequence_path.is_file()

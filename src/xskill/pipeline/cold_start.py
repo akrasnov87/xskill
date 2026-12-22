@@ -16,7 +16,7 @@ from pathlib import Path
 
 COLD_START_FILENAME = "COLD_START"
 
-# 快照内个别轨迹卡死时的安全网：超过该时长强制 flush，不再 hold。
+# Страховка на случай зависания отдельных траекторий внутри снапшота: по истечении этой длительности принудительный flush, дальше не держим.
 COLD_START_MAX_HOLD_SECONDS = 24 * 3600
 
 
@@ -40,7 +40,7 @@ class ColdStartSignal:
             "trajectory_ids": list(trajectory_ids),
             "created_at": time.time(),
         }
-        # 原子写：CLI 与 watcher 补录跨进程双写，不能让对方读到半截 JSON。
+        # Атомарная запись: CLI и watcher делают доборные записи кросс-процессно — вторая сторона не должна увидеть обрезанный JSON.
         temp_path = self.file_path.with_suffix(".tmp")
         temp_path.write_text(json.dumps(payload), encoding="utf-8")
         os.replace(temp_path, self.file_path)

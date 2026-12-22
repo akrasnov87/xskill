@@ -19,22 +19,22 @@ from xskill.utils.status_file import AGENT_WORKER_STATUS_FILE, read_status_file
 
 logger = logging.getLogger(__name__)
 
-# 监看展示的三池（embed 不进概念稿：读库事实，不占席位色块）。
-# generate 不另开线程池：与 SkillEdit 共用 edit 席位，整形时拆成第四栏。
+# Три пула для отображения наблюдения (embed не входит в концепт-макет: читает факты из БД, не занимает цветных блоков слотов).
+# Для generate отдельный пул потоков не заводится: общие edit-слоты со SkillEdit, при формовании разбивается на четвёртую колонку.
 MONITORED_POOLS = ("split", "cluster", "edit")
 
-# 日志尾巴默认/上限行数。
+# Число строк хвоста лога по умолчанию / предел.
 DEFAULT_LOG_TAIL = 300
 MAX_LOG_TAIL = 2000
-# 读日志尾巴时最多回退的字节数（避免整文件载入内存）。
+# Максимум байтов для отката при чтении хвоста лога (чтобы не загружать весь файл в память).
 _LOG_READBACK_BYTES = 512 * 1024
 
 _KIND_TO_LOG_SUBPATH = {
     # SkillEditAgent._trace_path()
     "skill": ("agents", "skill_edit_agents", "skills"),
-    # TaskAgent 拆分轨迹的逐轮 trace
+    # Постраковый trace разбора траекторий TaskAgent
     "traj": ("agents", "task_agents"),
-    # GenerateAgent：实际文件在 generate_agents/<user_id>/<job_id>.log
+    # GenerateAgent: фактический файл лежит в generate_agents/<user_id>/<job_id>.log
     "generate": ("agents", "generate_agents"),
 }
 

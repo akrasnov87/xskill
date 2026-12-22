@@ -35,12 +35,12 @@ logger = logging.getLogger("xskill.dashboard.auth")
 SESSION_COOKIE = "xskill_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600
 
-# 免密登录链接的时效：够用户从终端复制点开，不够链接泄露后被长期滥用。
+# Срок действия ссылок входа без пароля: чтобы пользователь успел скопировать из терминала и открыть, но не для длительного злоупотребления при утечке ссылки.
 LOGIN_LINK_TTL_SECONDS = 600
 
 
 # ---------------------------------------------------------------------------
-# secret 持久化
+# персистентность secret
 # ---------------------------------------------------------------------------
 
 def ensure_dashboard_secret(path: Path | str) -> str:
@@ -62,7 +62,7 @@ def ensure_dashboard_secret(path: Path | str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 会话签名
+# подпись сессии
 # ---------------------------------------------------------------------------
 
 def _b64e(raw: bytes) -> str:
@@ -109,7 +109,7 @@ class SessionSigner:
     def verify(self, token: str) -> Optional[dict]:
         """合法且未过期 → {"user":…, "role":…}；否则 None。"""
         data = self._verified(token)
-        # 一次性登录链接 token 不得当会话 cookie 用（未过兑换闸就无单次性保证）。
+        # одноразовый токен ссылки входа нельзя использовать как cookie сессии (без прохода через шлюз обмена нет гарантии однократности).
         if data is None or data.get("ott"):
             return None
         return {"user": data.get("u", ""), "role": data.get("r", "")}
@@ -130,7 +130,7 @@ class SessionSigner:
 
 
 # ---------------------------------------------------------------------------
-# 模块级 auth 上下文（mount 时注入，端点依赖读取）
+# auth-контекст уровня модуля (инжектируется при mount, эндпоинты читают его через зависимости)
 # ---------------------------------------------------------------------------
 
 class _AuthContext:
@@ -138,12 +138,12 @@ class _AuthContext:
         self.signer: SessionSigner | None = None
         self.admins: list[str] = []
         self.admin_password: str = ""
-        # link_id → 过期时刻。单次性依赖单进程（uvicorn 单 worker）；重启清空
-        # 意味着已兑换链接在剩余时效内可再兑换一次，多 worker 部署前须挪持久层。
+        # link_id → момент истечения. Однократность опирается на один процесс (uvicorn с одним worker'ом); перезапуск очищает
+        # — это значит, что уже обмененная ссылка может быть обменена ещё раз в пределах оставшегося срока; перед деплоем с несколькими worker'ами нужно вынести в персистентный слой.
         self.redeemed_link_ids: dict[str, float] = {}
-        # 零参 callable → ClientRegistry | None。用 provider 而非实例:
-        # mount_dashboard 在 create_app 时跑,而 ClientRegistry 在 app startup
-        # 才创建(team ctx 初始化),登录时才解引用。
+        # callable без аргументов → ClientRegistry | None. Провайдер, а не инстанс:
+        # mount_dashboard выполняется при create_app, а ClientRegistry создаётся
+        # только на старте app (инициализация team ctx) и разыменовывается лишь при входе.
         self.registry_provider = None
 
 
@@ -199,12 +199,12 @@ def require_admin(request: Request) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 登录端点
+# Эндпоинт входа
 # ---------------------------------------------------------------------------
 
 class LoginRequest(BaseModel):
     user_name: str
-    secret: str  # 普通用户=dashboard token；admin=dashboard.admin_password
+    secret: str  # Обычный пользователь = dashboard token; admin = dashboard.admin_password
 
 
 def build_auth_router() -> APIRouter:
@@ -282,7 +282,7 @@ def _resolve_role(user: str, secret: str) -> Optional[str]:
     if reg is not None:
         stored = reg.dashboard_token_for(user)
         if stored and hmac.compare_digest(secret, stored):
-            # 命名用户也可能在 admins 名单里,但走 token 登录只给 user 角色
-            # ——admin 角色必须出示 admin_password(Q2a"admin 单独强口令")
+            # Именованный пользователь может состоять и в списке admins, но вход по токену даёт только роль user
+            # — роль admin требует предъявления admin_password (Q2a «admin — отдельный сильный пароль»)
             return "user"
     return None

@@ -23,7 +23,7 @@ from dulwich import porcelain
 from dulwich.bundle import create_bundle_from_repo, read_bundle, write_bundle
 from dulwich.repo import Repo
 
-from xskill.skill.git import _write_repo_identity  # 复用身份初始化
+from xskill.skill.git import _write_repo_identity  # переиспользуем инициализацию идентификации
 
 
 def make_repo_bundle(repo_dir: Path | str) -> bytes:
@@ -32,7 +32,7 @@ def make_repo_bundle(repo_dir: Path | str) -> bytes:
     if not (repo_dir / ".git").is_dir():
         raise NotADirectoryError(f"not a git repo: {repo_dir}")
     with Repo(str(repo_dir)) as repo:
-        # 只挑 refs/heads/* 分支
+        # Берём только ветки refs/heads/*
         head_refs = [r for r in repo.refs.keys() if r.startswith(b"refs/heads/")]
         bundle = create_bundle_from_repo(repo, refs=head_refs)
         buf = io.BytesIO()
@@ -79,7 +79,7 @@ def apply_repo_bundle(bundle_bytes: bytes, dest_dir: Path | str) -> None:
         repo = porcelain.init(str(dest_dir), bare=False)
         try:
             _write_repo_identity(repo)
-            # HEAD → refs/heads/_scratch（symbolic ref；_scratch 不存在 OK）
+            # HEAD → refs/heads/_scratch (symbolic ref; отсутствие _scratch — OK)
             repo.refs.set_symbolic_ref(b"HEAD", b"refs/heads/_scratch")
         finally:
             repo.close()
@@ -87,9 +87,9 @@ def apply_repo_bundle(bundle_bytes: bytes, dest_dir: Path | str) -> None:
     with Repo(str(dest_dir)) as repo:
         with io.BytesIO(bundle_bytes) as buf:
             bundle = read_bundle(buf)
-            # 存所有对象
+            # Сохраняем все объекты
             bundle.store_objects(repo.object_store)
-            # 把 bundle.references 强制写入本地 refs
+            # Принудительно записываем bundle.references в локальные refs
             for ref, sha in bundle.references.items():
                 if ref.startswith(b"refs/heads/"):
                     repo.refs[ref] = sha

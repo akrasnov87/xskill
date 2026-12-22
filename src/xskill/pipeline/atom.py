@@ -73,14 +73,14 @@ class AtomTask:
     post_atom_id: str | None = None
     context_prefix: str = ""
     raw_segment: str = ""
-    source_model: str = ""   # 产生该 atom 的用户 agent 模型，继承自所属轨迹的
-    #                          <traj>.json sidecar "model"（canary 按模型分桶用）
-    clustered: bool = False  # cluster 已消费标记（耐久）。cluster agent 成功把它
-    #                          归进某 skill buffer 后由 process_atom_batch/_task 置真。
-    #                          watcher 据此跨轨迹池化去重 + 判轨迹 done——比
-    #                          .candidates.yml 成员更耐久：SkillEdit 晋升会清空
-    #                          .candidates.yml，但本标记留在 atom JSON，跨进程重启
-    #                          与 skill 晋升都不丢（rebuild 删 atom 时自然复位）。
+    source_model: str = ""   # Модель пользовательского agent, создавшего этот атом, наследуется от
+    #                          <traj>.json sidecar "model" (нужна canary для бакетирования по моделям)
+    clustered: bool = False  # Персистентная метка «потреблено cluster». Её ставит в true cluster agent после того, как успешно
+    #                          зачислит атом в buffer того или иного навыка — через process_atom_batch/_task.
+    #                          watcher по ней делает кросс-траекторную пульную дедупликацию + определяет done траектории — это
+    #                          надёжнее членства в .candidates.yml: промоушен SkillEdit очищает
+    #                          .candidates.yml, но сама метка остаётся в atom JSON и не теряется ни при
+    #                          рестарте процессов, ни при промоушене навыка (rebuild при удалении атома сбрасывает её естественно).
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False, indent=2)
@@ -343,7 +343,7 @@ class AtomTaskStore:
             finally:
                 connection.close()
         except (OSError, sqlite3.DatabaseError):
-            # 投影损坏不影响事实删除；直接从剩余 JSON 重建。
+            # Повреждение проекции не мешает удалению факта; перестраиваем прямо из оставшихся JSON.
             try:
                 self.rebuild_location_index()
             except (OSError, sqlite3.DatabaseError):
@@ -396,8 +396,8 @@ class AtomTaskStore:
         try:
             self._vector_projection.record_atoms(atoms)
         except (OSError, sqlite3.DatabaseError):
-            # JSON 是事实源；向量投影失败不回滚事实写，但必须立刻标 dirty
-            # 否则 complete 索引会干等 24h 才把新 atom 补进检索。
+            # JSON — источник истины; сбой векторной проекции не откатывает запись факта, но dirty пометить нужно немедленно,
+            # иначе индекс complete будет 24 ч ждать, прежде чем добавить новый атом в поиск.
             self._vector_projection.mark_rebuild_needed()
             logger.warning(
                 "atom vector projection batch update failed: %s",
@@ -602,7 +602,7 @@ class AtomTaskStore:
         )
         if projected is not None:
             return projected
-        # 升级期间、首次 watcher 对账前兼容旧 index.pkl。
+        # Совместимость со старым index.pkl во время апгрейда, до первой сверки watcher'а.
         p = self._index_path()
         if not p.is_file():
             return []
@@ -781,16 +781,16 @@ class MultiAtomTaskStore:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# AtomTask 用户体验分打分器（原 ux_score.py）
+# Скоринг UX-оценок пользователя для AtomTask (бывший ux_score.py)
 # ═══════════════════════════════════════════════════════════════════
-# 灰度期间对每个 AtomTask（一段完整用户意图的对话片段）打分。读入：
-#   - AtomTask 数据（context_prefix + raw_segment）
-#   - 该 atom 用过的 skills，以及当前 side (main|staging) / commit_sha
-# 输出：
-#   - score:   1–10 整数（按严格分档表）
-#   - reasons: 简短中文归因
-# 落盘通过 :class:`xskill.canary.AtomCanary` 完成幂等追加（``atom_id`` 为主键）。
-# 判定由 ``canary.check_and_decide`` 在每次入库后事件触发。
+# Во время canary скоринг каждого AtomTask (фрагмент диалога с законченным пользовательским интентом). Читает:
+#   - данные AtomTask (context_prefix + raw_segment)
+#   - skills, которые использовал этот атом, а также текущий side (main|staging) / commit_sha
+# Выводит:
+#   - score:   целое 1–10 (по строгой таблице градаций)
+#   - reasons: краткая атрибуция на китайском
+# Запись на диск через :class:`xskill.canary.AtomCanary` выполняет идемпотентную дозапись (первичный ключ — ``atom_id``).
+# Вердикт триггерится ``canary.check_and_decide`` событием после каждой записи в базу.
 
 
 def _truncate(text: str, max_chars: int = 6000) -> str:
@@ -913,14 +913,14 @@ def score_and_record_atoms(*, llm, skill_dir, store, traj_id, skill_name,
 
 
 # ═══════════════════════════════════════════════════════════════════
-# Atom 反查 helper —— 给 ux 分查询用，从 atom_id 反查回 atom 内容
+# Helper обратного поиска Atom — для запросов ux-бала: по atom_id обратно к содержимому атома
 # ═══════════════════════════════════════════════════════════════════
-# ux 分落盘时只记 ``atom_id``（不内联 atom 内容，避免冗余 + 陈旧）；查询侧
-# 需要展示 atom 摘要/intent 时再按 id 反查。team server 落盘结构为
+# При записи ux-бала сохраняется только ``atom_id`` (содержимое атома не инлайнится — без избыточности и устаревания); на стороне
+# запросов при показе сводки/intent атома его доискиваются по id. Структура записи team server:
 # ``traj_root/clients/<client_id>/sessions/<traj_id>/tasks/<atom_id>.json``
-# （每个 client 一个独立 ``AtomTaskStore``，root = ``traj_root/clients/<cid>/sessions``）。
-# 本 helper 在 team server 的 traj_root 下 glob 跨 client 桶找 atom 文件，
-# 命中第一条即返回精简字段 dict；找不到（rebuild 已删 / atom_id 错）返回 None。
+# (у каждого клиента свой отдельный ``AtomTaskStore``, root = ``traj_root/clients/<cid>/sessions``).
+# Этот helper в traj_root team server делает glob по бакетам всех клиентов в поиске файла атома,
+# первое совпадение — возвращает dict с урезанными полями; не найдено (rebuild уже удалил / atom_id неверен) — None.
 
 def load_atom_by_id(traj_root: Path | str, atom_id: str) -> dict | None:
     """按 atom_id 反查 atom 内容（team server 落盘结构）。

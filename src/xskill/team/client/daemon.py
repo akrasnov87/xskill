@@ -110,7 +110,7 @@ def register_with_server_full(
         "client_label": label,
         "hostname": hostname,
         "claimed_client_id": existing_client_id,
-        # P2-2.10:server 写 clients.client_version,连接状态看板"落后"标注用
+        # P2-2.10: сервер пишет clients.client_version — для пометки «отстаёт» на дашборде состояния подключений
         "client_version": _xskill_version,
     }
     if user_name:
@@ -144,15 +144,15 @@ class TeamClient:
     ):
         self.state = state
         self.http = http
-        # server 改模式后 sync 回写连接文件；None（测试）只改内存。
+        # После смены режима на сервере sync записывает его обратно в файл подключения; None (тесты) — только в память.
         self.state_path = Path(state_path) if state_path else None
         self.home_root = Path(home_root) if home_root else Path.home()
         from xskill.config import XSKILL_HOME, resolve_team_client_skill_dir
-        # 状态根只认仓库约定的 XSKILL_HOME（测试可 monkeypatch），不从 skill_dir 猜父目录。
+        # Корень состояния — только XSKILL_HOME по соглашению репозитория (в тестах можно monkeypatch); не угадываем родительский каталог от skill_dir.
         self._xskill_home = XSKILL_HOME
 
-        # 普通 client：工作副本落 ~/.xskill/skill/，与 standalone 同一位置。
-        # 本机已是 team server 时不能再用自有仓——cleanup 会按派发清单删目录。
+        # Обычный клиент: рабочая копия в ~/.xskill/skill/ — то же место, что и у standalone.
+        # Когда эта машина сама является team server, нельзя использовать собственный репозиторий — cleanup удалит каталоги по манифесту выдачи.
         requested = Path(skill_dir)
         self.skill_dir = resolve_team_client_skill_dir(
             requested, xskill_home=self._xskill_home,
@@ -242,21 +242,21 @@ class TeamClient:
             },
         )
         self.auto_update = auto_update
-        # updater 的 server 方向请求跟随 connect 的 --use-proxy；默认直连内网 server。
+        # Запросы апдейтера к серверу следуют --use-proxy из connect; по умолчанию — прямой connect к серверу во внутренней сети.
         self.use_proxy = use_proxy
 
-    # ── HTTP 鉴权头 ──────────────────────────────────────────────
+    # ── HTTP-заголовки аутентификации ──────────────────────────────────────
     def _hdr(self, extra: dict | None = None) -> dict:
         from xskill import __version__ as _xskill_version
         h = {"X-Xskill-Token": self.state.join_token,
              "X-Xskill-Client": self.state.client_id,
-             # P2-2.10:每次 sync 携带版本,server touch 时 upsert 进 clients 表
+             # P2-2.10: каждый sync несёт версию; сервер при touch делает upsert в таблицу clients
              "X-Xskill-Version": _xskill_version}
         if extra:
             h.update(extra)
         return h
 
-    # ── ① 采集 + 上传 ────────────────────────────────────────────
+    # ── ① Сбор + загрузка ────────────────────────────────────────────
     def collect_and_upload(self) -> int:
         """扫 outbox 静默轨迹，脱敏后上传 server。返回成功上传条数。"""
         try:
@@ -351,7 +351,7 @@ class TeamClient:
             self.skill_dir, xskill_home=self._xskill_home,
         ):
             return False
-        # 触发运行期动态自愈重定向
+        # Триггерим динамическое самовосстанавливающееся перенаправление во время работы
         relocated = resolve_team_client_skill_dir(
             self.skill_dir, xskill_home=self._xskill_home,
         )
@@ -381,7 +381,7 @@ class TeamClient:
             return
         for slot in manifest.slots:
             repo_dir = self.skill_dir / slot.skill_name
-            # 拉 bundle 落地/刷新本地 working copy
+            # Тянем bundle, разворачиваем/обновляем локальную рабочую копию
             r = self.http.get(f"/api/v1/team/skill/{slot.skill_name}/bundle",
                               headers=self._hdr())
             if r.status_code != 200:
@@ -394,7 +394,7 @@ class TeamClient:
                 )
                 continue
             if getattr(slot, "source", "repo") == "skillhub":
-                # 与 repo slot 的 on_changed 语义对齐：内容没变不重装生态
+                # В согласии с семантикой on_changed repo-слота: содержимое не изменилось — экосистему не переустанавливаем
                 if self._apply_skillhub_archive(
                     r.content, repo_dir, expected_sha=slot.sha,
                     display_name=slot.display_name,
@@ -403,7 +403,7 @@ class TeamClient:
                     self._install_to_ecosystems(repo_dir)
                 continue
             apply_repo_bundle(r.content, repo_dir)
-            # 步骤 1 = manifest 给的 (side, sha)；2/3/4 = 共享助手
+            # Шаг 1 = (side, sha) из манифеста; 2/3/4 — общие хелперы
             reconcile_skill_side(
                 repo_dir=repo_dir, target_side=slot.side, target_sha=slot.sha,
                 history=self.history, on_changed=self._install_to_ecosystems,
@@ -539,7 +539,7 @@ class TeamClient:
             )
         return updated
 
-    # ── ④ push 用户手改 ──────────────────────────────────────────
+    # ── ④ push ручных правок пользователя ──────────────────────────────────
     def push_user_edits(self) -> int:
         """检测本地 working copy 的未吸收手改，推成 user-staging/<client_id>。
 
@@ -562,7 +562,7 @@ class TeamClient:
             if not (repo_dir / ".git").is_dir():
                 continue
 
-            # openclaw 回流（dest → working copy）— 没装到 openclaw 时 no-op
+            # Обратный поток openclaw (dest → рабочая копия) — если не установлено в openclaw, то no-op
             dest_dir = self.home_root / ".agents" / "skills" / repo_dir.name
             try:
                 reverse_result = reverse_sync_openclaw_dest_result(
@@ -605,16 +605,16 @@ class TeamClient:
                 )
                 continue
 
-            # 用 git status 当门——直接看工作树相对 HEAD 的真实差异（含
-            # untracked）。不用 has_pending_user_edit 的 mtime 启发式：
-            # reconcile 刚做的 git checkout 会把 SKILL.md mtime 抬到 now，
-            # 而 commit_ts 是几秒前的（commit ≥1s 早于 checkout）→ mtime
-            # 启发式会对**每个 reconcile 过的 skill** 都误判"有手改"，造成
-            # 每轮 _tick 给所有 skill 刷一次 commit 尝试和警告日志。
+            # Используем git status как гейт — напрямую видим реальную разницу рабочего дерева относительно HEAD (включая
+            # untracked). Не берём mtime-эвристику has_pending_user_edit: только что выполненный реконсиляцией git checkout
+            # поднимает mtime SKILL.md до now, а commit_ts старше на несколько секунд (commit минимум на 1 с раньше checkout)
+            # → mtime-эвристика ложно срабатывает «есть ручные правки» на **каждом навыке, прошедшем реконсиляцию**,
+            # из-за чего каждый _tick для всех навыков делал бы попытку commit и
+            # плодил предупреждающий лог.
             code, status_out, _ = run_git(["status", "--porcelain"], cwd=str(repo_dir))
             if code != 0 or not status_out.strip():
-                continue   # 无真实手改（含 untracked）
-            # 把手改 commit 到 _useredit 分支（从当前 _active 起）
+                continue   # Реальных ручных правок нет (включая untracked)
+            # Коммитим ручные правки в ветку _useredit (от текущей _active)
             run_git(["checkout", "-B", "_useredit"], cwd=str(repo_dir))
             run_git(["add", "-A"], cwd=str(repo_dir))
             code, out, err = run_git(
@@ -623,9 +623,9 @@ class TeamClient:
             )
             if code != 0:
                 combined = (out + err).strip()
-                # "nothing to commit" 走 stdout 不走 stderr；且既然
-                # status --porcelain 之前非空,这里走到 nothing-to-commit
-                # 多半是 .gitignore 把改动全屏蔽了——静默跳过不报警。
+                # «nothing to commit» приходит в stdout, а не в stderr; и если
+                # status --porcelain до этого был непуст, а мы дошли до nothing-to-commit —
+                # скорее всего .gitignore полностью скрыл изменения — молча пропускаем, без алерта.
                 if "nothing to commit" in combined:
                     continue
                 logger.warning(
@@ -682,7 +682,7 @@ class TeamClient:
                 or repo_dir.name in keep
             ):
                 continue
-            # 先摘掉仍指向该 working copy 的生态安装，再删本地仓
+            # Сначала снимаем установки экосистем, всё ещё ссылающиеся на эту рабочую копию, затем удаляем локальный репозиторий
             self._uninstall_from_ecosystems(repo_dir)
             shutil.rmtree(repo_dir, ignore_errors=True)
             logger.info(
@@ -691,8 +691,8 @@ class TeamClient:
                     repo_dir.name.encode("utf-8"),
                 ).hexdigest()[:12],
             )
-        # 上面的 working-copy 驱动清理看不见"工作副本已被 out-of-band 删除、生态
-        # link 却还在"的孤儿；按生态目录反向再收一遍。
+        # Вышеописанная чистка по рабочей копии не видит сирот «рабочая копия удалена out-of-band, а link
+        # экосистемы ещё на месте»; обратно проходим по каталогам экосистем и подчищаем.
         reinstall = self._reap_orphaned_ecosystem_links(keep)
         for skill_name, ecosystems in sorted(reinstall.items()):
             repo_dir = self.skill_dir / skill_name
@@ -708,8 +708,8 @@ class TeamClient:
             self._install_to_ecosystems(
                 repo_dir, ecosystems=sorted(ecosystems),
             )
-        # copy 孤儿（有老 meta、无账本或卸装拒删）同样逃出 working-copy 驱动清理；
-        # 推荐流 delta 必须能清掉，否则 .agents 只增不减。
+        # Сироты copy-установок (есть старая meta, нет журнала или uninstall отказал в удалении) тоже выскальзывают из чистки по рабочей копии;
+        # дельта потока рекомендаций обязана уметь их подчищать, иначе .agents только растёт и не уменьшается.
         self._reap_orphan_copy_dests(keep)
 
     def _reap_orphaned_ecosystem_links(
@@ -747,7 +747,7 @@ class TeamClient:
             if not root.is_dir():
                 continue
             for entry in sorted(root.iterdir()):
-                # 只收 link/junction：真目录（手动建 skill）与 copy 安装一律不碰。
+                # Собираем только link/junction: настоящие каталоги (навык, созданный вручную) и copy-установки не трогаем вовсе.
                 if not is_link_or_junction(entry):
                     continue
                 entry_key = _source_path_key(entry)
@@ -763,9 +763,9 @@ class TeamClient:
                     )
                 )
                 if entry.name in keep and not is_stale_server_link:
-                    continue  # 正常 Client link 与 dangling link 留给 reconcile
+                    continue  # Обычные Client link и dangling link оставляем реконсиляции
                 if not (is_client_link or is_stale_server_link):
-                    continue  # link 不指向 xskill 工作副本根或服务端母本 → 第三方安装，跳过
+                    continue  # link ведёт не в корень рабочей копии xskill и не в мастер-копию на сервере → сторонняя установка, пропускаем
                 if _remove_owned_install_target(
                     entry, Path(_source_path_key(entry)),
                 ):
@@ -810,7 +810,7 @@ class TeamClient:
                     continue
                 if not (entry / _LEGACY_DEST_INSTALL_META).is_file():
                     continue
-                # 有账本行：走正式卸装（指纹不符=用户改过则拒删，与现语义一致）
+                # Есть строка в журнале: штатный uninstall (отпечаток не совпал = пользователь менял — отказ в удалении, как и в текущей семантике)
                 if ledger.read_install(entry) is not None:
                     if _remove_owned_install_target(entry, None):
                         logger.info(
@@ -845,7 +845,7 @@ class TeamClient:
             repo_dir.name, home_root=self.home_root, source_dir=repo_dir,
         )
 
-    # ── 守护循环 ─────────────────────────────────────────────────
+    # ── Цикл демона ─────────────────────────────────────────────────
     def _tick(self) -> None:
         try:
             self.collect_and_upload()
@@ -881,7 +881,7 @@ class TeamClient:
         if self.generate_worker is not None:
             self.generate_worker.start()
         self.activity_reporter.start()
-        # 先同步一次拿最新模式，避免离线期间 server 收紧后首轮按旧模式上传。
+        # Сначала один sync, чтобы получить свежий режим: иначе после ужесточения сервером во время офлайна первый круг загрузил бы по старому режиму.
         try:
             self.sync()
         except Exception as sync_error:
@@ -1018,8 +1018,8 @@ def _ecosystem_skill_root_installers(
 
     return [
         (_cc_skills_path(home_root), "claude_code"),
-        # Codex / OpenCode / OpenClaw 共用 .agents/skills；遗留 link 用
-        # symlink-first 的 Codex 安装器即可恢复为 Client 工作副本。
+        # Codex / OpenCode / OpenClaw используют общий .agents/skills; устаревшие link можно
+        # восстановить в рабочую копию Client symlink-first установщиком Codex.
         (_agents_skills_path(home_root), "codex"),
         (_nga3_skills_path(home_root), "nga3"),
         (_ngagent_skills_path(home_root), "ngagent"),
@@ -1036,7 +1036,7 @@ def _ecosystem_skill_roots(home_root: Path) -> list[Path]:
     ]
 
 
-# openclaw / copy 安装写在 dest 内部的老 meta（与旁路 sidecar 不同）。
+# Старая meta, записанная установками openclaw / copy внутрь dest (в отличие от sidecar-а в обход).
 _LEGACY_DEST_INSTALL_META = ".xskill-install-meta.json"
 
 
@@ -1059,7 +1059,7 @@ def _orphan_copy_content_matches_install(dest: Path) -> bool:
     max_mtime = 0.0
     try:
         for dirpath, dirnames, filenames in os.walk(dest):
-            # 不把 meta / marker 自身的写入当成用户手改
+            # Не считаем запись самой meta / marker за ручную правку пользователя
             if Path(dirpath) == dest:
                 dirnames[:] = [d for d in dirnames if d != ".git"]
                 filenames = [
@@ -1213,8 +1213,8 @@ def install_skill_to_ecosystems(
             raise ValueError(
                 f"unsupported ecosystem(s): {', '.join(unknown)}"
             )
-        # 固定顺序很重要：OpenClaw 必须在 Codex/OpenCode 之后，把共享目标
-        # 收敛为 copy，不能让 --agent 参数顺序改变最终安装形态。
+        # Фиксированный порядок важен: OpenClaw должен идти после Codex/OpenCode, сводя общий таргет
+        # к copy; порядок аргумента --agent не должен менять итоговую форму установки.
         ecosystem_names = [
             ecosystem for ecosystem in installer if ecosystem in requested
         ]
@@ -1287,9 +1287,9 @@ def install_skill_to_ecosystems(
                     "error": error_detail,
                 })
 
-    # OpenClaw 会把 Codex/OpenCode 共用的 link 目标改成 copy。全部安装器完成后
-    # 对每个 ecosystem/target 读取最终状态：后续 harness 修复了共享 target 时，
-    # 早先失败的 harness 也应标为可用；Trae 多 target 则逐目标独立判断。
+    # OpenClaw превращает общий для Codex/OpenCode link-таргет в copy. После завершения всех установщиков
+    # для каждого ecosystem/target читаем итоговое состояние: если последующие harness починили общий таргет,
+    # то и ранее упавшие harness нужно помечать доступными; у Trae несколько таргетов — суждение независимое по каждому таргету.
     verification_cache: dict[
         tuple[str, str],
         tuple[str | None, bool, str | None, str | None],

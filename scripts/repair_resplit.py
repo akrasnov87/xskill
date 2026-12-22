@@ -26,8 +26,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
-# 这些状态属于"已走过(或越过)拆分"，覆盖不全就是漏拆受害者，需要重拆。
-# discovered/updated 本就会被派 split，不必动；splitting 在途，别打断。
+# эти статусы означают «разбивку уже прошли (или перешагнули)»; неполное покрытие — жертва пропущенной разбивки, нужен повторный split.
+# discovered/updated и так получат назначенный split, трогать не нужно; splitting в полёте — не прерывать.
 REPAIRABLE_STATES = {"split_done", "indexed", "meta_done", "clustering",
                      "done", "error", "filtered"}
 
@@ -53,15 +53,15 @@ def find_targets(conn: sqlite3.Connection) -> list[dict]:
             continue
         total = _count_lines(Path(r["wd_path"]) / r["filename"])
         if total <= 0:
-            continue  # 原文缺失/空 → 无从重拆，跳过
+            continue  # исходник отсутствует/пуст → нечего переразбивать, пропускаем
         last_off = int(r["last_offset"] or 0)
-        # last_offset 是半开续接点；覆盖到 EOF 时 == total+1。<= total 即漏拆。
+        # last_offset — полуоткрытая точка продолжения; при покрытии до EOF == total+1. <= total значит пропуск разбивки.
         if last_off <= total:
             targets.append({
                 "id": r["id"], "filename": r["filename"], "status": r["status"],
                 "last_offset": last_off, "total_lines": total,
                 "tasks_extracted": int(r["tasks_extracted"] or 0),
-                # 向下取整：避免 99.x% 被显示成 100% 误导（它确实还差几行没拆）
+                # округление вниз: чтобы 99.x% не показывалось как 100% и не вводило в заблуждение (там ещё пара строк неразбитых)
                 "coverage": int(100 * min(last_off, total) / total),
             })
     return targets

@@ -100,8 +100,8 @@ def _resolve_local_root(path: str, db_dir: Path) -> Path:
     由调用方 ``is_dir()`` 兜底跳过。
     """
     def _exists(pp: Path) -> bool:
-        # /root/.xskill 这类容器路径对宿主 admin 不可读,os.stat 抛 EACCES 而非
-        # 返回 False——吞掉权限/IO 异常当作"不存在",继续走重映射。
+        # Пути контейнера вроде /root/.xskill недоступны для чтения admin'у хоста — os.stat бросает EACCES, а не
+        # возвращает False — глотаем ошибки прав/IO как «не существует» и идём дальше по ремэппингу.
         try:
             return pp.exists()
         except OSError:
@@ -173,7 +173,7 @@ def _copy_cached_error(error: BaseException) -> BaseException:
     """给等待线程独立的异常对象，避免并发改写同一个 traceback。"""
     try:
         cloned = copy.copy(error)
-    except Exception:  # pragma: no cover - 极少数自定义异常不可复制
+    except Exception:  # pragma: no cover - крайне редкие пользовательские исключения невоспроизводимы
         try:
             cloned = type(error)(*error.args)
         except Exception:
@@ -261,8 +261,8 @@ class SingleFlightTtlCache:
                 flight.done.wait()
                 if flight.error is not None:
                     raise _copy_cached_error(flight.error)
-                # 直接用本轮构建结果。即使它刚好过期或因容量限制被逐出，
-                # 已经合并到本轮的等待者也不该再发起一次相同的扫描。
+                # Напрямую используем результат этой сборки. Даже если он успел устареть или быть вытеснен по лимиту объёма,
+                # ожидавшие, уже включённые в этот раунд, не должны запускать тот же скан заново.
                 if flight.built:
                     return flight.value
                 continue
@@ -284,7 +284,7 @@ class SingleFlightTtlCache:
                     self._entries[key] = (time.monotonic() + self.ttl_seconds, value)
                     self._prune_locked(time.monotonic())
                 except BaseException as exc:
-                    # 即使写缓存阶段出异常，也必须唤醒全部等待线程。
+                    # Даже если на этапе записи кэша возникло исключение, все ожидающие потоки обязаны быть разбужены.
                     flight.built = False
                     flight.value = None
                     flight.error = exc
@@ -305,10 +305,10 @@ _TAG_CLOUD_TTL_SECONDS = 5.0
 _tag_cloud_cache = SingleFlightTtlCache(
     ttl_seconds=_TAG_CLOUD_TTL_SECONDS, max_entries=64)
 
-# 使用打分事实源（每个 skill 一个 .ux_scores.jsonl）：一次调用 = 全库 skill
-# 数量级的文件读。八个看板端点各自独立调它（overview/canary/rates/skill 详情/
-# 贡献去向/用户矩阵/技能表…），十万级 skill 库下这是面板转圈的头号原因——
-# 这里按 skill_dir 缓存并单飞，一个请求波次只扫一次盘。
+# Фактовый источник оценок использования (по одному .ux_scores.jsonl на каждый навык): один вызов = чтение файлов
+# порядка числа навыков во всей базе. Восемь эндпоинтов дашборда вызывают его независимо (overview/canary/rates/детали навыка/
+# куда ушли вклады/матрица пользователей/таблица навыков…), и в базе на сотни тысяч навыков это причина №1 крутящихся индикаторов —
+# поэтому здесь кэш по skill_dir с singleflight: за одну волну запросов диск сканируется один раз.
 _USAGE_RECORDS_TTL_SECONDS = 5.0
 _usage_records_cache = SingleFlightTtlCache(
     ttl_seconds=_USAGE_RECORDS_TTL_SECONDS, max_entries=64)
@@ -360,8 +360,8 @@ def _skillhub_cache_key(skillhub) -> tuple:
             ))
         return ("entries", tuple(sorted(rows)))
 
-    # dashboard 路由每次请求都会从配置新建 SkillHub。用目录和 enabled 作为
-    # 身份，才能让这些等价实例共享缓存；embed_client 不参与无向量清单扫描。
+    # Роуты dashboard на каждый запрос создают новый SkillHub из конфига. Чтобы эти эквивалентные
+    # инстансы делили кэш, каталог и enabled используются как identity; embed_client не участвует в сканировании списков без векторов.
     hub_dir = getattr(skillhub, "dir", None)
     if hub_dir is not None:
         return (
@@ -446,8 +446,8 @@ def _skills_catalog_bundle(skill_dir: Path, skillhub) -> "_CatalogBundle":
     bundle 是缓存内共享的只读对象——读取方各自深拷贝所需部分，故不会改写它。
     """
     def build_bundle() -> "_CatalogBundle":
-        # 行数据此刻是本次扫描独占的新对象，直接封入 bundle 缓存即可；
-        # 读取方总会深拷贝各自返回的部分，缓存里的行永不被改写。
+        # Данные строк сейчас — новые эксклюзивные объекты этого скана, их можно сразу запечатывать в кэш bundle;
+        # читатели всегда делают глубокую копию своей части, строки в кэше никогда не перезаписываются.
         return _CatalogBundle(
             _build_skills_catalog_uncached(skill_dir, skillhub=skillhub))
 
@@ -490,10 +490,10 @@ class DashboardMetrics:
                  unknown_harness: str = "unknown",
                  unknown_model: str = "unknown"):
         self._db = db_path
-        # 使用/UX 类指标的事实源目录（<skill_dir>/<name>/.ux_scores.jsonl）。
+        # Каталог фактового источника метрик использования/UX (<skill_dir>/<name>/.ux_scores.jsonl).
         self._skill_dir = skill_dir
-        # 历史轨迹缺 source_harness / source_model 时的归类桶（看板展示口径）。
-        # 默认 'unknown'；看板路由按 config.dashboard.default_harness/_model 传入覆盖。
+        # Корзина для исторических траекторий без source_harness / source_model (критерий отображения дашборда).
+        # По умолчанию 'unknown'; роуты дашборда передают переопределение из config.dashboard.default_harness/_model.
         self._unknown_harness = unknown_harness
         self._unknown_model = unknown_model
 
@@ -538,10 +538,10 @@ class DashboardMetrics:
             ).fetchone()
         n = r["trajs"] or 0
         split_n = r["split_trajs"] or 0
-        # 处理成功率按终态口径：done/(done+error+filtered)，在途轨迹不进分母
-        # （否则新批入库时比率被瞬间稀释——审计 P2-10）。
+        # Успешность обработки считается по терминальным состояниям: done/(done+error+filtered), траектории в работе не попадают в знаменатель
+        # (иначе при поступлении новой партии коэффициент мгновенно разбавляется — аудит P2-10).
         done, err, filtered = r["done"] or 0, r["err"] or 0, r["filtered"] or 0
-        # 平均 ux 来自使用打分事实源（trajectories.ux_score 是死列——审计 P1-5）。
+        # Средний ux берётся из фактового источника оценок использования (trajectories.ux_score — мёртвая колонка — аудит P1-5).
         scores = [u["score"] for u in self._usage() if u["score"] is not None]
         return {
             "trajs": n,
@@ -563,18 +563,18 @@ class DashboardMetrics:
         用的是 claude_code / codex / … 而非内部的 team_client 标签；harness 缺失
         才退回 team_client。
         """
-        # team_client（每 client 一个目录的内部标签）对用户无意义：改按该轨迹
-        # 真实 coding agent（source_harness）分组,harness 缺失才退回 'unknown'
-        # ——不再把内部的 team_client 当作一个"生态"暴露给用户。
-        # 兜底标签经命名参数 :hlabel 注入（自由字符串，防 SQL 注入/引号问题）。
+        # team_client (внутренняя метка: по одному каталогу на client) пользователю ничего не говорит: группируем по
+        # реальному coding agent (source_harness); 'unknown' — откат, только если harness отсутствует
+        # — больше не показываем внутренний team_client пользователю как «экосистему».
+        # Резервная метка инжектируется именованным параметром :hlabel (свободная строка, защита от SQL-инъекций/проблем с кавычками).
         eco_expr = (
             "CASE WHEN wd.ecosystem='team_client'"
             " THEN COALESCE(NULLIF(t.source_harness,''),:hlabel)"
             " ELSE wd.ecosystem END"
         )
         with pooled_connection(self._db) as conn:
-            # HAVING 排除 0 轨迹幻影行（空 team_client 目录经 LEFT JOIN 出成
-            # unknown 行——审计 P3-13）。
+            # HAVING отсекает фантомные строки с 0 траекторий (пустой каталог team_client через LEFT JOIN даёт
+            # строку unknown — аудит P3-13).
             rows = conn.execute(
                 f"SELECT {eco_expr} ecosystem, COUNT(t.id) trajs,"
                 " COALESCE(SUM(t.tasks_extracted),0) atoms"
@@ -604,8 +604,8 @@ class DashboardMetrics:
         其轨迹数 / 原子数 / 最近活跃时间。非 team 部署无此类目录 → 返回 []。
         """
         with pooled_connection(self._db) as conn:
-            # last_active 用 discovered_at（用户轨迹产生时间），不用 updated_at
-            # （那是流水线自己的写时间，rebuild 会把它全刷新——审计 P3-13）。
+            # В last_active используется discovered_at (время создания траекторий пользователя), а не updated_at
+            # (это собственное время записи конвейера, rebuild обновит его у всех — аудит P3-13).
             rows = conn.execute(
                 "SELECT wd.label client_id, COUNT(t.id) trajs,"
                 " COALESCE(SUM(t.tasks_extracted),0) atoms,"
@@ -654,8 +654,8 @@ class DashboardMetrics:
                 try:
                     if not root.is_dir():
                         continue
-                    # 标签云只需 tags 字段——用 iter_tags 免去构建完整 AtomTask
-                    # 对象（审计 L10：缓存未命中时对每个原子省下 dataclass 实例化）。
+                    # Облаку тегов нужны только поля tags — iter_tags избавляет от построения полного AtomTask
+                    # объекта (аудит L10: при промахе кэша экономит создание экземпляров dataclass на каждый атом).
                     for atom_tags in AtomTaskStore(root=root).iter_tags():
                         for tag in atom_tags:
                             t = str(tag).strip().lower()
@@ -664,7 +664,7 @@ class DashboardMetrics:
                                 if client:
                                     tag_users[t].add(client)
                 except OSError:
-                    continue  # 某个目录不可读/路径异常,跳过不阻断整体聚合
+                    continue  # Нечитаемый каталог / аномальный путь — пропускаем, не блокируя общую агрегацию
             return [{"tag": t, "count": n, "users": sorted(tag_users.get(t, ()))}
                     for t, n in counter.most_common(top_n)]
 
@@ -700,8 +700,8 @@ class DashboardMetrics:
                 " FROM trajectories t JOIN watch_dirs w ON t.watch_dir_id=w.id"
                 f" WHERE {dashboard_visible_trajectory_sql('t', 'w')}"
             ).fetchone()[0]
-        # 分子是历史累计事件、分母是当前存量，reset/unregister 已同步清理分子；
-        # 仍封顶 100% 防残余时间窗错位读成 >100%（审计 P1-7）。
+        # В числителе — исторические накопленные события, в знаменателе — текущий запас; reset/unregister уже синхронно очищают числитель;
+        # но всё равно ограничиваем сверху 100%, чтобы рассогласование временных окон не дало >100% (аудит P1-7).
         return {"adopted": adopted, "total": total,
                 "rate": min(_pct(adopted, total), 100.0)}
 
@@ -729,7 +729,7 @@ class DashboardMetrics:
                 " WHERE client_id IS NOT NULL AND client_id!=''"
                 " GROUP BY client_id, skill").fetchall()
         traj_client = self._traj_client_map()
-        # (client, skill) → 最早使用时间
+        # (client, skill) → самое раннее время использования
         first_use: dict[tuple[str, str], str] = {}
         for u in self._usage():
             client = traj_client.get(u["traj_id"])
@@ -743,7 +743,7 @@ class DashboardMetrics:
         adopted_pairs = 0
         for r in exposures:
             skill = r["skill"]
-            agg = by_skill_agg.setdefault(skill, [0, 0])  # [曝光对, 采用对]
+            agg = by_skill_agg.setdefault(skill, [0, 0])  # [пары показов, пары внедрений]
             agg[0] += 1
             use_ts = first_use.get((r["client_id"], skill))
             if use_ts and use_ts >= _iso(r["ts"]):
@@ -766,7 +766,7 @@ class DashboardMetrics:
             "avg_atoms": round((r["atoms"] or 0) / t, 2) if t else 0.0,
         }
 
-    # ── 单 skill 详情 drill-in：全部读 .ux_scores.jsonl 事实源（审计 P0-1）──
+    # ── Drill-in детальной карточки одного навыка: всё читается из фактового источника .ux_scores.jsonl (аудит P0-1) ──
 
     def _skill_usage(self, name: str) -> list[dict]:
         return [u for u in self._usage() if u["skill"] == name]
@@ -791,7 +791,7 @@ class DashboardMetrics:
                 "first_ts": ts_list[0] if ts_list else "",
                 "last_ts": ts_list[-1] if ts_list else "",
             })
-        # 按首次使用时间升序；从未使用（first_ts=""）的版本排在最后
+        # По возрастанию первого использования; версии, которые никогда не использовались (first_ts=""), идут последними
         out.sort(key=operator.itemgetter("first_ts"))
         return ([entry for entry in out if entry["first_ts"]]
                 + [entry for entry in out if not entry["first_ts"]])

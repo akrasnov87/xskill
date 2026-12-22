@@ -94,7 +94,7 @@ def parse_strict(text: str) -> tuple[dict, str]:
     try:
         fm = yaml.safe_load(yaml_block)
     except yaml.YAMLError as exc:
-        # PyYAML 标 0-based 行号，且相对 yaml_block；+1 转 1-based，再 +1 跨过首行围栏
+        # PyYAML даёт 0-based номер строки относительно yaml_block; +1 — перевод в 1-based, ещё +1 — перешагивание строки-ограждения
         mark = getattr(exc, "problem_mark", None)
         line = (mark.line + 2) if mark is not None else None
         problem = getattr(exc, "problem", None) or str(exc).splitlines()[0]

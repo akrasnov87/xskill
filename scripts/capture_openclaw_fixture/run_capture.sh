@@ -1,5 +1,5 @@
 #!/bin/bash
-# host 入口：build 镜像 + 跑容器 + 把产物 cp 进 tests/fixtures/
+# точка входа на хосте: build образа + запуск контейнера + cp артефактов в tests/fixtures/
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

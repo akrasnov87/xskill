@@ -46,7 +46,7 @@ from xskill.utils.proc import windowless_subprocess_kwargs
 
 logger = logging.getLogger("xskill.team.client.service")
 
-# Windows 计划任务名（TN）。带前缀避免和用户其他任务重名；schtasks 大小写不敏感。
+# Имя планового задания Windows (TN). С префиксом, чтобы не столкнуться с другими задачами пользователя; schtasks нечувствителен к регистру.
 WINDOWS_TASK_NAME = "Xskill_Connect"
 SYSTEMD_UNIT_NAME = "xskill-connect.service"
 
@@ -56,7 +56,7 @@ class ServiceError(RuntimeError):
 
 
 # ═══════════════════════════════════════════════════════════════
-# pid / 运行态：跨后端共享
+# pid / рантайм-состояние: общее для всех бэкендов
 # ═══════════════════════════════════════════════════════════════
 
 def _pid_alive(pid: Optional[int]) -> bool:
@@ -143,7 +143,7 @@ def _foreground_argv() -> list[str]:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 后端抽象
+# Абстракция бэкенда
 # ═══════════════════════════════════════════════════════════════
 
 class ConnectServiceBackend(abc.ABC):
@@ -202,10 +202,10 @@ class _UnsupportedBackend(ConnectServiceBackend):
 
 
 # ═══════════════════════════════════════════════════════════════
-# Windows：计划任务（schtasks）+ 开机启动文件夹降级
+# Windows: плановое задание (schtasks) + откат на папку автозагрузки
 # ═══════════════════════════════════════════════════════════════
 
-# 开机启动文件夹里的 .vbs 脚本名（用 wscript 隐藏窗口运行 pythonw）
+# Имя .vbs-скрипта в папке автозагрузки (pythonw запускается через wscript со скрытым окном)
 _STARTUP_VBS_NAME = "xskill_connect.vbs"
 
 
@@ -228,7 +228,7 @@ def _build_startup_vbs(argv: list[str]) -> str:
     - 第二参数 0 = 隐藏窗口（无 CMD 弹窗）
     - 第三参数 False = 不等待进程退出，立即返回
     """
-    # list2cmdline 保证路径含空格时正确加引号
+    # list2cmdline гарантирует корректное кавычирование путей с пробелами
     cmd = subprocess.list2cmdline(argv)
     return (
         'Set oShell = CreateObject("WScript.Shell")\r\n'
@@ -330,8 +330,8 @@ class WindowsTaskSchedulerBackend(ConnectServiceBackend):
 
         if create.returncode != 0:
             if _is_access_denied(create):
-                # 公司 Group Policy 禁止普通用户通过 schtasks 创建任务。
-                # 降级：写开机启动文件夹，立即 detach 启动进程。
+                # Корпоративная Group Policy запрещает обычным пользователям создавать задачи через schtasks.
+                # Откат: пишем в папку автозагрузки и сразу detach-запускаем процесс.
                 logger.info(
                     "schtasks /Create 被拒（Group Policy 限制），"
                     "降级到开机启动文件夹方案"
@@ -377,7 +377,7 @@ class WindowsTaskSchedulerBackend(ConnectServiceBackend):
         except OSError as e:
             raise ServiceError(f"写开机启动脚本失败：{e}") from e
 
-        # 立即 detach 启动：无窗 flag 叠加 DETACHED_PROCESS（0x00000008）
+        # Мгновенный detach-запуск: флаг бесоконности + поверх DETACHED_PROCESS (0x00000008)
         DETACHED_PROCESS = 0x00000008
         try:
             proc = subprocess.Popen(
@@ -405,14 +405,14 @@ class WindowsTaskSchedulerBackend(ConnectServiceBackend):
         method = state.get("method", "schtasks")
 
         if method == "startup_folder":
-            # 1. 删 .vbs 防下次登录自启
+            # 1. Удаляем .vbs, чтобы при следующем входе не автозапустилось
             vbs = state.get("vbs_path") or str(_startup_vbs_path() or "")
             if vbs:
                 try:
                     Path(vbs).unlink(missing_ok=True)
                 except OSError:
                     pass
-            # 2. 按 pid 杀进程
+            # 2. Убиваем процесс по pid
             pid = state.get("pid")
             if pid and _pid_alive(pid):
                 try:
@@ -424,7 +424,7 @@ class WindowsTaskSchedulerBackend(ConnectServiceBackend):
             clear_daemon_state()
             return {"running": False, "backend": self.name, "method": method}
 
-        # 计划任务路径
+        # Путь планового задания
         self._run(["/End", "/TN", self.task_name])
         delete = self._run(["/Delete", "/TN", self.task_name, "/F"])
         clear_daemon_state()
@@ -455,7 +455,7 @@ class WindowsTaskSchedulerBackend(ConnectServiceBackend):
                 "started_at": state.get("started_at"),
             }
 
-        # 计划任务路径
+        # Путь планового задания
         q = self._run(["/Query", "/TN", self.task_name, "/FO", "LIST", "/V"])
         if q.returncode != 0:
             return {"running": False, "installed": False,
@@ -481,7 +481,7 @@ class WindowsTaskSchedulerBackend(ConnectServiceBackend):
         if q.returncode != 0:
             return None
         for line in q.stdout.splitlines():
-            # 本地化：英文 "PID:"、中文 "PID:" 都是这个键；只认冒号后数字。
+            # Локализация: и в английском выводе "PID:", и в китайском "PID:" — это один ключ; распознаём только цифры после двоеточия.
             if line.strip().upper().startswith("PID:"):
                 val = line.split(":", 1)[1].strip()
                 if val.isdigit() and int(val) > 0:
@@ -490,7 +490,7 @@ class WindowsTaskSchedulerBackend(ConnectServiceBackend):
 
 
 # ═══════════════════════════════════════════════════════════════
-# Linux / WSL：systemd --user + detached 降级
+# Linux / WSL: systemd --user + откат на detached
 # ═══════════════════════════════════════════════════════════════
 
 def _is_wsl() -> bool:
@@ -820,7 +820,7 @@ class LinuxServiceBackend(ConnectServiceBackend):
 
         state = read_daemon_state()
         if systemd_available:
-            # 从旧版 detached 迁移到 systemd 前先停旧进程，避免双 daemon。
+            # Перед миграцией со старого detached на systemd сначала останавливаем старый процесс, чтобы не появилось двух демонов.
             if (state.get("method") == DetachedProcessBackend.method
                     and state.get("running")):
                 DetachedProcessBackend().stop()
@@ -843,7 +843,7 @@ class LinuxServiceBackend(ConnectServiceBackend):
 
 
 # ═══════════════════════════════════════════════════════════════
-# 平台选择
+# Выбор платформы
 # ═══════════════════════════════════════════════════════════════
 
 def get_backend() -> ConnectServiceBackend:

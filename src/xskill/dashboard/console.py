@@ -40,15 +40,15 @@ from xskill.pipeline.registry import (
 
 logger = logging.getLogger("xskill.dashboard.console")
 
-# 推荐×触发矩阵一次要读全库 .ux_scores.jsonl + 全量 recommendation_log，而
-# /my/reco-trigger（每个登录用户各一次，只取自己那一行）与 /admin/users-matrix
-# 都靠它——按 (registry.db, skill_dir, client 注册表) 短时缓存 + 单飞，一个请求
-# 波次只算一次全量矩阵。
+# Матрица «рекомендации × триггеры» за один проход читает .ux_scores.jsonl всей базы + полный recommendation_log, а
+# /my/reco-trigger (по разу для каждого вошедшего пользователя, только свою строку) и /admin/users-matrix
+# зависят от неё — короткий кэш по (registry.db, skill_dir, реестру client) + singleflight: одна волна
+# запросов считает полную матрицу всего один раз.
 _RECO_TRIGGER_TTL_SECONDS = 5.0
 _reco_trigger_cache = SingleFlightTtlCache(
     ttl_seconds=_RECO_TRIGGER_TTL_SECONDS, max_entries=32)
 
-# skill 详情「当前推送对象」：按注册 client 现算 manifest，短 TTL + 单飞
+# Детали навыка «текущие объекты доставки»: manifest вычисляется на лету по зарегистрированным client, короткий TTL + singleflight
 _ROUTING_TTL_SECONDS = 5.0
 _routing_cache = SingleFlightTtlCache(
     ttl_seconds=_ROUTING_TTL_SECONDS, max_entries=64)
@@ -167,7 +167,7 @@ def _recommendation_history_for_user(
 
 
 # ---------------------------------------------------------------------------
-# 推荐 × 触发（2.6 用户级精确口径）
+# Рекомендации × триггеры (2.6, точный расчёт на уровне пользователя)
 # ---------------------------------------------------------------------------
 
 def _norm_skill_source(raw: str | None) -> str:
@@ -200,10 +200,10 @@ def _skill_meta_for_names(names: list[str], *, db_path: Optional[Path],
         entry: dict = {"source": "native", "source_path": None,
                        "producer": None, "producer_trajs": None,
                        "ux": None, "top": None, "recent": [], "trend": []}
-        # skillhub 目录启发式：skill_dir 下若有 .skillhub 元数据则标第三方
+        # Эвристика каталога skillhub: если под skill_dir есть метаданные .skillhub — помечаем как сторонний
         sub = Path(skill_dir) / name
         if sub.is_dir():
-            # 尝试读 skillhub 路径标记
+            # Пытаемся прочитать маркер пути skillhub
             sp = None
             for cand in (sub / "SOURCE_PATH", sub / ".source_path"):
                 if cand.is_file():
@@ -229,7 +229,7 @@ def _skill_meta_for_names(names: list[str], *, db_path: Optional[Path],
                 }
                 entry["recent"] = [{"user": u.get("user")}
                                    for u in by_user[:3] if u.get("user")]
-        except Exception:  # noqa: BLE001 — 芯片摘要失败不挡主路径
+        except Exception:  # noqa: BLE001 — сбой сводки чипов не блокирует основной путь
             pass
         meta[name] = entry
     return meta
@@ -302,14 +302,14 @@ def reco_trigger_for_users(*, db_path: Optional[Path], skill_dir: Path,
                 "verdict": verdict,
             })
         for rows in out.values():
-            # 曝光数降序、同曝光按 skill 名升序（禁 lambda：两段稳定排序）
+            # По убыванию показов, при равных — по возрастанию имени навыка (без lambda: два стабильных прохода сортировки)
             rows.sort(key=operator.itemgetter("skill"))
             rows.sort(key=operator.itemgetter("exposures"), reverse=True)
         return out
 
     cache_key = (str(db_path), str(Path(skill_dir)), str(registry.db_path))
     cached = _reco_trigger_cache.get_or_build(cache_key, build_table)
-    # 行里全是标量，逐条 dict() 即与深拷贝等价——调用方改副本改不到缓存。
+    # В строках только скаляры, dict() построчно эквивалентен глубокой копии — вызывающий правит копию и до кэша не дотянется.
     return {user: [dict(row) for row in rows] for user, rows in cached.items()}
 
 
@@ -543,7 +543,7 @@ def _commit_status_for_push(ev: dict, *, skill_dir: Path,
     branch = str(payload.get("branch") or "")
     skill = ev.get("skill") or ""
     side = "staging" if "staging" in branch else "main"
-    # 后续 canary 晋升 → 被吸收
+    # Последующее продвижение canary → поглощается
     for c in later_canaries:
         if (c.get("skill") or "") != skill:
             continue
@@ -563,7 +563,7 @@ def _commit_status_for_push(ev: dict, *, skill_dir: Path,
                 "sha": sha,
                 "subject": f"本地改后提交（{branch or 'branch'}）",
             }
-    # 仓内仍有 staging / 分支名含 staging → 灰测中
+    # В репозитории ещё есть staging / имя ветки содержит staging → идёт canary-испытание
     repo = Path(skill_dir) / skill if skill else None
     has_staging = False
     if repo and (repo / ".git").is_dir():
@@ -592,7 +592,7 @@ def _commit_status_for_push(ev: dict, *, skill_dir: Path,
 
 
 # ---------------------------------------------------------------------------
-# 请求模型
+# Модель запроса
 # ---------------------------------------------------------------------------
 
 PrefAction = Literal["pin", "block", "clear", "clear_side"]
@@ -601,7 +601,7 @@ PrefAction = Literal["pin", "block", "clear", "clear_side"]
 class MyPrefRequest(BaseModel):
     skill_name: str
     action: PrefAction
-    side: Optional[str] = None  # pin 时可钉 main|staging
+    side: Optional[str] = None  # При pin можно закрепить main|staging
 
 
 class MySettingsRequest(BaseModel):
@@ -611,18 +611,18 @@ class MySettingsRequest(BaseModel):
 
 
 class AdminPrefRequest(BaseModel):
-    user_key: str          # user_name 或 '*global*'
+    user_key: str          # user_name или '*global*'
     skill_name: str
     action: PrefAction
-    side: Optional[str] = None  # pin 时可钉 main|staging
+    side: Optional[str] = None  # При pin можно закрепить main|staging
 
 
 class DeleteSkillRequest(BaseModel):
-    confirm_name: str      # 二次确认:必须输入 skill 名
+    confirm_name: str      # Повторное подтверждение: нужно ввести имя навыка
 
 
 class EventsReadRequest(BaseModel):
-    last_id: int           # 已读游标推进到的事件 id(只前进不后退)
+    last_id: int           # Id события, до которого продвинут курсор прочтения (только вперёд, без отката)
 
 
 class IngestControlRequest(BaseModel):
@@ -631,7 +631,7 @@ class IngestControlRequest(BaseModel):
 
 
 class ConfigPayload(BaseModel):
-    raw: str               # config.yaml 全文(原文编辑器提交)
+    raw: str               # Полный текст config.yaml (сабмит из редактора исходного текста)
 
 
 class PipelinePoolPatch(BaseModel):
@@ -640,16 +640,16 @@ class PipelinePoolPatch(BaseModel):
     llm_weight: Optional[int] = Field(default=None, gt=0)
 
 
-# 热加载范围显式声明(2.9):这些段改完即生效(读方每次现取);
-# llm/embedding/agent_worker/watcher 涉及进程级资源，改动需重启 serve。
+# Явно объявлена зона горячей подгрузки (2.9): эти секции вступают в силу сразу после правки (читатели каждый раз берут актуальное значение);
+# llm/embedding/agent_worker/watcher задействуют ресурсы уровня процесса — их изменение требует перезапуска serve.
 HOT_RELOAD_SECTIONS = ("dashboard", "canary", "recommend", "skillhub")
 RESTART_SECTIONS = (
     "llm", "llm_skill", "llm_agents", "embedding", "watcher",
     "agent_worker", "team", "kernel",
 )
-# team 段整体是重启域(join_token/路径/registry 接线),但这几个子键是纯调优数字,
-# 由 api.live_manifest_tuning() 每请求现取 → 改它们不需要重启。只有改到 team
-# 下的其它子键才真要重启,否则 needs_restart 会把已经热的改动误标成要重启。
+# Секция team в целом — зона перезапуска (join_token/пути/обвязка registry), но эти под-ключи — чисто Tune-числа:
+# api.live_manifest_tuning() берёт их на лету с каждого запроса → их правка не требует перезапуска. Только правка других
+# под-ключей в team действительно повлечёт перезапуск; иначе needs_restart ложно пометит уже горячие правки как требующие перезапуска.
 HOT_TEAM_SERVER_KEYS = ("skill_slots", "ranked_slots")
 
 
@@ -663,7 +663,7 @@ def _validate_config_text(raw: str) -> dict:
     if not isinstance(cfg, dict):
         raise ValueError("config.yaml 顶层必须是 mapping")
     from xskill.config import dashboard_config
-    dashboard_config(cfg)  # admins 类型等
+    dashboard_config(cfg)  # Тип поля admins и т.п.
     from xskill.config import kernel_config, XSKILL_HOME
     kconf = kernel_config(cfg, xskill_home=XSKILL_HOME)
     if kconf["active"] != "native":
@@ -683,8 +683,8 @@ def _validate_config_text(raw: str) -> dict:
     from xskill.canary import CanaryConfig
     CanaryConfig.from_dict(cfg.get("canary", {}) or {})
     from xskill.config import team_privacy_mode, team_server_slots_config
-    team_server_slots_config(cfg)  # 槽位是热生效的,非法值必须落盘前就拒
-    team_privacy_mode(cfg)  # 同样热生效:register / sync 每请求现取
+    team_server_slots_config(cfg)  # Слоты применяются на горячую — недопустимые значения должны отклоняться ещё до записи на диск
+    team_privacy_mode(cfg)  # Также применяется на горячую: register / sync берут актуальные значения на каждый запрос
     llm = cfg.get("llm", {}) or {}
     if llm and not llm.get("base_url"):
         raise ValueError("llm.base_url 不能为空")
@@ -699,14 +699,14 @@ def _team_change_is_hot_only(old_cfg: dict, new_cfg: dict) -> bool:
     """
     old_team = old_cfg.get("team") or {}
     new_team = new_cfg.get("team") or {}
-    # team 下 server 之外的任何差异 → 要重启
+    # Любое отличие под team, кроме server → нужен перезапуск
     old_rest = {k: v for k, v in old_team.items() if k != "server"}
     new_rest = {k: v for k, v in new_team.items() if k != "server"}
     if old_rest != new_rest:
         return False
     old_server = dict(old_team.get("server") or {})
     new_server = dict(new_team.get("server") or {})
-    # 摘掉热子键后仍有差异 → 要重启
+    # После снятия горячих под-ключей отличия остались → нужен перезапуск
     for key in HOT_TEAM_SERVER_KEYS:
         old_server.pop(key, None)
         new_server.pop(key, None)
@@ -898,7 +898,7 @@ def _filter_routing_users(users: list[dict], *, filter_name: str,
 def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/dashboard")
 
-    # ── 我的（普通用户,2.3/2.4/2.5） ─────────────────────────────────
+    # ── Моё (обычный пользователь, 2.3/2.4/2.5) ────────────────────────────────
 
     @router.get("/my/manifest")
     def my_manifest(ident=Depends(require_user)):
@@ -909,7 +909,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
         user = ident["user"]
         prefs = effective_prefs(user, db_path=db_path)
         client_id = ctx.client_registry.find_by_user_name(user) or user
-        # 与 /sync 同源现取:面板改完免重启即生效
+        # Те же данные, что и /sync, берутся на лету: правки панели вступают в силу без перезапуска
         total_slots, ranked_slots, probability = live_manifest_tuning()
         resp = build_manifest(
             client_id=client_id,
@@ -1033,7 +1033,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
                            set_by=user, side=side,
                            max_pinned=_total_slots(), db_path=db_path)
         except PinQuotaExceeded as e:
-            # D8/2.4d:超量在写入侧拒绝——409 冲突,永不进 sync 路径
+            # D8/2.4d: превышение объёма отклоняется на стороне записи — 409 конфликт, в путь sync не попадает никогда
             raise HTTPException(status_code=409, detail=str(e)) from e
         _bump_routing_epoch()
         if req.action == "pin":
@@ -1076,7 +1076,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
         uploads = {n: p for n, p in _user_upload_dirs(user, ctx)}
         path = uploads.get(name)
         if path is None:
-            # 也允许用目录名查
+            # Разрешён также поиск по имени каталога
             for n, p in uploads.items():
                 if p.name == name:
                     path = p
@@ -1125,7 +1125,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
             weighted = [r["avg_ux"] for r in recent
                         if r["avg_ux"] is not None]
             if weighted:
-                # 近似：用户均分再平均（与 mock 展示一致即可）
+                # Приближённо: равномерное деление между пользователями и среднее (главное — совпадать с отображением мока)
                 avg = round(sum(weighted) / len(weighted), 2)
         return {
             "skill": name,
@@ -1197,7 +1197,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
             adoption = conn.execute(
                 "SELECT atom_id, skill, weightscore FROM atom_adoption"
             ).fetchall()
-        # atom_id 内嵌 traj_id（atom_<traj_id>_NNNN）——按包含判定归属
+        # atom_id встраивает traj_id (atom_<traj_id>_NNNN) — принадлежность определяется по вхождению
         my_adopted = [dict(a) for a in adoption
                       if any(stem in (a["atom_id"] or "") for stem in my_stems)]
         my_skills = sorted({a["skill"] for a in my_adopted if a["skill"]})
@@ -1295,7 +1295,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
             registry=ctx.client_registry)
         return {"user": ident["user"], "rows": table.get(ident["user"], [])}
 
-    # ── 事件流（P3-3.1/3.2:通知 + 世界消息。Q6:登录可见,只读实例不挂）──
+    # ── Поток событий (P3-3.1/3.2: уведомления + мировые сообщения. Q6: видно после входа, read-only инстанс не монтируем) ──
 
     @router.get("/events")
     def events(scope: str = "world", limit: int = 50,
@@ -1324,7 +1324,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
         EventStore(db_path).mark_read(ident["user"], req.last_id)
         return {"ok": True}
 
-    # ── 管理（admin,2.5/2.4c） ───────────────────────────────────────
+    # ── Администрирование (admin, 2.5/2.4c) ───────────────────────────────────
 
     @router.get("/admin/users-matrix")
     def admin_users_matrix(_=Depends(require_admin)):
@@ -1372,7 +1372,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
                 "stale_advice": [r for r in rt if "停推" in r["verdict"]][:5],
             })
         rows.sort(key=operator.itemgetter("user"))
-        # 快照按 (全局行优先, ts) 排序 → 全局行的相对顺序即 prefs_for 的 ts 序
+        # Снимок сортируется по (глобальные строки первыми, ts) → относительный порядок глобальных строк и есть ts-порядок prefs_for
         global_pins = [pref_row["skill_name"] for pref_row in snapshot["prefs"]
                        if pref_row["user_key"] == GLOBAL_PREF_KEY
                        and pref_row["pref"] == "pinned"]
@@ -1663,7 +1663,7 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
         logger.info("admin %s deleted skill %s", ident["user"], name)
         return {"ok": True}
 
-    # ── 设置页（admin,2.9） ─────────────────────────────────────────
+    # ── Страница настроек (admin, 2.9) ─────────────────────────────────────────
 
     @router.get("/admin/kernels/logs")
     def admin_kernel_logs(
@@ -1736,15 +1736,15 @@ def build_console_router(db_path: Optional[Path] = None) -> APIRouter:
         changed = sorted(
             k for k in set(old_cfg) | set(new_cfg)
             if old_cfg.get(k) != new_cfg.get(k))
-        # 原子落盘:同目录 tmp + rename,写一半断电不会留半个 config
+        # Атомарная запись: tmp в том же каталоге + rename — при отключении питания на середине записи не останется получившего config
         _atomic_write_text(CONFIG_PATH, req.raw)
-        # 原地更新:所有持引用的读方(watcher self.config 等)即刻看到新值
+        # Обновление на месте: все читатели, держащие ссылку (watcher self.config и т.п.), сразу видят новые значения
         if app_mod._config is not None:
             app_mod._config.clear()
             app_mod._config.update(new_cfg)
         _invalidate_engine_cache()
         needs_restart = [k for k in changed if k in RESTART_SECTIONS]
-        # team 段若只改了热子键(推荐个数等),现取即生效,别误标要重启
+        # Если в секции team изменены только горячие под-ключи (число рекомендаций и т.п.), они вступают в силу на лету — не помечать ложно как требующие перезапуска
         if "team" in needs_restart and _team_change_is_hot_only(old_cfg, new_cfg):
             needs_restart.remove("team")
         if (

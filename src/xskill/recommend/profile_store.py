@@ -121,7 +121,7 @@ class ProfileStore(_SqliteStore):
             if row is None or not row["points"]:
                 return {}
             if (row["embed_model"] or "") != (embed_model or ""):
-                return {}  # 模型护栏:旧向量与当前模型不同源,作废
+                return {}  # защита по модели: старые векторы из другой модели — невалидны
             pts = pickle.loads(row["points"])
             meta = json.loads(row["point_meta"] or "[]")
             return {m.get("atom_id"): {

@@ -49,15 +49,15 @@ class _SqliteStore:
     def _conn(self) -> sqlite3.Connection:
         conn = connect_with_lock(sqlite3.connect, str(self.db_path), timeout=10)
         conn.row_factory = sqlite3.Row
-        # WAL 允许画像刷新写入时，/sync、看板等读取方继续工作。busy_timeout
-        # 必须逐连接设置；synchronous 也是连接级设置，不能只在建库时执行一次。
+        # WAL позволяет читателям (/sync, дашборд) работать во время записи обновления профиля.
+        # busy_timeout и synchronous задаются на каждом соединении, а не один раз при создании БД.
         conn.execute("PRAGMA busy_timeout=10000")
         if not self._journal_mode_ready:
             with self._journal_mode_lock:
                 if not self._journal_mode_ready:
-                    # ProfileStore / RecoStore 是两个实例，但共用同一
-                    # team_profile.db。实例内锁之外还需要按 DB 文件串行
-                    # 首次 WAL 设置，获锁后重查可避免重复赋值。
+                    # ProfileStore / RecoStore — два экземпляра, но на одном team_profile.db.
+                    # Помимо экземплярной блокировки первичную настройку WAL нужно сериализовать
+                    # по файлу БД; повторная проверка под блокировкой исключает дубль присваивания.
                     with self._db_journal_mode_lock:
                         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
                         if str(mode).lower() != "wal":
@@ -67,8 +67,8 @@ class _SqliteStore:
         return conn
 
     def _init_schema(self) -> None:
-        # 不同 store 的 schema 都在同一数据库中，首次并发构造时必须
-        # 串行 executescript/迁移，否则仍可在 WAL 设置之后抢 schema 写锁。
+        # Схемы разных store лежат в одной БД: при первой конкурентной инициализации нужно
+        # сериализовать executescript/миграции, иначе после настройки WAL можно перехватить write-lock схемы.
         with self._db_schema_lock:
             conn = self._conn()
             try:

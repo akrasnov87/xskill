@@ -47,21 +47,21 @@ from detect_secrets.settings import transient_settings
 
 _REDACTED = "[REDACTED]"
 
-# 私钥多行块（detect-secrets 逐行扫描覆盖不到块体）。
+# Многострочные блоки приватных ключей (построчное сканирование detect-secrets не покрывает тело блока).
 _PEM_BLOCK = re.compile(
     r"-----BEGIN [A-Z0-9 ]*?PRIVATE KEY-----.*?-----END [A-Z0-9 ]*?PRIVATE KEY-----",
     re.DOTALL,
 )
 
-# 通用 `sk-` 前缀密钥。detect-secrets 只在 OpenAI 精确格式下抓 `sk-`；但
-# `sk-` 是多厂商共用前缀（OpenAI / DeepSeek / 各 OpenAI-兼容服务），本项目
-# 自己就用 DeepSeek 的 `sk-` key——轨迹里极常见，必须无条件覆盖。
+# Универсальные ключи с префиксом `sk-`. detect-secrets берёт `sk-` только в точном формате OpenAI; но
+# `sk-` — общий префикс множества вендоров (OpenAI / DeepSeek / разные OpenAI-совместимые сервисы), а этот
+# проект сам использует `sk-` key от DeepSeek — в траекториях встречается очень часто, нужно покрыть безусловно.
 _SK_PREFIX_TOKEN = re.compile(r"\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}")
 
-# 大写 env 风格的裸值密钥赋值（detect-secrets 的 KeywordDetector 不抓裸值）。
-# keyword 须作大写标识符的**后缀**——`GITHUB_TOKEN=` 命中，`MAX_TOKENS=`
-# （后缀是 TOKENS）不命中。值取无引号、无空白、≥6 字符。带引号的赋值由
-# detect-secrets KeywordDetector 覆盖，这里只补裸值这一档。
+# Присваивания секретов «голым значением» в стиле UPPER-env (KeywordDetector из detect-secrets голые значения не берёт).
+# keyword должен быть **суффиксом** заглавного идентификатора — `GITHUB_TOKEN=` попадёт, а `MAX_TOKENS=`
+# (суффикс TOKENS) — не попадёт. Значение — без кавычек, без пробелов, ≥6 символов. Присваивания в кавычках
+# покрывает KeywordDetector из detect-secrets, здесь закрываем только вариант с голым значением.
 _ENV_SECRET_ASSIGN = re.compile(
     r"(?<![A-Za-z0-9_])"
     r"([A-Z][A-Z0-9_]*?(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY))"
@@ -69,7 +69,7 @@ _ENV_SECRET_ASSIGN = re.compile(
     r"([^\s\"';]{6,})"
 )
 
-# 排除非凭证类检测器（理由见模块 docstring 第 2 点）。
+# Исключаем не-креденциальные детекторы (причина — пункт 2 docstring модуля).
 _EXCLUDED_DETECTORS = {"IPPublicDetector"}
 
 
@@ -88,10 +88,10 @@ def _collect_regex_detectors() -> list[re.Pattern]:
     return regexes
 
 
-# 模块加载时算一次。
+# Считается один раз при загрузке модуля.
 _REGEX_DETECTORS = _collect_regex_detectors()
-# KeywordDetector 不是 RegexBasedDetector，单独走 scan_line：它专抓带引号的
-# 赋值（`api_key: "sk-..."`），且实测 secret_value 是完整值、可靠。
+# KeywordDetector — не RegexBasedDetector, идёт отдельно через scan_line: он ловит именно присваивания
+# в кавычках (`api_key: "sk-..."`), и проверено: secret_value содержит полное значение, надёжно.
 _KEYWORD_CONFIG = {"plugins_used": [{"name": "KeywordDetector"}]}
 
 
@@ -100,23 +100,23 @@ def redact_text(text: str) -> str:
 
     幂等：`[REDACTED]` 不匹配任何检测器/正则，重复调用结果稳定。
     """
-    # ① PEM 私钥块
+    # ① PEM-блоки приватных ключей
     text = _PEM_BLOCK.sub(_REDACTED, text)
-    # ② detect-secrets 23 个厂商/格式检测器的 denylist 正则，全匹配替换
+    # ② denylist-регулярки 23 детекторов вендоров/форматов detect-secrets, замена полного совпадения
     for regex in _REGEX_DETECTORS:
         text = regex.sub(_REDACTED, text)
-    # ②b 通用 sk- 前缀密钥（detect-secrets 不覆盖多厂商 sk-）
+    # ②b универсальные ключи с префиксом sk- (detect-secrets не покрывает sk- разных вендоров)
     text = _SK_PREFIX_TOKEN.sub(_REDACTED, text)
-    # ③ KeywordDetector：带引号的赋值（`api_key: "sk-..."` 这类）
+    # ③ KeywordDetector: присваивания в кавычках (типа `api_key: "sk-..."`)
     found: set[str] = set()
     with transient_settings(_KEYWORD_CONFIG):
         for line in text.splitlines():
             for secret in scan_line(line):
                 if secret.secret_value:
                     found.add(secret.secret_value)
-    # 长的先替换：短 secret 若是长 secret 的子串，先换短的会毁掉长的。
+    # Длинные заменяем первыми: если короткий секрет — подстрока длинного, сначала короткая замена испортит длинный.
     for value in sorted(found, key=len, reverse=True):
         text = text.replace(value, _REDACTED)
-    # ④ 大写 env 风格裸值赋值：保留 keyword 前缀，只替换值
+    # ④ Присваивания «голым значением» в стиле UPPER-env: префикс keyword сохраняем, заменяем только значение
     text = _ENV_SECRET_ASSIGN.sub(lambda m: f"{m[1]}{m[2]}{_REDACTED}", text)
     return text

@@ -374,7 +374,7 @@ def _session_content_used_skill(content: str, skill_name: str) -> bool:
             if part.get("name") != "Skill":
                 continue
             inp = part.get("input") or {}
-            # CC 的 Skill tool 入参 schema: {"skill": "<name>", "args": ...}
+            # Схема входных параметров Skill tool у CC: {"skill": "<name>", "args": ...}
             if inp.get("skill") == skill_name:
                 return True
     return False
@@ -456,8 +456,8 @@ def _cc_traj_id(jsonl_path: Path, session_id: str) -> str:
     try:
         content = jsonl_path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
-        # 保留旧版容错：源 session 可能在扫描与读取之间被清理；此时仍可
-        # 用 session_id 生成稳定轨迹 ID，而不是让整轮扫描失败。
+        # Сохраняем старую толерантность: исходная сессия может быть очищена между сканом и чтением; в этом случае
+        # можно сгенерировать стабильный ID траектории из session_id, а не ронять весь раунд скана.
         content = ""
     return _cc_traj_id_from_content(content, session_id)
 
@@ -627,7 +627,7 @@ def _adapt_claude_code_jsonl(content: str, metadata: dict) -> tuple[str, dict]:
     session_id = ""
     cwd = ""
     git_branch = ""
-    model = ""           # 用户 agent 模型(批2):取 assistant message.model
+    model = ""           # Модель агента пользователя (батч 2): берём assistant message.model
     first_user_query = ""
     t = 0
     step = 0
@@ -682,9 +682,9 @@ def _adapt_claude_code_jsonl(content: str, metadata: dict) -> tuple[str, dict]:
                         continue
                     ptype = part.get("type")
                     if ptype == "text":
-                        # CC 常把用户键入的文本包成 list[{"type":"text"}]
-                        # （而非裸字符串）；必须抽出，否则 traj 无 ## User 段、
-                        # 被 validate_trajectory_source 判 no_user_intent 误杀。
+                        # CC часто упаковывает набранный пользователем текст в list[{"type":"text"}]
+                        # (а не голую строку); нужно извлечь, иначе у traj не будет секции ## User,
+                        # и validate_trajectory_source пометит её как no_user_intent и ложно отбракует.
                         text = (part.get("text") or "").strip()
                         if text:
                             if not first_user_query:
@@ -948,8 +948,8 @@ class CCSessionIngester:
         )
 
         self._seen: set[str] = _scan_seen_sessions(self.target_traj_dir)
-        # 如果 assignments 表里已经登记过的 sid 也算"见过"——daemon 重启时
-        # 不重复处理。两个来源（traj.json 元数据 / 显式 assignments）并集。
+        # sid, уже зарегистрированные в таблице assignments, тоже считаем «виденными» — при перезапуске daemon
+        # не обрабатываем их повторно. Объединение двух источников (метаданные traj.json / явные assignments).
         if self.assignments is not None:
             self._seen.update(self.assignments.all_sids())
         self._receipt_intent_dir = (
@@ -1510,16 +1510,16 @@ class CCSessionIngester:
                 len(submitted), self.target_traj_dir,
             )
 
-        # 退化模式：没配置 skill_dir + history（如老调用）→ 只 bridge，
-        # 不做灰度。
+        # Деградированный режим: skill_dir + history не настроены (например, старые вызовы) → только bridge,
+        # без canary.
         if not (self.skill_dir and self.history and submitted):
             return submitted
 
         if not staging_skills:
-            # 当前没 skill 处于灰度——所有 session 透明桥接即可。
+            # Сейчас ни один навык не в canary — все сессии достаточно прозрачно бриджить.
             return submitted
 
-        # v1: 一次只翻一个 skill（多 skill 并发灰度等下版本再说）
+        # v1: переворачиваем один навык за раз (множественный canary — в следующей версии)
         if canary_skill is None:
             return submitted
 
@@ -1566,8 +1566,8 @@ class CCSessionIngester:
                 observations,
             )
         except Exception:
-            # Bridge 已把 sid 放进内存 seen；事务若在 append 前/中失败，下一轮
-            # 必须重新进入同一 decision，才能用 journal 收敛，不能被 seen 永久跳过。
+            # Bridge уже положил sid в seen в памяти; если транзакция упала до/во время append, следующий раунд
+            # должен заново войти в то же решение, чтобы сойтись через journal; нельзя навсегда пропускать его из-за seen.
             for observation in observations:
                 self._seen.discard(observation["session_id"])
                 source_record = observation.get("record")
@@ -1589,20 +1589,20 @@ class CCSessionIngester:
             side = entry["side"]
             sha = entry.get("sha", "")
 
-            # 持久化 session→side 映射（不管 used 与否——查询需要）
+            # Персистентность маппинга session→side (независимо от used — нужно для запросов)
             if self.assignments is not None:
                 self.assignments.record(
                     sid=sid, side=side, sha=sha, used_skill=used, t=start_t,
                 )
 
             if not used:
-                # 模型这条 session 根本没 invoke 我们关心的 skill；不打
-                # header、不翻牌、不评分。透明放过。
+                # Модель в этой сессии вообще не вызывала интересующий нас навык; не ставим
+                # header, не переворачиваем, не оцениваем. Пропускаем прозрачно.
                 self._stats["skipped_unused"] += 1
                 rec["xskill_used_skill"] = False
                 continue
 
-            # 真用了 → 打 header，让 watcher 归因 TaskAgent 已生成的 ux_score
+            # Реально использовала → ставим header, чтобы watcher смог привязать уже созданный TaskAgent ux_score
             traj_md = Path(rec["path"])
             _prepend_xskill_header(traj_md, skill=canary_skill, side=side, sha=sha)
             rec["xskill_used_skill"] = True
@@ -2294,7 +2294,7 @@ class CCSessionIngester:
                         target="claude_code",
                     )
                 if entry is None:
-                    # 该 session 早于第一条可证明的 install，不能凭 current 猜 side。
+                    # Эта сессия старше первой доказуемой install — нельзя угадывать side по current.
                     receipt_ids = [
                         decision_id
                         for decision_id in (assignment_id, flip_id)

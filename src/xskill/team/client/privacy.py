@@ -86,7 +86,7 @@ def path_is_within(child: str, parent: str) -> bool:
 @dataclass
 class ProjectRule:
     rule: str            # allow | deny
-    display: str         # 保留大小写的展示路径
+    display: str         # отображаемый путь с сохранением регистра
     added_at: str        # ISO 8601 UTC
 
 

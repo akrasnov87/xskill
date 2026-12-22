@@ -48,16 +48,16 @@ class CompactFailedError(RuntimeError):
     """Compact did not succeed. Outer LLM retry must not treat this as a timeout."""
 
 
-DEFAULT_MAX_CONTEXT = 200_000          # 配置缺省时的兜底上限（spec §4.5）
-TRIM_TRIGGER_RATIO = 0.85              # 到上限 85% 触发主动剪裁
-CHARS_PER_TOKEN = 4                    # 4 字符/token 粗估（仅估未发出去那部分）
-WORD_CHARS_PER_TOKEN = 5.75            # ASCII 字母/空格/_ 的字符/token（跨家族实测 5.59~6.04，取偏保守）
-DIGIT_RUN_CHARS_PER_TOKEN = 1.8        # 连续数字段的字符/token
-PUNCT_RUN_CHARS_PER_TOKEN = 2.0        # 连续标点段的字符/token
-OTHER_CHARS_PER_TOKEN = 2.5            # 其他 Unicode（emoji 等）按 byte-fallback 偏保守
-ESTIMATE_SAFETY_MARGIN = 1.15          # 安全边际：方向宁可略高估、不可低估
-MESSAGE_OVERHEAD_TOKENS = 4            # 每条消息的角色/分隔符结构开销
-DEFAULT_CJK_TOKENS_PER_CHAR = 0.75     # 未知模型家族的 CJK 缺省（现代中文簇上界，偏保守）
+DEFAULT_MAX_CONTEXT = 200_000          # Запасной лимит, когда конфиг не задан (spec §4.5)
+TRIM_TRIGGER_RATIO = 0.85              # При 85% от лимита запускаем активную обрезку
+CHARS_PER_TOKEN = 4                    # Грубая оценка 4 символа/token (только для ещё не отправленной части)
+WORD_CHARS_PER_TOKEN = 5.75            # Символов/token для ASCII-букв/пробелов/_ (замеры 5.59~6.04 по семейкам, консервативно)
+DIGIT_RUN_CHARS_PER_TOKEN = 1.8        # Символов/token для непрерывных числовых фрагментов
+PUNCT_RUN_CHARS_PER_TOKEN = 2.0        # Символов/token для непрерывных фрагментов пунктуации
+OTHER_CHARS_PER_TOKEN = 2.5            # Прочая Unicode (emoji и т.п.) — консервативно по byte-fallback
+ESTIMATE_SAFETY_MARGIN = 1.15          # Запас безопасности: лучше слегка завысить оценку, чем занизи
+MESSAGE_OVERHEAD_TOKENS = 4            # Структурные накладные расходы на роль/разделитель каждого сообщения
+DEFAULT_CJK_TOKENS_PER_CHAR = 0.75     # CJK-дефолт для неизвестного семейства моделей (верхняя граница для современных китайских кластеров, консервативно)
 CJK_TOKENS_PER_CHAR_BY_FAMILY = {
     "cl100k": 1.08,
     "o200k": 0.747,
@@ -161,14 +161,14 @@ Deterministic executed-work ledger:
 {ledger}
 """
 
-# 上下文超长报错的特征关键词（不同后端措辞不一,只做子串命中即兜底重发）。
+# Признаки ошибки "контекст слишком длинный" (разные бэкенды формулируют по-разному; достаточно подстроки для запасного resend).
 _OVERLONG_HINTS = (
     "context length", "context_length", "maximum context",
     "too long", "exceeds", "context window", "reduce the length",
     "string too long", "tokens. however",
 )
 
-# thread-local：当前线程最近一次请求后端真实 prompt_tokens + 该线程的上限。
+# thread-local: реальный prompt_tokens бэкенда последнего запроса текущего потока + лимит этого потока.
 _STATE = threading.local()
 
 
@@ -490,7 +490,7 @@ def _estimate_history_tokens(
                 + MESSAGE_OVERHEAD_TOKENS
             )
             if cache is not None:
-                # message id 复用撞 key 的概率可忽略。
+                # Вероятность коллизии key при переиспользовании id сообщения пренебрежима.
                 cache[key] = single
         total += single
     return int(total * calibration)
@@ -1165,7 +1165,7 @@ class ContextManager:
             )
         self.compact_keep_recent_messages = int(compact_keep_recent_messages)
         self.compact_fn = compact_fn
-        # Compact invoke 不走最外层 LLM retry 包装，这里单独做有界重试。
+        # Compact invoke не проходит через внешний LLM retry-обёртку — здесь отдельный ограниченный ретрай.
         self.compact_max_retries = (
             _positive_int_or_none(cfg.get("compact_max_retries"))
             or _positive_int_or_none(cfg.get("max_retries"))
@@ -1358,7 +1358,7 @@ class ContextManager:
                 lambda: prefix_box["msgs"],
                 invoke_stream=invoke_stream,
             )
-            # 1) 可选 spill：仅 enable_spill=true 且到 85% 时剪旧工具结果。
+            # 1) Опциональный spill: обрезаем старые результаты инструментов только при enable_spill=true и 85%.
             est = _estimate_history_tokens(
                 messages,
                 cjk_rate=self.cjk_rate,
@@ -1460,10 +1460,10 @@ class ContextManager:
             )
             try:
                 resp = original_invoke(messages, **kwargs)
-            except Exception as exc:  # noqa: BLE001 — 唯一底层兜底
+            except Exception as exc:  # noqa: BLE001 — единственная нижняя подстраховка
                 if not self._is_overlong_error(exc):
                     raise
-                # 2) 超长兜底（唯一）：尽量 compact /（可选）狠剪 → 重发一次。
+                # 2) Единственная подстраховка от слишком длинного: по возможности compact / (опционально) жёсткая обрезка → один resend.
                 logger.warning("后端报上下文超长,收敛历史后重发一次：%s", exc)
                 before_retry = _estimate_history_tokens(
                     messages,
@@ -1527,7 +1527,7 @@ class ContextManager:
                 ratio = usage.prompt / est_raw
                 ratio = max(0.3, min(3.0, ratio))
                 self._calibration = 0.5 * self._calibration + 0.5 * ratio
-            # 3) 记后端真实 prompt_tokens（context_budget 工具读这个）。
+            # 3) Пишем реальный prompt_tokens бэкенда (его читает инструмент context_budget).
             self._record_prompt_tokens(resp)
             return resp
 

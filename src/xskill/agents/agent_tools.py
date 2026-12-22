@@ -94,14 +94,14 @@ class AgentToolContext:
     skill_edit_batch_evidence: tuple = ()
     skill_edit_atom_snapshots: Any = None
     grep_fallback_warned: bool = False
-    # 实例 registry.db；skills_catalog 写出口从此取库，禁止隐式摸全局库。
+    # Экземпляр registry.db; writer skills_catalog берёт БД отсюда, implicit-обращение к глобальной БД запрещено.
     registry_db_path: Path | None = None
     extra_read_roots: tuple[Path, ...] = ()
     generate_user_id: str | None = None
     blocked_read_roots: tuple[Path, ...] = ()
-    # Generate 会话证据 wiki。只有 Generate job 会设；其他 agent 保持 None。
+    # Wiki с доказательствами сессии Generate. Его устанавливает только Generate job; другие агенты оставляют None.
     wiki_root: Path | None = None
-    # atom_search 语义检索用的 EmbedClient。None 时 atom_search 报未配置。
+    # EmbedClient для семантического поиска atom_search. При None atom_search сообщает, что не настроен.
     embed_client: Any = None
     distillation_policy: Any = None
     distillation_store: Any = None
@@ -1423,17 +1423,17 @@ def write_file(path: str, content: str) -> str:
         path: skill 目录内的相对路径。
         content: 文件的完整内容。
     """
-    # 只做路径安全 + frontmatter 日期消毒。旧 v1 的 source_trajs >= 3 gate 与
-    # "N/M 条轨迹" warning 消毒已删：v2 引用 atom 而非 traj，质量靠 candidates
-    # buffer 的 weightscore 门槛，写入端不再卡第二道。
+    # Только безопасность пути + sanitization frontmatter-дат. Gate v1 source_trajs
+    # >= 3 и sanitization warning "N/M trajectories" удалены: v2 ссылается на atom,
+    # а не traj; качество идёт через порог weightscore буфера candidates, второй гейт убран.
     resolved, err = _resolve_skill_write_path(path)
     if err:
         return err
 
-    # 写 SKILL.md：先做 frontmatter 写后校验（漏拦=静默放行坏 skill），
-    # 非法**不写盘**，把富误差返回给 agent 让它当场改重写；合法再消毒日期 +
-    # 重序列化写入。校验逻辑见 frontmatter.parse_strict（必填 name/description、
-    # description 必须非空字符串、body 非空）。
+    # Запись SKILL.md: сначала валидация frontmatter после записи (пропуск = молча
+    # пропустить плохой навык), невалидный — **не пишем на диск**, подробная ошибка
+    # уходит agent на исправление; валидный — sanitization дат + повторная сериализация.
+    # Логика: frontmatter.parse_strict (name/description обязательны, description — строка, body — не пуст).
     if resolved.name == "SKILL.md":
         try:
             fm, body = fm_parse_strict(content)
@@ -1624,7 +1624,7 @@ def update_frontmatter_metadata(skill_name: str, source_trajs: Optional[list] = 
     if changed_trajs:
         meta["version"] = int(meta.get("version", 0)) + 1
 
-    _sanitize_frontmatter_dates(fm)  # 兜底：覆盖未来日期 / 不合法 created
+    _sanitize_frontmatter_dates(fm)  # Подстраховка: перекрывает будущие даты / невалидный created
 
     # LLM-generated 2-sentence summary (for embeddings)
     from xskill.utils.llm import create_llm_client
@@ -1675,7 +1675,7 @@ def update_frontmatter_metadata(skill_name: str, source_trajs: Optional[list] = 
 # ═══════════════════════════════════════════════════════════════════
 
 READ_TRAJ_MAX_LINES = 200
-# AtomTaskRead 原样留给模型的字段。raw_segment 不在这里——原文走 read_traj。
+# Поля, которые AtomTaskRead отдаёт модели как есть. raw_segment не здесь — оригинал идёт через read_traj.
 _ATOM_READ_KEEP_KEYS = (
     "atom_id",
     "traj_id",
@@ -1810,9 +1810,9 @@ def read_traj(traj_id: str, offset_start: int, offset_end: int) -> str:
         return (f'[read_traj] bound evidence returned [{start}, {page_end}); '
                 f'continue: read_traj(traj_id="{traj_id}", offset_start={page_end}, offset_end={end})\n'
                 + body)
-    # team-CS 多 store：traj.md 落在 atom 所属 client 的 watch_dir 下，不一定是
-    # 绑定的 traj_root。store 若支持 traj_root_for（MultiAtomTaskStore），按
-    # traj_id 跨所有 root 解析；解析不到再退回绑定 traj_root（单 store 行为不变）。
+    # team-CS, несколько store: traj.md лежит в watch_dir клиента этого atom, а не
+    # обязательно в привязанном traj_root. Если store поддерживает traj_root_for
+    # (MultiAtomTaskStore), ищем traj_id по всем root; иначе откат к привязанному traj_root.
     store = agent_tool_config.atom_store
     resolver = getattr(store, "traj_root_for", None)
     if callable(resolver):
@@ -1864,8 +1864,8 @@ def new_skill_folder(skill_name: str, description: str) -> str:
             它会进 SKILL.md 的 frontmatter，是别的代理决定要不要读这份
             skill 的唯一依据，不要写成一句空话。
     """
-    # 目录 -> git init -> baby 分支 -> 首次 commit（stub SKILL.md + .gitignore）。
-    # state 由 git 分支决定（baby/main/staging），不再单写 .meta.yml。
+    # Каталог -> git init -> ветка baby -> первый commit (stub SKILL.md + .gitignore).
+    # Состояние задаёт ветка git (baby/main/staging), .meta.yml отдельно больше не пишем.
     skill_dir = agent_tool_config.atom_skill_dir
     if skill_dir is None:
         return "error: atom task tool context not initialized"
@@ -1928,7 +1928,7 @@ def skill_read(skill_name: str) -> str:
     if skill_path.is_dir():
         for current_dir, dir_names, file_names in os.walk(skill_path):
             walk_depth = len(Path(current_dir).relative_to(skill_path).parts)
-            # 剪枝进不去 .git / 第 4 层以下，避免白遍历上千 git 对象。
+            # Отсечение: не заходим в .git и глубже 4-го уровня, чтобы не обходить впустую тысячи git-объектов.
             dir_names[:] = sorted(
                 name for name in dir_names if name != ".git" and walk_depth < 3
             )
@@ -2522,7 +2522,7 @@ def grep_files(pattern: str, path: str = "", glob: str = "",
             )
         except subprocess.TimeoutExpired:
             return "error: grep timed out after 30s — narrow path/glob"
-        # rg/grep 退出码：0=命中，1=无命中，≥2=真错误
+        # Коды выхода rg/grep: 0=совпадения есть, 1=совпадений нет, ≥2=настоящая ошибка
         if completed.returncode > 1:
             return f"error: {engine} failed: {completed.stderr.strip()[:500]}"
         output_lines = completed.stdout.splitlines()
@@ -2576,7 +2576,7 @@ def grep_files(pattern: str, path: str = "", glob: str = "",
 
 
 # ═══════════════════════════════════════════════════════════════════
-# SkillEditAgent 专用 commit 工具（不要给 ClusterAgent）
+# Commit-инструменты только для SkillEditAgent (не давать ClusterAgent)
 # ═══════════════════════════════════════════════════════════════════
 
 def _run_description_optimization(target: Path, slug: str) -> None:
@@ -2811,8 +2811,8 @@ def commit_to_staging(skill_name: str, message: str) -> str:
     msg = (message or "").strip()
     if not msg:
         return "error: commit message 必填"
-    # commit 前先跑 description 触发优化（best desc 写回 frontmatter）。失败只
-    # log，不阻断 commit。
+    # Перед commit запускаем оптимизацию триггеров description (лучший desc
+    # возвращается в frontmatter). При ошибке только log, commit не блокируем.
     _run_description_optimization(target, slug)
     ok = commit_to_staging_branch(str(target), msg)
     if not ok:
@@ -2873,14 +2873,14 @@ def absorb_user_edit_to_main(skill_name: str, message: str) -> str:
     msg = (message or "").strip()
     if not msg:
         return "error: commit message 必填"
-    # 确保 message 含 "absorb user edit" 标记便于回流检测
+    # Гарантируем маркер "absorb user edit" в message — он нужен для детекции обратного синка
     if "absorb user edit" not in msg.lower():
         msg = f"absorb user edit: {msg}"
 
     cur = current_branch(str(target))
     cwd = str(target)
     if cur == "baby":
-        # baby 阶段被用户改了——直接 graduate + commit
+        # На стадии baby пользователь внёс правки — сразу graduate + commit
         run_git(["add", "-A"], cwd=cwd)
         run_git(["commit", "-m", msg], cwd=cwd)
         run_git(["branch", "-m", "baby", "main"], cwd=cwd)
@@ -2891,8 +2891,8 @@ def absorb_user_edit_to_main(skill_name: str, message: str) -> str:
             return f"error: 没有改动可 commit ({slug})"
         result = f"absorbed on main: {slug}"
     elif cur == "staging":
-        # 用户改了 staging 内容？罕见但理论上可能。先切回 main 再 commit
-        # diff 不一定是从 main 来的，但策略仍是"用户改的 commit 到 main"。
+        # Пользователь изменил содержимое staging? Редко, но теоретически возможно.
+        # Сначала возвращаемся на main и коммитим: политика — "правки пользователя в main".
         run_git(["checkout", "main"], cwd=cwd)
         run_git(["add", "-A"], cwd=cwd)
         run_git(["commit", "-m", msg], cwd=cwd)
@@ -2900,12 +2900,12 @@ def absorb_user_edit_to_main(skill_name: str, message: str) -> str:
     else:
         return f"error: 异常分支 {cur!r}"
 
-    # 如果有 staging 分支也删——用户手改优先级压过灰度候选
+    # Ветку staging тоже удаляем — ручные правки пользователя приоритетнее canary-кандидатов
     code, _, _ = run_git(["rev-parse", "--verify", "staging"], cwd=cwd)
     if code == 0:
         run_git(["checkout", "main"], cwd=cwd)
         run_git(["branch", "-D", "staging"], cwd=cwd)
-        # .canary 物化目录也清
+        # Чистим и материализованный каталог .canary
         canary_md = target.parent / ".canary" / slug
         if canary_md.is_dir():
             import shutil
@@ -2918,7 +2918,7 @@ def absorb_user_edit_to_main(skill_name: str, message: str) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════
-# v2.2 渐进收敛工具（ClusterAgent 用，处理近义 slug 整合）
+# Инструменты прогрессивной конвергенции v2.2 (для ClusterAgent, консолидация синонимичных slug)
 # ═══════════════════════════════════════════════════════════════════
 
 @tool(name="rename_skill")
@@ -2957,7 +2957,7 @@ def rename_skill(old_name: str, new_name: str) -> str:
                 "main/staging 已有 git 历史 + symlink 装到 CC，不可改名")
 
     old_path.rename(new_path)
-    # 更新 SKILL.md frontmatter.name + body 标题
+    # Обновляем frontmatter.name и заголовок body в SKILL.md
     skill_md = new_path / "SKILL.md"
     if skill_md.is_file():
         text = skill_md.read_text(encoding="utf-8")

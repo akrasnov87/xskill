@@ -955,8 +955,8 @@ def reconcile_native_skills_catalog(
     skill_dir = Path(skill_dir)
     root = _root_key(skill_dir)
 
-    # 先确保 generation 存在。这里只补 meta，不碰 catalog 行，因而不会误删同
-    # root 的 SkillHub 投影。之后所有正常写出口都会 bump，供扫描后的 fence 检查。
+    # Сначала убеждаемся, что generation существует: дозаполняем только meta, не трогая строки каталога, —
+    # проекцию SkillHub того же root случайно не снесём. Дальше write-пути bump-ят generation для fence после скана.
     with pooled_connection(Path(db_path)) as conn:
         cursor = conn.execute(
             """
@@ -977,8 +977,8 @@ def reconcile_native_skills_catalog(
     rows = scan_skills_catalog(skill_dir)
     wanted = {row["catalog_key"]: row for row in rows}
     with pooled_connection(Path(db_path)) as conn:
-        # 锁内先验 generation 必须仍等于扫描前版本。若期间有写出口推进版本，
-        # 本轮旧快照直接放弃；写出口已经把新行写入，低频对账下轮再补外部漂移。
+        # Под lock'ом generation обязан равняться версии до скана. Если write-путь успел сдвинуть версию —
+        # этот старый снимок отбрасываем: новые строки уже записаны, внешний дрейф подхватим в следующем раунде.
         conn.execute("BEGIN IMMEDIATE")
         current_generation = int(conn.execute(
             "SELECT generation FROM skills_catalog_meta WHERE root_key=?",

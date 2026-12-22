@@ -23,7 +23,7 @@ from xskill.pipeline.registry import get_connection  # noqa: E402
 
 
 def backfill(db_path: Path | None = None) -> dict:
-    conn = get_connection(db_path)  # get_connection 自带 user_key 列迁移
+    conn = get_connection(db_path)  # get_connection сам мигрирует колонку user_key
     try:
         before = conn.execute(
             "SELECT COUNT(*) FROM trajectories"

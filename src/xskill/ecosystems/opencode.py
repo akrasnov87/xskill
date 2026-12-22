@@ -91,20 +91,20 @@ OPENCODE_SPEC = SqliteEcosystemSpec(
 
 
 # ─────────────────────────────────────────────────────────────────
-# Session → markdown 渲染（读 part 表还原真实对话内容）
+# Рендер Session → markdown (читаем таблицу part, чтобы восстановить реальный диалог)
 # ─────────────────────────────────────────────────────────────────
 #
-# OpenCode 数据模型：``message`` 表只存信封（role / model / cost / tokens），
-# 真实内容在 ``part`` 表——一条 message 对应多条 part。``part.data`` 的 type：
+# Модель данных OpenCode: таблица ``message`` хранит только конверт (role / model / cost / tokens),
+# реальный контент в таблице ``part`` — одной message соответствует много part. type в ``part.data``:
 #
-#   text         真实文本（user 提问 / assistant 回复）
-#   reasoning    assistant 思考
-#   tool         工具调用 + 输入/输出（state.status: completed | error）
-#   step-start / step-finish   step 边界 + 计费，噪声，渲染时丢弃
-#   patch        一次 patch（文件列表）
+#   text         реальный текст (вопрос user / ответ assistant)
+#   reasoning    размышления assistant
+#   tool         вызов инструмента + ввод/вывод (state.status: completed | error)
+#   step-start / step-finish   границы step + биллинг, шум, отбрасываем при рендере
+#   patch        один patch (список файлов)
 #
-# 渲染成与 CC bridged 轨迹同构的 ``## User`` / ``## Assistant`` /
-# ``## Tool Call`` 结构，让 TaskAgent 能按 ``## User`` 切 atom。
+# Рендерим в структуру, изоморфную bridged-траекториям CC: ``## User`` / ``## Assistant`` /
+# ``## Tool Call``, чтобы TaskAgent мог резать atom по ``## User``.
 
 _NOISE_PART_TYPES = {"step-start", "step-finish"}
 
@@ -149,8 +149,8 @@ def _render_message(role: str, parts: list[dict]) -> list[str]:
         texts = [t for t in texts if t]
         return [f"## User\n\n{chr(10).join(texts)}"] if texts else []
 
-    # assistant（及其他非 user role）：reasoning / text 累积成 ## Assistant，
-    # 遇到 tool / patch 就先 flush 再单独成段，保持真实时间线。
+    # assistant (и другие не-user роли): reasoning / text накапливаются в ## Assistant,
+    # при встрече tool / patch сначала flush, затем отдельный блок — сохраняем реальную хронологию.
     sections: list[str] = []
     buf: list[str] = []
 
@@ -178,7 +178,7 @@ def _render_message(role: str, parts: list[dict]) -> list[str]:
             flush()
             sections.append(_render_patch_part(p))
         else:
-            # 未知 part type：不静默丢，原样留个 JSON 块
+            # Неизвестный type part: не молча отбрасываем, оставляем как есть JSON-блок
             flush()
             sections.append(
                 f"## Part: {ptype}\n\n```json\n"
@@ -188,7 +188,7 @@ def _render_message(role: str, parts: list[dict]) -> list[str]:
 
 
 # ─────────────────────────────────────────────────────────────────
-# SqliteIngester (独立新类——不复用 / 不耦合 JsonlIngester)
+# SqliteIngester (отдельный новый класс — без переиспользования / связывания с JsonlIngester)
 # ─────────────────────────────────────────────────────────────────
 
 
@@ -237,13 +237,13 @@ class SqliteIngester:
         self.home_root = Path(home_root) if home_root else Path.home()
         self.spec = spec
         self.poll_interval = poll_interval
-        # 显式 db 文件覆盖（`xskill read <PATH>` / 上传入库用）：给定时不走
-        # spec.path_resolver 的固定家目录路径，而读这个任意位置的 db 文件。
-        # 给 None 则回退到 spec 解析（daemon 常驻扫本机固定路径，行为不变）。
+        # Явное переопределение файла db (для `xskill read <PATH>` / ингеста при загрузке): при указании не идём
+        # по фиксированному пути домашнего каталога из spec.path_resolver, а читаем db-файл в произвольном месте.
+        # None — откат к разрешению через spec (демон постоянно сканирует фиксированные пути на машине, поведение не меняется).
         self._db_path_override = Path(db_path) if db_path else None
-        # cursor: 上次见过的 session.time_updated 最大值（毫秒，OpenCode 用 epoch ms）
+        # cursor: максимальный виденный ранее session.time_updated (миллисекунды, OpenCode использует epoch ms)
         self._cursor_ms: int = 0
-        # 已桥接过的 session id（重启后由 _scan_seen_sessions 重建——同 CC 思路）
+        # Уже забриджженные session id (после перезапуска восстанавливает _scan_seen_sessions — та же идея, что у CC)
         self._seen: set[str] = _scan_seen_sessions(self.target_traj_dir)
         # daemon thread
         self._stop = threading.Event()
@@ -334,10 +334,10 @@ class SqliteIngester:
             return []
 
         submitted: list[dict] = []
-        # 只读 URI 连接：immutable=1 让 SQLite 完全跳过 WAL 协议（不读 -wal /
-        # -shm），与 OpenCode 写端并发时**绝不会**触发 `database is locked`。
-        # 代价：cursor 增量需要每次 reopen——但 OpenCode session 数量 <1k 量级，
-        # poll 周期 >5s，可忽略。
+        # Read-only URI-подключение: immutable=1 заставляет SQLite полностью пропустить протокол WAL (не читает -wal /
+        # -shm), при параллельной работе с писателем OpenCode `database is locked` **никогда** не возникнет.
+        # Цена: для инкрементального cursor нужен reopen каждый раз — но сессий OpenCode <1k, циклов
+        # poll >5s — пренебрежимо.
         conn = self._open_ro(db_path)
         try:
             cur = conn.cursor()
@@ -363,7 +363,7 @@ class SqliteIngester:
             else:
                 # Незнакомая/пустая схема — считаем, что сессий нет.
                 return []
-            # 抓增量 session
+            # Захват инкремента сессий
             cur.execute(
                 f"SELECT id, directory, time_updated FROM {session_tbl} "
                 "WHERE time_updated > ? ORDER BY time_updated",
@@ -373,12 +373,12 @@ class SqliteIngester:
 
             for sid, directory, time_updated in sessions:
                 if sid in self._seen:
-                    # cursor 落后于 seen 集合时（重启场景），跳过已桥的
+                    # Когда cursor отстаёт от множества seen (сценарий перезапуска), пропускаем уже забриджженные
                     if time_updated > self._cursor_ms:
                         self._cursor_ms = time_updated
                     continue
 
-                # 抽这条 session 的所有 message（含 id —— 用来关联 part 表）
+                # Вытягиваем все message этой сессии (с id — чтобы связать с таблицей part)
                 cur.execute(
                     f"SELECT {msg_cols} FROM {msg_tbl} "
                     f"WHERE session_id = ?{msg_filter} "
@@ -386,8 +386,8 @@ class SqliteIngester:
                     (sid,),
                 )
                 msg_rows = cur.fetchall()
-                # OpenCode 把消息内容存在 part 表（message 只是信封）。一次取
-                # 全 session 的 part，按 message_id 分组挂回各 message。
+                # OpenCode хранит содержимое сообщений в таблице part (message — лишь конверт). Берём за один запрос
+                # все part всей сессии и привязываем их обратно к message по группам message_id.
                 cur.execute(
                     f"SELECT message_id, data FROM {part_tbl} "
                     f"WHERE session_id = ? "
@@ -417,10 +417,10 @@ class SqliteIngester:
                     msg["_parts"] = parts
                     messages.append(msg)
 
-                # 生成 traj_id：含 project basename + sid8（同 CC 命名风格）；
-                # 前缀按 spec.traj_id_prefix 派生，避免对 ecosystem 硬编码 if 分支。
+                # Генерация traj_id: включает project basename + sid8 (тот же стиль именования, что у CC);
+                # префикс выводится из spec.traj_id_prefix, чтобы не хардкодить if-ветки по ecosystem.
                 traj_id = self._sqlite_traj_id(sid, directory)
-                # 用户 agent 模型(批2):message.data.model = {providerID, modelID}
+                # Модель агента пользователя (батч 2): message.data.model = {providerID, modelID}
                 model = next(
                     (m["model"].get("modelID") or m["model"].get("id")
                      for m in messages
@@ -428,7 +428,7 @@ class SqliteIngester:
                      and (m["model"].get("modelID") or m["model"].get("id"))),
                     "",
                 )
-                # 拼 markdown 内容
+                # Сборка markdown-содержимого
                 md_content = self._render_session_md(
                     sid=sid, directory=directory, messages=messages,
                 )
@@ -447,7 +447,7 @@ class SqliteIngester:
                 result["session_id"] = sid
                 result["session_directory"] = directory
                 result["session_time_updated"] = time_updated
-                result["messages"] = messages  # 让单测能直接断言抽取正确性
+                result["messages"] = messages  # Чтобы юнит-тесты могли напрямую проверять корректность извлечения
                 submitted.append(result)
                 self._seen.add(sid)
                 if time_updated > self._cursor_ms:
@@ -471,8 +471,8 @@ class SqliteIngester:
 
         最重要的：**永远不会触发 `database is locked`**（设计 doc R2）。
         """
-        # uri=True 必须；URI 中 mode=ro 等价于 SQLITE_OPEN_READONLY，
-        # immutable=1 是 SQLite >= 3.8 的扩展（Python 3.7+ stdlib 都带）。
+        # uri=True обязателен; mode=ro в URI эквивалентен SQLITE_OPEN_READONLY,
+        # immutable=1 — расширение SQLite >= 3.8 (есть в stdlib Python 3.7+).
         uri = f"file:{db_path}?mode=ro&immutable=1"
         return connect_with_lock(sqlite3.connect, uri, uri=True)
 
@@ -555,7 +555,7 @@ def install_to_opencode(
     if not skill_path.is_dir():
         raise NotADirectoryError(f"skill_path is not a directory: {skill_path}")
 
-    # 校验 source 齐备（main: SKILL.md 必须有；staging: .canary/<name>/SKILL.md 必须有）
+    # Проверяем комплектность source (main: SKILL.md обязателен; staging: SKILL.md в .canary/<name>/ обязателен)
     _source_md_for_side(skill_path, side)
 
     if side == "main":
@@ -572,9 +572,9 @@ def install_to_opencode(
     skills_root.mkdir(parents=True, exist_ok=True)
     dest = skills_root / name
 
-    # 已有 link/junction 且指向正确：no-op。``is_link_or_junction``
-    # 而非 ``is_symlink`` —— Windows 对 junction 返回 False（issue #35 同源
-    # bug），统一处理 link/junction 两种 reparse point。
+    # Уже есть link/junction и указывает куда нужно: no-op. ``is_link_or_junction``, а не
+    # ``is_symlink`` — Windows возвращает False для junction (баг той же природы, что issue #35):
+    # link/junction — два типа reparse point, обрабатываем оба единообразно.
     if is_link_or_junction(dest):
         try:
             cur = dest.resolve(strict=False)
@@ -585,7 +585,7 @@ def install_to_opencode(
             return dest / "SKILL.md"
         unlink_install_entry(dest, skill_path)
     elif dest.exists():
-        # copy 模式且源未变：no-op——避免每轮 reconcile 重拷 + 重试 junction（Windows 弹 cmd 窗）
+        # Режим copy и source не изменился: no-op — чтобы при каждом reconcile не перезаписывать и не повторять junction (Windows всплывает окно cmd)
         if copy_install_is_current(src_dir, dest):
             return dest / "SKILL.md"
         if dest.is_dir():

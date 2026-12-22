@@ -32,7 +32,7 @@ from xskill.recommend.skillhub import SearchCorpus, SkillHub
 from xskill.skill.repo import SkillRepo
 from xskill.utils.embed_store import EmbedStore
 
-# tag 向量的磁盘复用缓存文件（落 traj_root，tag 集稳定，不做 prune）。
+# Файл дискового кэша переиспользования векторов тегов (лежит в traj_root; набор тегов стабилен, без prune).
 TAG_EMBED_CACHE_NAME = ".tag_embed_cache.pkl"
 
 if TYPE_CHECKING:
@@ -79,17 +79,17 @@ class SkillRecommendEngine:
         self.skill_dir = Path(skill_dir)
         self.traj_root = Path(traj_root)
         self.embed_client = embed_client
-        recommend_config(config)  # fail-loud：构造期就拒掉畸形 recommend 段
+        recommend_config(config)  # fail-loud: некорректный сегмент recommend отвергается уже при конструировании
         self.profile_store = ProfileStore(profile_db)
         self.reco_store = RecoStore(profile_db)
-        # 显式传入的 canary 配置是**覆盖**（测试/离线 worker 用），None 时
-        # canary_cfg 属性每次现取 self.config 的 canary 段（热生效）。
+        # Явно переданная canary-конфигурация — это **перекрытие** (для тестов/офлайн-воркера);
+        # при None свойство canary_cfg каждый раз берёт canary-сегмент из self.config (hot-reload).
         self._canary_override = canary_config
         self._skill_index_cache: Optional[dict] = None
         self._skillhub_cache: Optional[tuple[tuple, list[dict]]] = None
-        # 合并候选池(names/embs/is_hub)客户端无关,只随 skillhub 缓存 / .skill_index
-        # / 可分发集合变化。single-flight 缓存:32 个并发 /sync 只在其一变化后重建
-        # 一次万行矩阵,不再每请求每 worker 各拼一遍。invalidate_cache 清空。
+        # Объединённый пул кандидатов (names/embs/is_hub) не зависит от клиента, меняется лишь вместе
+        # с кэшем skillhub / .skill_index / множеством distributable. Single-flight кэш: 32 конкурентных
+        # /sync пересобирают матрицу на 10 тыс. строк один раз. invalidate_cache его очищает.
         self._combined_pool_cache: Optional[tuple] = None
         self._combined_pool_lock = threading.Lock()
         self._repo_search_corpus_cache: Optional[tuple] = None
@@ -97,18 +97,18 @@ class SkillRecommendEngine:
         self._profile_row_cache: dict[str, dict | None] = {}
         self._profile_cache_generation: dict[str, int] = {}
         self._profile_cache_lock = threading.Lock()
-        # 保留该属性以兼容仍会清理旧进程内缓存的调用方；画像新鲜度以数据库中的
-        # source_revision 为准，进程重启不会导致无谓重算。
+        # Атрибут сохранён для совместимости с вызывающими, чистящими старый внутрипроцессный кэш;
+        # свежесть профиля — по source_revision в БД: перезапуск процесса не даёт лишнего пересчёта.
         self._profile_fp_cache: dict[str, tuple] = {}
         self.skillhub = SkillHub.from_config(config, embed_client)
-        self.client_registry = client_registry  # 用于 user_name → 目录名解析
+        self.client_registry = client_registry  # для разрешения user_name → имя каталога
 
-    # ── 热生效配置（现取，不快照） ─────────────────────────────────
-    # ``recommend.quality_ratio`` / ``staging_need`` 与 ``canary`` 都是
-    # HOT_RELOAD 段：admin_config_reload 原地 mutate serve 进程的 _config dict
-    # （engine 持同一引用），故每次现取即热生效。曾在 __init__ 里快照成
-    # self.rcfg / self.staging_need，导致面板改完静默不生效、必须重启 serve
-    # （invalidate_cache 只清 skill 索引缓存，不会重解析配置）。
+    # ── Горячий конфиг (берётся на месте, без снапшота) ────────────────
+    # ``recommend.quality_ratio`` / ``staging_need`` и ``canary`` — сегменты HOT_RELOAD:
+    # admin_config_reload мутирует _config dict процесса serve на месте (engine держит ту же
+    # ссылку), поэтому всякий запрос «на месте» и есть hot-reload. Раньше в __init__ делались
+    # снапшоты в self.rcfg / self.staging_need — правки на панели молча не вступали в силу и
+    # требовали перезапуска serve (invalidate_cache чистит лишь кэш skill-индекса, не конфиг).
 
     @property
     def rcfg(self) -> dict:
@@ -128,12 +128,12 @@ class SkillRecommendEngine:
         未配（None）时复用 ``canary.min_samples``。"""
         return self.rcfg["staging_need"] or self.canary_cfg.min_samples
 
-    # ─§6 三方 skill 检索池 ────────────────────────────────────────
+    # ─§6 Пул поиска сторонних навыков ────────────────────────────
     def _skillhub_entries(self) -> list[dict]:
         """三方 skill ``{name, vec}``（按内容指纹缓存）。禁用时为空。"""
         fp = self.skillhub.fingerprint()
-        # fingerprint() 不变盘时返回同一 tuple 对象,故 `is not` 做 O(1) 失效判断,
-        # 不再每请求对万元素 tuple 逐位比较。
+        # fingerprint() пока ничего не менялось на диске, возвращает тот же tuple-объект, поэтому
+        # проверка `is not` даёт O(1) оценку устаревания без сравнения 10k-элементного tuple.
         if self._skillhub_cache is None or self._skillhub_cache[0] is not fp:
             self._skillhub_cache = (fp, self.skillhub.index())
         return self._skillhub_cache[1]
@@ -150,10 +150,10 @@ class SkillRecommendEngine:
         候选矩阵(1 万 skill 下每次约 120MB 的 ``repo_embs[keep]`` 拷贝 + O(N) 组装，
         是探针超时的主因之一)，其余请求 O(1) 命中。``invalidate_cache`` 清空。
         """
-        self._skillhub_entries()  # 触发/刷新 self._skillhub_cache
-        # 一次性捕获 skillhub 缓存代 tuple:hub_entries(建矩阵用)与缓存键必须同代。
-        # _skillhub_entries 无锁改写 self._skillhub_cache,若键与数据分两次读,并发下
-        # 可能用旧代 hub_entries 建的结果存到新代键上→后续请求读到陈旧推荐。
+        self._skillhub_entries()  # инициализация/обновление self._skillhub_cache
+        # Один снимок поколенческого tuple кэша skillhub: hub_entries (для матрицы) и ключ кэша
+        # должны быть одного поколения. _skillhub_cache перезаписывается без блокировки: при двух
+        # раздельных чтениях старые hub_entries могут лечь под новый ключ → устаревшие рекомендации.
         hub_cache = self._skillhub_cache
         hub_entries = hub_cache[1]
         idx_path = self.skill_dir / ".skill_index.pkl"
@@ -180,21 +180,21 @@ class SkillRecommendEngine:
                 repo_names = []
                 dim = len(hub_entries[0]["vec"]) if hub_entries else 0
                 repo_embs = np.zeros((0, dim), dtype=float)
-            # 仅保留可分发 skill（排除 baby / 已删）
+            # Оставляем только distributable навыки (исключая baby / удалённые)
             keep = [i for i, name in enumerate(repo_names) if name in distributable]
             names = [repo_names[i] for i in keep]
             embs = repo_embs[keep] if keep else np.zeros(
                 (0, repo_embs.shape[1] if repo_embs.ndim == 2 else 0)
             )
             is_hub = {name: False for name in names}
-            # 三方 skill 向量先收集成列表、末尾单次 vstack。循环内逐行 np.vstack 是
-            # 意外二次复杂度:第 k 行复制整个已累积矩阵(总搬运 O(n²)),且每行一次
-            # GIL-held 的 Python 调用。上万 skillhub skill 时把 /sync 的 32 个 worker
-            # 线程焊死在核上、饿死事件循环令探针超时。参照 skillhub.py 已有写法。
+            # Векторы сторонних навыков сначала собираются в список, затем один vstack в конце.
+            # Построчный np.vstack в цикле — скрытая квадратичная сложность: k-я строка копирует всю
+            # накопленную матрицу (O(n²) суммарно) плюс Python-вызов с GIL на каждую строку. При десятках
+            # тысяч навыков skillhub 32 воркера /sync намертво грузят ядра и душат event loop (таймауты проб).
             hub_vectors: list[np.ndarray] = []
             for entry in hub_entries:
                 if entry["name"] in is_hub:
-                    continue  # 自有 skill 同名优先
+                    continue  # собственные навыки с тем же именем в приоритете
                 names.append(entry["name"])
                 hub_vectors.append(np.asarray(entry["vec"], dtype=float))
                 is_hub[entry["name"]] = True
@@ -205,7 +205,7 @@ class SkillRecommendEngine:
             self._combined_pool_cache = (hub_cache, idx, distributable, result)
             return result
 
-    # ── skill 索引 / 池 ───────────────────────────────────────────
+    # ── Индекс навыков / пулы ─────────────────────────────────────
     def invalidate_cache(self) -> None:
         """失效 skill 索引 / skillhub 缓存。``/reindex`` 或 skill 增删后调用，
         确保下次检索读最新 ``.skill_index.pkl`` 与三方 skill 目录。"""
@@ -352,7 +352,7 @@ class SkillRecommendEngine:
             avg = sum(scores) / len(scores) if scores else None
         return (avg if avg is not None else 0.0, skill.use_count)
 
-    # ── 用户 atom 派生 ────────────────────────────────────────────
+    # ── Производные от атомов пользователя ────────────────────────
     def _client_store_root(self, user_id: str) -> Path:
         """该 client 的 atom store 根。目录名优先用 user_name 明文（可读），
         匿名用 client_id。需 client_registry 解析；未注入时退回 client_id（hex）。"""
@@ -468,12 +468,12 @@ class SkillRecommendEngine:
         client_interest.reset_points(vecs)
         ft = client_interest.feature_tensor
         mt = client_interest.mean_tensor
-        # P3-3.4(Q4):原子点向量 + 逐点元数据随画像顺手落盘,供散点图直读投影
+        # P3-3.4(Q4): векторы точек атомов + метаданные по каждой точке пишутся вместе с профилем — scatter-графики читают их напрямую
         point_meta = [{"atom_id": a.atom_id, "summary": a.summary,
                        "ux": a.ux_score, "tags": list(a.tags or [])}
                       for a in atoms]
-        # stop() 可能在慢 embedding 执行期间发生。后台服务传入的检查必须放在
-        # 最终 upsert 之前，避免服务停止后把已经过时的快照写回数据库。
+        # stop() может случиться во время долгого embedding. Проверка от фонового сервиса обязана
+        # стоять перед финальным upsert, чтобы после остановки сервиса не записать устаревший снапшот в БД.
         if should_commit is not None and not should_commit():
             return ProfileUpdateResult(
                 changed=False,
@@ -567,9 +567,9 @@ class SkillRecommendEngine:
                 )
                 for s in pool
             }
-            # decorate-sort-undecorate：排序键是"拿 skill.name 查表"，itemgetter
-            # 表达不了对象→键的映射，故先把键贴成元组首位再排（禁 lambda）。
-            # list.sort 稳定且只比较首位，与原 sorted(reverse=True) 的并列次序一致。
+            # decorate-sort-undecorate: ключ — «skill.name → значение из словаря», itemgetter не выражает
+            # отображение объект→ключ, поэтому ключ клеится в первую позицию кортежа (lambda запрещена).
+            # list.sort стабилен и сравнивает лишь первую позицию — ничьи, как в sorted(reverse=True).
             decorated = [(quality_keys[skill.name], skill) for skill in pool]
             decorated.sort(key=itemgetter(0), reverse=True)
             quality_ordered = [skill for _key, skill in decorated]
@@ -579,7 +579,7 @@ class SkillRecommendEngine:
         ci = client_user.client_interest
         if ci is not None and ci.feature_tensor is not None:
             names, embs, is_hub = self._combined_relevance(source_pool)
-            by_name = {s.name: s for s in pool}  # pool 已排除 exclude_names
+            by_name = {s.name: s for s in pool}  # из pool уже исключены exclude_names
             centers = list(ci.feature_tensor)
             if len(centers) > 0 and embs.shape[0] > 0:
                 while len(relevance) < skill_num:
@@ -606,12 +606,12 @@ class SkillRecommendEngine:
                                 continue
                             picked.add(nm)
                             progress = True
-                            break  # 每中心每轮只取 1 个
+                            break  # на каждый центр за проход берётся только 1
                     if not progress:
                         break
 
         chosen = relevance
-        # 回填：冷启动或相关性不足时从 pool（ux 序）补齐至 skill_num
+        # Добор: при холодном старте или нехватке релевантности пул (порядок ux) дополняется до skill_num
         if len(chosen) < skill_num:
             for s in quality_ordered:
                 if len(chosen) >= skill_num:
@@ -621,7 +621,7 @@ class SkillRecommendEngine:
                     picked.add(s.name)
 
         chosen = chosen[:skill_num]
-        # 记录推荐 + resolve side（双向）
+        # Запись рекомендаций + resolve side (в обе стороны)
         client_user.recommended_skills = []
         recommendation_records: list[tuple[str, str, str]] = []
         for s in chosen:
@@ -655,7 +655,7 @@ class SkillRecommendEngine:
             )
         return chosen
 
-    # ── 5.4 resolve_side：staging 优先达量 ───────────────────────
+    # ── 5.4 resolve_side: приоритет staging, пока не набрано нужное количество ──
     def _side_count(self, skill_dir: Path, side: str, sha: str) -> int:
         from xskill.canary import recent_scores
         return len(recent_scores(skill_dir, side=side, commit_sha=sha, n=self.staging_need + 1))
@@ -870,7 +870,7 @@ class SkillRecommendEngine:
         clients_dir = self.traj_root / "clients"
         if not clients_dir.is_dir():
             return []
-        # 收集该 skill 被路由 atom 的全部 tag（去重）
+        # Сбор всех тегов атомов, которым маршрутизировался этот навык (без дублей)
         seen: set[str] = set()
         for client_dir in sorted(clients_dir.iterdir()):
             if not client_dir.is_dir():
@@ -884,12 +884,12 @@ class SkillRecommendEngine:
                         seen.add(t)
         if not seen:
             return []
-        # 按 tag embedding 与 skill vec 的 cosine 相似度排序
+        # Сортировка по cosine-сходству tag embedding с вектором навыка
         tags = list(seen)
         try:
             skill_vec = np.asarray(skill.vec, dtype=float)
         except Exception:  # pylint: disable=broad-exception-caught
-            return tags[:top_k]  # 无 vec（如无 description）→ 退回集合截断
+            return tags[:top_k]  # нет vec (например, без description) → откат к простому срезу списка
         tag_embed_store = EmbedStore(
             self.traj_root / TAG_EMBED_CACHE_NAME, self.embed_client,
         )

@@ -69,12 +69,12 @@ def _latest_pypi_version(package: str) -> Optional[str]:
     try:
         with urllib.request.urlopen(url, timeout=10) as r:
             data = json.loads(r.read().decode("utf-8", errors="replace"))
-        # info.version 是 PyPI 判定的「最新稳定版」；
-        # 要包含预发版，需扫 releases 键取最大版本。
+        # info.version — это «последняя стабильная версия» по мнению PyPI;
+        # чтобы включить предрелизные версии, нужно просканировать ключ releases и взять максимальную версию.
         from packaging.version import InvalidVersion, Version
-        # 逐个 try：曾经 `Version(v) for v in releases` 一把梭，PyPI 上**任何**
-        # 一个不可解析的历史 release 串都会抛出来，被下面的 except 吞成
-        # "查 PyPI 失败" —— 一个坏 release 毒死所有人的 PyPI 通道，直到它被删。
+        # try для каждого: раньше было `Version(v) for v in releases` одним махом — **любая**
+        # непарсибельная историческая строка release на PyPI выбрасывалась наружу и проглатывалась
+        # except-ом ниже как «не удалось запросить PyPI» — один плохой release отравлял канал PyPI у всех, пока его не удалят.
         all_versions = []
         for raw_version in data.get("releases", {}):
             try:
@@ -82,7 +82,7 @@ def _latest_pypi_version(package: str) -> Optional[str]:
             except InvalidVersion:
                 logger.debug("updater: 跳过不可解析的 PyPI release: %s", raw_version)
                 continue
-            if not parsed_version.is_devrelease:  # 排除 dev 版，保留 a/b/rc
+            if not parsed_version.is_devrelease:  # исключая dev-версии, a/b/rc сохраняем
                 all_versions.append(parsed_version)
         if not all_versions:
             return None
@@ -106,7 +106,7 @@ def _server_version(
         _team_api_url(server_url, "/version"),
         headers=_team_headers(join_token, client_id),
     )
-    # server 方向默认直连：ProxyHandler({}) 绕开环境代理，与 daemon httpx trust_env=False 对齐。
+    # Запросы в сторону сервера по умолчанию идут напрямую: ProxyHandler({}) обходит прокси окружения, в согласии с trust_env=False httpx в daemon.
     opener = (urllib.request.build_opener() if use_proxy
               else urllib.request.build_opener(urllib.request.ProxyHandler({})))
     try:
@@ -137,7 +137,7 @@ def _download_server_wheel(
         _team_api_url(server_url, "/wheel"),
         headers=_team_headers(join_token, client_id),
     )
-    # server 方向默认直连：ProxyHandler({}) 绕开环境代理，与 daemon httpx trust_env=False 对齐。
+    # Запросы в сторону сервера по умолчанию идут напрямую: ProxyHandler({}) обходит прокси окружения, в согласии с trust_env=False httpx в daemon.
     opener = (urllib.request.build_opener() if use_proxy
               else urllib.request.build_opener(urllib.request.ProxyHandler({})))
     try:
@@ -153,32 +153,32 @@ def _download_server_wheel(
         return None
 
 
-# 老进程退出前 spawn 的短命 relauncher 源码（``python -c`` 执行）。
+# Исходник коротживущего relauncher, порождаемого перед выходом старого процесса (выполняется через ``python -c``).
 #
-# 为什么需要它：schtasks 路径原本 ``os._exit(1)`` 后赌任务计划程序的
-# RestartOnFailure 把新版本拉起来。RestartOnFailure 的语义是"任务*启动失败*
-# 时重试"，对"动作进程正常跑完再以非零码退出"多半**不触发** → 老进程没了、新
-# 进程没来，用户一直掉线到下次 LogonTrigger（下次登录）。这就是线上"升级完就
-# 再也没回来"的根因。
+# Зачем он нужен: путь schtasks изначально после ``os._exit(1)`` делал ставку на то, что Планировщик
+# задач через RestartOnFailure поднимет новую версию. Семантика RestartOnFailure — «повтор, когда *запуск
+# задачи* не удался», а на «процесс действия штатно отработал и вышел с ненулевым кодом» она в большинстве
+# случаев** не срабатывает** → старого процесса нет, нового нет, пользователь висит офлайн до следующего
+# LogonTrigger (следующего входа). Это и был корень проблемы «после обновления так и не вернулся» в проде.
 #
-# relauncher 用内核对象等待（OpenProcess + WaitForSingleObject），不轮询、不
-# sleep：等老进程真的消失后才 ``schtasks /Run``，此时任务的
-# MultipleInstancesPolicy=IgnoreNew 不会拦掉我们，起来的新实例仍由任务计划
-# 程序托管（不是脱管孤儿）。
+# relauncher ждёт по объекту ядра (OpenProcess + WaitForSingleObject), без опроса и без
+# sleep: ``schtasks /Run`` запускается только после того, как старый процесс реально исчез; при этом
+# MultipleInstancesPolicy=IgnoreNew у задачи нас не заблокирует, а поднявшийся новый экземпляр
+# по-прежнему останется под управлением Планировщика задач (а не сиротой вне присмотра).
 #
-# 三条硬约束（都在这段脚本里，别退化）：
-# 1. **必须查 /Run 的 returncode 并重试**。老进程刚倒下时 /Run 可能还撞上没
-#    清干净的实例而瞬时失败；曾经 check=False 一把丢弃结果——/Run 挂了老进程
-#    也已经走了，没人接班 = 永久掉线，而且退出码 0 连 RestartOnFailure 都不
-#    再是后手。
-# 2. **失败必须落盘**。本进程是 detach 的、stdout/stderr 全 DEVNULL，不写日志
-#    就是彻底静默；日志路径由父进程解析好后从 argv 传进来（父进程此刻还是健康
-#    的老版本；relauncher 绝不 import xskill——刚装上的新版本可能根本 import
-#    不起来，那正是我们要防的崩溃形态）。
-# 3. **绝不退化成直接 spawn argv**。那会起一个脱管孤儿，下次登录 LogonTrigger
-#    再起一个 = 双 daemon。重试 + 大声报错才是正确形状。
+# Три жёстких ограничения (все в этом скрипте, не ронять обратно):
+# 1. **Обязательно проверяем returncode /Run и повторяем**. Когда старый процесс только что пал, /Run может
+# ещё наткнуться на не до конца завершённый экземпляр и временно упасть; раньше check=False просто выбрасывал
+# результат — если /Run упал, а старый процесс уже ушёл, никто не подхватывает = вечный офлайн, и код выхода 0
+# означает, что RestartOnFailure уже не является запасным вариантом.
+# 2. **Ошибки обязательно пишем на диск**. Этот процесс detach-нутый, stdout/stderr — всё в DEVNULL, без логов
+# тишина абсолютная; путь к логам родительский процесс вычисляет заранее и передаёт через argv (родитель
+# — это ещё здоровая старая версия; relauncher никогда не импортирует xskill — только что установленная новая
+# версия может вообще не импортироваться, и это как раз тот формат краша, от которого мы страхуемся).
+# 3. **Никогда не деградировать до прямого spawn argv**. Так поднимется сирота вне присмотра, а при следующем
+# входе LogonTrigger поднимется ещё одна = два демона. Повторы + громкая ошибка — единственно верная форма.
 #
-# 等待用 threading.Event().wait()（stdlib，裸解释器可用），不用 time.sleep。
+# Для ожидания — threading.Event().wait() (stdlib, работает на голом интерпретаторе), не time.sleep.
 _WINDOWS_RELAUNCHER_SOURCE = """\
 import ctypes
 import datetime
@@ -238,12 +238,12 @@ else:
              % (RUN_ATTEMPTS, task_name))
 """
 
-# Windows detach 语义：无窗 flag 之外再叠加 DETACHED_PROCESS，
-# 新进程不随老进程/控制台一起走。
+# Семантика detach на Windows: помимо флага бесоконности добавляем DETACHED_PROCESS,
+# новый процесс не уходит вместе со старым процессом/консолью.
 _DETACHED_PROCESS = 0x00000008
 
-# spawn 出来的进程要是活过这个秒数，就认为它真的起来了（起不来的典型形态是
-# CreateProcess 直接抛 OSError，或解释器立刻以非零码退出）。
+# Если порождённый процесс прожил эту секундную марку — считаем, что он действительно поднялся (типичные лица неудачи:
+# CreateProcess сразу бросает OSError или интерпретатор мгновенно выходит с ненулевым кодом).
 _SPAWN_LIVENESS_TIMEOUT = 3.0
 
 
@@ -266,7 +266,7 @@ def _spawn_detached(argv: list[str]) -> subprocess.Popen:
     try:
         proc.wait(timeout=_SPAWN_LIVENESS_TIMEOUT)
     except subprocess.TimeoutExpired:
-        return proc   # 还在跑 = 起来了，这是唯一的成功路径
+        return proc   # всё ещё работает = поднялся, это единственный путь успеха
     raise RuntimeError(
         f"新进程 {argv[0]} (pid={proc.pid}) 起来就以 {proc.returncode} 退出，"
         f"放弃重启：老进程继续在线跑老版本"
@@ -284,7 +284,7 @@ def _restart() -> None:
     """
     logger.info("updater: 升级完成，即将重启...")
     if sys.platform != "win32":
-        # os.execv 替换当前进程镜像，不产生新 PID
+        # os.execv подменяет образ текущего процесса, новый PID не создаётся
         os.execv(sys.executable, [sys.executable] + sys.argv)
         return
 
@@ -294,9 +294,9 @@ def _restart() -> None:
 
     if method == "schtasks":
         task_name = str(state.get("task_name") or WINDOWS_TASK_NAME)
-        # 日志路径在这里解析：本进程还是健康的老版本。relauncher 自己 import
-        # xskill 去问路径的话，刚装上的新版本一旦 import 不起来，relauncher 就
-        # 连"我失败了"都写不出来。
+        # Путь к логам вычисляем здесь: этот процесс — ещё здоровая старая версия. Пусть relauncher сам импортирует
+        # xskill ради пути — только что установленная новая версия, если она не импортируется, то relauncher даже
+        # не сможет записать «я упал».
         from xskill.config import get_logs_dir
         relauncher_log = get_logs_dir() / "connect-relauncher.log"
         logger.info("updater: schtasks 路径 — spawn relauncher 等本进程退出后 /Run %s"
@@ -306,12 +306,12 @@ def _restart() -> None:
         os._exit(0)
 
     if method == "startup_folder":
-        # .vbs 无重启能力，必须自己起新进程才能立即用上新版本。
-        # argv 用 daemon state 里登记的那份（service._foreground_argv 生成，
-        # 形如 [pythonw.exe, -m, xskill, connect, --foreground]）。曾经这里
-        # 直接 Popen(sys.argv) —— 缺解释器！``-m xskill`` 下 sys.argv[0] 是
-        # __main__.py 的路径，CreateProcess 它直接 WinError 193，而老进程已经
-        # 自杀 = 永久掉线。
+        # .vbs не умеет перезапускаться: чтобы сразу пользоваться новой версией, нужно самим поднять новый процесс.
+        # argv берём тот, что записан в daemon state (формирует service._foreground_argv,
+        # вида [pythonw.exe, -m, xskill, connect, --foreground]). Раньше здесь
+        # был прямой Popen(sys.argv) — не хватало интерпретатора! При ``-m xskill`` sys.argv[0] — это
+        # путь к __main__.py, CreateProcess для него сразу даёт WinError 193, а старый процесс уже
+        # покончил с собой = вечный офлайн.
         argv = state.get("argv")
         if not isinstance(argv, list) or not argv:
             raise RuntimeError(
@@ -342,24 +342,24 @@ class AutoUpdater:
     def __init__(
         self,
         package: str = "xskill",
-        interval: float = 3600,       # 默认 1 小时
+        interval: float = 3600,       # по умолчанию 1 час
         pypi_url: str | None = None,
         server_url: str | None = None,
         client_id: str | None = None,
         join_token: str | None = None,
         use_proxy: bool = False,
     ):
-        # pypi_url 缺省 None = 不传 -i，尊重用户机器的 pip 配置（pip.ini /
-        # pip.conf 的 index-url，内网通常配了企业镜像）。曾写死
-        # https://pypi.org/simple/ ——强行绕过企业镜像直连公网，代理环境下
-        # 必超时，用户配好的镜像形同虚设。显式传入时才覆盖。
+        # pypi_url по умолчанию None = не передавать -i, уважая pip-конфигурацию машины пользователя (pip.ini /
+        # pip.conf, index-url; во внутренней сети обычно настроено корпоративное зеркало). Раньше было жёстко
+        # прописано https://pypi.org/simple/ — принудительно обходили корпоративное зеркало и шли напрямую в интернет,
+        # в условиях прокси это верный таймаут, а настроенное пользователем зеркало превращалось в фикцию. Переопределяем только при явной передаче.
         self.package = package
         self.interval = interval
         self.pypi_url = pypi_url
         self.server_url = server_url
         self.client_id = client_id
         self.join_token = join_token
-        # server 方向请求默认直连；True 时走系统/环境代理（跟随 connect 的 --use-proxy）。
+        # Запросы к серверу по умолчанию напрямую; при True — через системный/окруженческий прокси (следует --use-proxy из connect).
         self.use_proxy = use_proxy
         self._last_pip_failure_summary = ""
         self._last_server_fallback_failure_summary = ""
@@ -381,10 +381,10 @@ class AutoUpdater:
 
     # ─────────────────────────────────────────────────────────────
 
-    # 首检延迟窗口（秒）。曾经等满一个 interval（默认 3600s）才首检，而这个
-    # 时钟每次进程重启都从零开始——频繁重启/每天登录的机器可能长期、甚至永远
-    # 到不了第一次检查。改成起来就检；30~120s 的均匀抖动只为错开"全公司同一
-    # 分钟一起打 PyPI"，不是为了拖延。
+    # Окно задержки первой проверки (сек). Раньше ждали полный interval (по умолчанию 3600с) до первой проверки, а этот
+    # таймер при каждом перезапуске процесса отсчитывает с нуля — на машинах с частыми перезапусками или ежедневным
+    # входом первая проверка могла не наступать долгое время или вообще никогда. Стали проверять сразу при старте;
+    # равномерный джиттер 30~120с нужен только чтобы разести «всю компанию в одну минуту долбящую PyPI», а не для затягивания.
     _FIRST_CHECK_MIN_DELAY = 30.0
     _FIRST_CHECK_MAX_DELAY = 120.0
 
@@ -398,8 +398,8 @@ class AutoUpdater:
             try:
                 self._check_and_update()
             except Exception:
-                # 本线程 daemon=True：异常逃到这里之外 = 线程死掉 = 自动更新在整个
-                # 进程生命周期内静默消失（照 daemon._tick 的兜底写法）。
+                # Этот поток daemon=True: исключение, выбравшееся за пределы этого места, = смерть потока = автообновление бесшумно
+                # исчезает на всём жизненном цикле процесса (по образцу страховочной обвязки daemon._tick).
                 logger.warning("updater: 本轮检查异常，跳过，等下一轮", exc_info=True)
             self._stop.wait(self.interval)
 
@@ -428,10 +428,10 @@ class AutoUpdater:
         if latest <= current:
             logger.debug("updater: 当前版本 %s 不低于 PyPI 最新 %s",
                          current_str, latest_str)
-            # 内网场景 server 预置的 wheel 常常领先公网 PyPI（先内部分发、
-            # 后补发 PyPI）。这里曾直接 return——只要 pypi.org 的 JSON API
-            # 可达且没有新版，server 渠道就永远不会被查询，内网更新静默
-            # 失效。PyPI 无新版 ≠ 没有更新。
+            # Во внутреннем сценарии wheel, подготовленный сервером, часто опережает публичный PyPI (сначала внутренняя раздача,
+            # потом доливка в PyPI). Здесь раньше был прямой return — пока JSON API pypi.org
+            # доступен и новой версии нет, канал сервера никогда не опрашивался, и обновления во внутренней сети
+            # бесшумно отключались. Нет новой версии на PyPI ≠ нет обновления.
             self._check_server_fallback(current_str, current,
                                         reason="pypi_not_ahead")
             return
@@ -439,8 +439,8 @@ class AutoUpdater:
         logger.info("updater: 发现新版本 %s（当前 %s），开始升级...",
                     latest_str, current_str)
         if self._install(latest_str):
-            _restart()   # 升级成功后重启，不会走到这行之后的代码
-            # （_restart 在 Windows 上 os._exit；Linux 上 execv）
+            _restart()   # перезапуск после успешного обновления; код после этой строки не выполнится
+            # (_restart на Windows делает os._exit; на Linux — execv)
             return
         if not self._check_server_fallback(current_str, current,
                                            reason="pypi_install_failed"):
@@ -450,9 +450,9 @@ class AutoUpdater:
                 self._last_pip_failure_summary or "未知",
                 self._last_server_fallback_failure_summary or "未知")
 
-    # pip 卡死的硬上限。pip 自带的 socket timeout 只覆盖"完全无数据"，
-    # 代理黑洞式的涓涓细流永远不触发；而 updater 是单线程循环，一次
-    # subprocess.run 挂死 = 之后每小时的检查全部消失，自动更新静默死亡。
+    # Жёсткий предел для зависшего pip. Собственный socket timeout у pip покрывает только «совсем нет данных»,
+    # «чёрная дыра» прокси с редкими каплями его никогда не активирует; а updater — однопоточный цикл:
+    # один намертво зависший subprocess.run = исчезают все последующие почасовые проверки, автообновление тихо умирает.
     _PIP_TIMEOUT = 600
 
     @property
@@ -472,10 +472,10 @@ class AutoUpdater:
         split = urllib.parse.urlsplit(target)
         scheme = split.scheme or "https"
         host = split.hostname or ""
-        # 必须先问 no_proxy：urllib 的 ProxyHandler 会**尊重**绕过名单直连，而
-        # pip 的 --proxy 是**强制**走代理。不查就喂，会在"PyPI 在 no_proxy 里、
-        # 同时又设了代理"的机器上，把本来直连正常的升级强推进代理——反方向的
-        # 新不对称，等于把能升级的机器搞挂。
+        # Сначала обязательно проверяем no_proxy: ProxyHandler у urllib **уважает** список обхода и идёт напрямую, а
+        # --proxy у pip — **принудительно** через прокси. Не проверив, подсунуть прокси — значит на машинах, где «PyPI в
+        # no_proxy, но прокси одновременно задан», протолкнуть через прокси обновление, которое и так работало бы напрямую —
+        # новая асимметрия в обратную сторону, равносильная поломке машин, которые нормально обновлялись.
         if host and urllib.request.proxy_bypass(host):
             return ""
         return urllib.request.getproxies().get(scheme, "")
@@ -517,8 +517,8 @@ class AutoUpdater:
         返回失败原因；空串 = 通过。装完当前进程的 metadata 不刷新，必须新起进程。
         """
         module_name = self.package.replace("-", "_")
-        # 只读 importlib.metadata.version 不够：装上了但 import 不起来（同一张
-        # 坏网络拉不到传递依赖是常态）也会"核验通过"→ 重启 → 崩溃循环。
+        # Одного чтения importlib.metadata.version недостаточно: «установлен, но не импортируется» (не сумела та же
+        # плохая сеть вытянуть транзитивные зависимости — дело обычное) тоже «пройдёт проверку» → перезапуск → цикл крашей.
         verify_code = (
             "import importlib, importlib.metadata as metadata; "
             f"importlib.import_module({module_name!r}); "
@@ -539,7 +539,7 @@ class AutoUpdater:
                       or f"核验进程以 {verify.returncode} 退出")
             return f"装后 import {module_name} 失败（装坏了/缺传递依赖）: {detail.splitlines()[-1]}"
         installed_version = (verify.stdout or "").strip()
-        # 核验取不到版本则信任 pip 退出码；拿到一个可解析且明确不同的版本才判失败。
+        # Если при проверке версию получить не удалось — доверяем коду выхода pip; ошибкой считаем только парсибельную и явно иную версию.
         if not installed_version:
             return ""
         from packaging.version import InvalidVersion, Version
@@ -557,7 +557,7 @@ class AutoUpdater:
             sys.executable, "-m", "pip", "install", "--upgrade",
             f"{self.package}=={target_version}",
             "--timeout", "15", "--retries", "2",
-            "-q",     # quiet：只打印错误
+            "-q",     # quiet: печатаем только ошибки
         ] + self.pip_network_args
         try:
             result = subprocess.run(cmd, capture_output=True,
@@ -653,8 +653,8 @@ class AutoUpdater:
 
     def _install_wheel(self, wheel_path: Path, target_version: str) -> bool:
         """用 pip 安装 server 下载的 wheel。返回是否成功**且版本确已推进到 target**。"""
-        # wheel 本身是本地文件，但它的传递依赖仍要从 index 拉——index/代理同样
-        # 跟检测通道同源，否则 wheel 装上了、依赖没装上（D7 的核验会拦下来）。
+        # Сам wheel — локальный файл, но его транзитивные зависимости всё равно тянутся с index — index/прокси берём
+        # из того же источника, что и канал детекции, иначе wheel установится, а зависимости нет (проверка D7 это отловит).
         cmd = [
             sys.executable, "-m", "pip", "install", "--upgrade",
             str(wheel_path),
@@ -676,9 +676,9 @@ class AutoUpdater:
             logger.warning("updater: server wheel 安装失败:\n%s",
                            result.stderr.strip() or result.stdout.strip())
             return False
-        # 装完核验能 import + 版本确已推进，未达标则判失败——否则装了个没把版本
-        # 推上去（或根本 import 不起来）的 wheel 仍触发 _restart，客户端回来还是
-        # 老版本、下轮又升又重启，把用户反复打掉线。
+        # После установки проверяем: импорт работает + версия реально продвинулась; не достигнуто — считаем ошибкой,
+        # иначе wheel, не поднявший версию (или вообще не импортирующийся), всё равно триггерит _restart, клиент
+        # вернётся к старой версии, на следующем круге снова обновление и перезапуск — пользователя будет регулярно ронять в офлайн.
         verify_failure = self._verify_installed(target_version)
         if verify_failure:
             logger.warning("updater: server wheel %s，判失败不重启", verify_failure)

@@ -100,7 +100,7 @@ def install_to_openclaw(
     if not skill_path.is_dir():
         raise NotADirectoryError(f"skill_path is not a directory: {skill_path}")
 
-    _source_md_for_side(skill_path, side)  # 抛 FileNotFoundError 若 main / staging 不齐
+    _source_md_for_side(skill_path, side)  # Бросает FileNotFoundError, если main / staging неполны
 
     src_dir = (
         skill_path if side == "main"
@@ -114,12 +114,12 @@ def install_to_openclaw(
     name = skill_path.name
     dest = skills_root / name
 
-    # 显式 reverse_sync（dest → source）：openclaw 历史上是第一个走 copy
-    # 模式的生态，单独显式跑 ``reverse_sync_openclaw_dest`` 以便 canary flip
-    # 路径上的回流不依赖 ``_fallback._maybe_reverse_sync_before_overwrite``
-    # 的默认 quiet_seconds（180s）—— flip 节奏远比 180s 快。``install_dir``
-    # 的 auto_reset 路径里也会再尝试一次（默认 quiet 检查通常返回 False
-    # no-op），是安全网不是主路径。
+    # Явный reverse_sync (dest → source): openclaw исторически первая экосистема, шедшая по режиму copy,
+    # поэтому ``reverse_sync_openclaw_dest`` запускается явно отдельно, чтобы обратный поток на пути canary flip
+    # не зависел от default quiet_seconds (180s) в ``_fallback._maybe_reverse_sync_before_overwrite`` —
+    # темп flip гораздо быстрее 180s. Путь auto_reset в ``install_dir`` тоже сделает ещё одну
+    # попытку (default quiet-проверка обычно возвращает False
+    # no-op)) — это страховочная сетка, а не основной путь.
     reverse_status = None
     if dest.is_dir() and not dest.is_symlink():
         from xskill.agents.user_edit_absorb_agent import (
@@ -137,17 +137,17 @@ def install_to_openclaw(
                 reverse_result.error_type or "REVERSE_SYNC_FAILED",
             ) from None
 
-    # 强制 copy + auto_reset 一站式：
-    # 1. ``_maybe_reverse_sync_before_overwrite`` —— 二次回流保护（默认
-    #    quiet=180s），上面已经显式跑过一次，这里通常 no-op。
-    # 2. 显式回流结果传给 install_dir，避免重复检查产生竞态；只有 NO_EDIT /
-    #    SYNCED 才进入 ``_reset_dest``。它用 ``_is_link_or_junction`` 判 dest，
-    #    避免 issue #35 的 ``shutil.rmtree(junction)`` 抛 OSError 死循环——
-    #    例如同一 ``~/.agents/skills/<name>`` 之前被 codex/opencode install 装了
-    #    junction（Windows non-DevMode），此时 openclaw 跑要清掉它换 copy 装。
-    # 3. ``force_mode="copy"`` 跳过 symlink/junction 直接 copytree——openclaw
-    #    discovery 对 resolved 路径做安全检查会拒收 symlink。
-    # 4. 自动写新位置 install-meta（``dest.parent`` 旁）给后续 reverse_sync 用。
+    # Принудительный copy + auto_reset одной операцией:
+    # 1. ``_maybe_reverse_sync_before_overwrite`` — защита от повторного обратного потока (по умолчанию
+    #    quiet=180s); выше она уже запущена явно, здесь обычно no-op.
+    # 2. Результат явного обратного потока передаётся в install_dir, чтобы повторные проверки не давали гонок; только NO_EDIT /
+    #    SYNCED попадают в ``_reset_dest``. Он определяет dest через ``_is_link_or_junction``
+    #    чтобы не повторить бесконечный цикл с OSError от ``shutil.rmtree(junction)`` из issue #35 —
+    #    например, тот же ``~/.agents/skills/<name>`` раньше был установлен codex/opencode install
+    #    как junction (Windows без DevMode); тогда при запуске openclaw его нужно убрать и ставить через copy.
+    # 3. ``force_mode="copy"`` пропускает symlink/junction и делает прямой copytree — openclaw
+    #    при discovery делает проверку resolved-пути и отклоняет symlink.
+    # 4. Автоматически пишет install-meta в новое место (рядом с ``dest.parent``) для последующего reverse_sync.
     install_dir(
         src_dir,
         dest,
@@ -156,11 +156,11 @@ def install_to_openclaw(
         preflight_reverse_sync_status=reverse_status,
     )
 
-    # 额外落 openclaw 专属老位置 meta（``dest/.xskill-install-meta.json``）：
-    # 含 ``source_sha`` / ``side`` 字段，给 ``make_openclaw_canary_flip_hook``
-    # 比对当前装的 side。``_fallback`` 写的新位置 meta 只跟踪 mode/source/ts，
-    # 不带 sha/side。两份 meta 并存：新位置（``dest.parent``）由 ``_fallback``
-    # 管理用于 reverse_sync；老位置（``dest`` 内部）保留供 canary flip 比对。
+    # Дополнительно кладёт собственную старую meta openclaw (``dest/.xskill-install-meta.json``):
+    # содержит поля ``source_sha`` / ``side`` для ``make_openclaw_canary_flip_hook``
+    # — она сверяет, какой side установлен сейчас. Новая meta, которую пишет ``_fallback``, отслеживает только mode/source/ts,
+    # без sha/side. Две meta сосуществуют: новую (``dest.parent``) администрирует ``_fallback``
+    # для reverse_sync; старую (внутри ``dest``) оставляем для сверки canary flip.
     source_sha = read_skill_head_sha(skill_path) or ""
     legacy_meta = {
         "source_sha": source_sha,
@@ -172,8 +172,8 @@ def install_to_openclaw(
         dest / _OPENCLAW_INSTALL_META, json.dumps(legacy_meta, indent=2),
         auxiliary_skill_path=skill_path, auxiliary_root=dest,
     )
-    # install_dir 已按当时内容记过指纹；老位置 meta 是我们随后写入的，
-    # 必须同步账本，否则卸装会把这份合法写入误判成带外替换。
+    # install_dir уже записал отпечаток по содержимому на тот момент; старую meta мы дописываем следом,
+    # её нужно синхронизировать с реестром, иначе удаление пометит эту легитимную запись как подмену вне контура.
     refresh_copy_install_baseline(dest)
 
     return dest / "SKILL.md"
@@ -228,13 +228,13 @@ def make_openclaw_canary_flip_hook(
                 if not (sk_path / ".git").is_dir():
                     continue
                 if not has_staging(sk_path):
-                    continue  # 无 staging：分流没意义，永远 main
+                    continue  # Нет staging: разделение бессмысленно, всегда main
                 target_side = pick_side(traj_id, sk_path.name, probability)
-                # 当前装的哪 side：查 install_history 最近一条
+                # Какой side установлен сейчас: берём последнюю запись install_history
                 cur_rec = history.lookup(time.time(), skill=sk_path.name) if history else None
                 cur_side = (cur_rec or {}).get("side", "main")
                 if cur_side == target_side:
-                    continue  # 已对齐，no-op
+                    continue  # Уже выровнено, no-op
                 try:
                     install_to_openclaw(
                         sk_path, target_root=target_root, side=target_side,
@@ -300,7 +300,7 @@ OPENCLAW_SPEC = EcosystemSpec(
     cwd_from_content=_read_workspace_dir_from_openclaw_jsonl,
     adapter_format="openclaw_trajectory_jsonl",
     traj_id_prefix="traj_oc_",
-    skills_install_path=_agents_skills_path,  # 与 codex/opencode 共用 ~/.agents/skills
+    skills_install_path=_agents_skills_path,  # Общий ~/.agents/skills с codex/opencode
     label="openclaw",
 )
 
@@ -347,7 +347,7 @@ def _adapt_openclaw_trajectory_jsonl(content: str, metadata: dict) -> tuple[str,
         try:
             event = json.loads(raw_line)
         except json.JSONDecodeError:
-            # 截断行（256 KiB 限制）容忍
+            # Терпим обрезанные строки (лимит 256 KiB)
             continue
 
         if event.get("traceSchema") != "openclaw-trajectory":
@@ -429,7 +429,7 @@ def _adapt_openclaw_trajectory_jsonl(content: str, metadata: dict) -> tuple[str,
             session_status = str(data.get("status") or session_status)
             run_id = run_id or event.get("runId", "") or ""
 
-    # 从 messagesSnapshot 构 timeline
+    # Строим timeline из messagesSnapshot
     timeline: list[dict] = []
     tool_calls: list[dict] = []
     tool_names: list[str] = []
@@ -444,7 +444,7 @@ def _adapt_openclaw_trajectory_jsonl(content: str, metadata: dict) -> tuple[str,
         role = msg.get("role") or ""
         msg_content = msg.get("content")
 
-        # content 是 str（custom messages 常见）
+        # content — str (часто у custom messages)
         if isinstance(msg_content, str):
             if role == "user" and not first_user_query:
                 first_user_query = msg_content[:500]
@@ -455,7 +455,7 @@ def _adapt_openclaw_trajectory_jsonl(content: str, metadata: dict) -> tuple[str,
             t += 1
             continue
 
-        # content 是 list of blocks
+        # content — list of blocks
         if isinstance(msg_content, list):
             for part in msg_content:
                 if not isinstance(part, dict):
@@ -466,7 +466,7 @@ def _adapt_openclaw_trajectory_jsonl(content: str, metadata: dict) -> tuple[str,
                     if text_part is None:
                         text = ""
                     elif not isinstance(text_part, str):
-                        # text 可能是 dict（thinking/自定义块），跳过以修复 .strip() 调用
+                        # text может быть dict (thinking/пользовательские блоки), пропускаем, чтобы не сломать вызов .strip()
                         continue
                     else:
                         text = text_part.strip()

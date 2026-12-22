@@ -40,11 +40,11 @@ from xskill.team.shared.protocol import SkillSlot, SyncResponse
 
 _logger = logging.getLogger("xskill.team.manifest")
 
-# §5 SkillRecommendEngine 单例（team server init 时 set_recommend_engine 注入）。
-# 为 None 时退回既有 RECOMMENDER 画像路径（非 team / 测试场景）。
+# §5 Синглтон SkillRecommendEngine (внедряется через set_recommend_engine при инициализации team server).
+# Если None — откат к существующему пути RECOMMENDER по профилю (не-team / тестовые сценарии).
 _engine = None
 
-# team-CS 有状态灰度分流；server 单进程单例，重启后账本清空可接受。
+# team-CS: stateful-канареечное разделение; сервер — single-process синглтон, очистка журнала после перезапуска приемлема.
 _ROUTER = CanaryRouter()
 
 
@@ -161,7 +161,7 @@ class _ManifestCatalogCache:
                 continue
             refs[skill.name] = (current_main, staging_sha(skill.path))
             skills.append(skill)
-        # ranked 排序键：UX 均分来自 registry.db ux_scores，不再逐 skill 扫 jsonl
+        # Ключ сортировки ranked: средний UX берётся из registry.db ux_scores, больше не сканируем jsonl по каждому навыку
         main_refs = {name: pair[0] for name, pair in refs.items()}
         try:
             from xskill.pipeline.ux_scores_store import avg_scores_for_refs
@@ -275,7 +275,7 @@ def _resolve_slot(
         origin_db = Path(db_path) if db_path else None
         if user_key and is_auto_canary_user(
                 user_key, skill.name, db_path=origin_db):
-            # 纳入/生成发起人与用量最多的用户：按体验分补漏换侧。
+            # Включаем инициаторов генерации и пользователей с наибольшим объёмом использования: по UX-оценкам закрываем упущенное и меняем сторону.
             fallback = pick_side(client_id, skill.name, probability)
             side = auto_canary_side(
                 skill.path,
@@ -292,7 +292,7 @@ def _resolve_slot(
                 staging_sha=cached_staging or "",
             )
         else:
-            # team-CS：有状态 CanaryRouter（hash 种子/破平），避免小基数饿死 staging。
+            # team-CS: stateful CanaryRouter (hash-сид/разбивка ничьих), чтобы малая база не голодила staging.
             side = _ROUTER.assign(
                 client_id=client_id,
                 skill_name=skill.name,
@@ -350,8 +350,8 @@ def build_manifest(
     """
     skill_dir = Path(skill_dir)
     if total_slots <= 0:
-        # 控制面压测和显式禁用分发的部署不需要触碰 skill 仓；否则短 TTL
-        # 过期时仍会让一批无槽位请求等待一次无意义的全量扫描。
+        # Контрольной плоскости для стресс-теста и деплоев с явным запретом рассылки трогать репозиторий навыков не нужно; иначе
+        # при истечении короткого TTL пачка запросов без слотов всё равно ждала бы бесполезного полного сканирования.
         return SyncResponse(slots=[], server_time=time.time())
     prefs = prefs or {"pinned": [], "blocked": set()}
     retired = retired or set()
@@ -362,8 +362,8 @@ def build_manifest(
     skills = distributable
     by_name = {s.name: s for s in distributable}
 
-    # pinned 占位:不存在/尚不可分发(无 main)/已下线的 pin 跳过——读路径
-    # 绝不 throw(D8),写入侧校验已把守常规超量。
+    # pinned-заполнитель: отсутствующие / ещё не распределяемые (нет main) / снятые с выдачи pin-ы пропускаем — путь чтения
+    # никогда не throws (D8), валидация на стороне записи уже держит обычное превышение.
     pinned = [by_name[n] for n in (prefs.get("pinned") or []) if n in by_name]
     pinned = pinned[:total_slots]
     pinned_names = {s.name for s in pinned}
@@ -374,8 +374,8 @@ def build_manifest(
     taken_names = pinned_names | {s.name for s in ranked}
     reco_slots = max(remaining - len(ranked), 0)
 
-    # exclude 集合并入 blocked/retired:推荐引擎有自己的候选索引(skillhub 等),
-    # 不经 distributable 过滤,必须显式排除
+    # Множество exclude объединяем с blocked/retired: у движка рекомендаций свой индекс кандидатов (skillhub и т.п.),
+    # он не проходит фильтр distributable — нужно явное исключение
     chosen = pinned + ranked + _pick_recommended(
         client_id=client_id,
         skill_dir=skill_dir,
@@ -427,9 +427,9 @@ def build_manifest(
                         source_path=slot.source_path,
                     )
             slots.append(slot)
-    # 埋点：只记画像推荐位(recommended bucket)。team server 将写入提交给
-    # 独立的有界单线程 executor，避免 SQLite 写锁进入 /sync 响应路径；直接
-    # 调用 build_manifest 的场景仍同步落盘，保持原有 API 行为。
+    # Телеметрия: фиксируем только позиции рекомендаций профиля (bucket recommended). team server сабмитит запись
+    # в отдельный ограниченный однопоточный executor, чтобы блокировка записи SQLite не попала в путь ответа /sync; при
+    # прямом вызове build_manifest запись по-прежнему синхронная — прежняя логика API сохранена.
     records = [
         (s.skill_name, s.side or "main", s.bucket, s.sha or "")
         for s in slots if s.bucket == "recommended"
@@ -515,9 +515,9 @@ def _pick_recommended(
 
     ux_tail = [s for s in ux_ordered if s.name not in ranked_names]
     if traj_root is None:
-        return ux_tail[:reco_slots]  # 非 team server：无 traj_root，按 ux 取
+        return ux_tail[:reco_slots]  # Не team server: нет traj_root, берём по ux
 
-    # 预计算推荐表（重活进程写入）；stale 也返回上一份。
+    # Предвычисленная таблица рекомендаций (пишет тяжёлый процесс); даже stale возвращаем предыдущую.
     try:
         from xskill.recommend.recommend_store import load_recommend_slots
 
@@ -556,5 +556,5 @@ def _pick_recommended(
                     picked_names.add(s.name)
         return picked[:reco_slots]
 
-    # 无预计算结果（冷启动 / 尚未跑重活）→ ux_tail，绝不现算 KNN。
+    # Нет предвычисленного результата (холодный старт / тяжёлый процесс ещё не работал) → ux_tail, KNN на лету не считаем никогда.
     return ux_tail[:reco_slots]

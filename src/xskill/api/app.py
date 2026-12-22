@@ -101,25 +101,25 @@ async def _run_control_plane(func, app: FastAPI | None = None):
 # ---------------------------------------------------------------------------
 # Module-level config -- lazy loaded
 # ---------------------------------------------------------------------------
-# 之前是 import 时就跑 ``_config = load_config()``，会让"导入 xskill.api.app"
-# 这件本来无副作用的事情强依赖 ``~/.xskill/config.yaml``。CI runner 上没这个
-# 文件 → 所有间接 import xskill.api.app 的测试 collection 都炸。
+# Раньше на import выполнялось ``_config = load_config()``, из-за чего «импорт xskill.api.app» —
+# само по себе действие без побочных эффектов — жёстко зависел от ``~/.xskill/config.yaml``. На CI runner этого
+# файла нет → все тесты, косвенно импортирующие xskill.api.app, падали на collection.
 #
-# 改成 lazy：占位 None；``_ensure_loaded()`` 在 ``create_app()`` 入口 + 每个
-# server 启动路径首次调用时填充。endpoints 在 startup hook 之后才被 hit，
-# 拿到的就是非 None；测试如果只 import ``_exec_tool`` / 常量，模块加载阶段
-# 完全不读 config。
+# Сделано лениво: заглушка None; ``_ensure_loaded()`` заполняет её на входе ``create_app()`` + при первом вызове каждого
+# пути запуска server. Эндпоинты попадают только после startup hook,
+# поэтому получают уже не-None; если тесты импортируют лишь ``_exec_tool`` / константы, фаза загрузки модуля
+# конфиг вообще не читает.
 _config: dict | None = None
 _skill_dir: Path | None = None
-# 画像拆为短命子进程后 web 进程不再放常驻 service(恒无 "instance");dashboard 散点
-# 端点仍读它:无 instance → 内联物化(画像子进程也会预物化进 scatter 缓存)。
+# После выноса профиля в коротживущий подпроцесс web-процесс больше не держит постоянный сервис (всегда нет "instance"); scatter-
+# эндпоинты дашборда по-прежнему его читают: нет instance → встроенная материализация (подпроцесс профиля тоже пре-материализует в scatter-кэш).
 _profile_refresh_ref: dict = {}
-# 定时短命子进程调度器(画像 profile-refresh 等);startup 起、shutdown 停。
+# Планировщик периодических коротживущих подпроцессов (профиль profile-refresh и т.п.); стартует на startup, останавливается на shutdown.
 _schedulers: list = []
 
-# debug 模式：把生态扫描的 home_root 指向用户自选目录，不扫真正的 $HOME。
-# 用法：xskill serve --debug --home /tmp/test-home → 只扫
-# /tmp/test-home/.claude/projects/*.jsonl，install 也走 /tmp/test-home/.claude/skills/。
+# debug-режим: home_root сканирования экосистем указывает в каталог, выбранный пользователем; настоящее $HOME не сканируется.
+# Использование: xskill serve --debug --home /tmp/test-home → сканирует только
+# /tmp/test-home/.claude/projects/*.jsonl, install тоже идёт через /tmp/test-home/.claude/skills/.
 _home_root_override: Path | None = None
 
 
@@ -583,7 +583,7 @@ def api_resolve_skill(req: SkillResolveRequest):
         canary_root = _skill_dir / ".canary"
 
         if side == "staging":
-            # 确保物化目录存在
+            # Убедиться, что материализованный каталог существует
             canary_path = canary_root / skill_name
             if not (canary_path / "SKILL.md").is_file():
                 canary.materialize_staging(sd, canary_root)
@@ -862,7 +862,7 @@ def api_reindex(
             skill_dir=_skill_dir, embed_client=embedding_client,
             atom_store_roots=atom_roots, scope=scope,
         )
-        # 失效推荐引擎的 skill 索引 / skillhub 缓存，否则引擎仍服务旧 embedding
+        # Сбросить индекс навыков / кэш skillhub рекомендательного движка, иначе движок продолжит отдавать старые embedding
         try:
             from xskill.team.server.skill_manifest import get_recommend_engine
             eng = get_recommend_engine()
@@ -978,16 +978,16 @@ def create_app(home_root: Path | str | None = None,
 
     app.include_router(router)
 
-    # team server 模式：挂 /api/v1/team/* 路由
+    # Режим team server: монтируем маршруты /api/v1/team/*
     if team_server:
         from xskill.team.server.api import router as team_router
         app.include_router(team_router)
 
-    # SSE 长耗时接口
+    # Долгоиграющие SSE-интерфейсы
     from xskill.api.sse import sse_router
     app.include_router(sse_router)
 
-    # 轨迹提交接口
+    # Интерфейс отправки траекторий
     from xskill.ecosystems import submit_trajectory
     from pydantic import BaseModel as _BaseModel
 
@@ -1000,8 +1000,8 @@ def create_app(home_root: Path | str | None = None,
     @app.post("/api/v1/trajectories/submit")
     async def api_submit_trajectory(req: _SubmitRequest):
         try:
-            # traj_dir 不传 → submit_trajectory 落到 get_traj_dir()
-            # （第一个已注册的 watch dir）；没注册目录会抛错。
+            # traj_dir не передан → submit_trajectory попадает в get_traj_dir()
+            # (первый зарегистрированный watch dir); без зарегистрированного каталога бросит ошибку.
             result = submit_trajectory(
                 content=req.content,
                 format=req.format,
@@ -1015,8 +1015,8 @@ def create_app(home_root: Path | str | None = None,
     # -- Watcher status endpoint --
     @app.get("/api/v1/watcher/status")
     async def api_watcher_status():
-        # watcher 位于常驻子进程，web 进程不持有其内存对象；
-        # 读子进程定期落盘的心跳和统计。
+        # watcher находится в постоянном подпроцессе, web-процесс не держит его объекты в памяти;
+        # читаем хартбит и статистику, которые подпроцесс периодически сбрасывает на диск.
         from xskill.config import XSKILL_HOME
         from xskill.utils.status_file import WATCHER_STATUS_FILE, read_status_file
         status = read_status_file(XSKILL_HOME / WATCHER_STATUS_FILE)
@@ -1043,7 +1043,7 @@ def create_app(home_root: Path | str | None = None,
     # -- Usage / cost stats (Issue #43) --
     @app.get("/api/v1/stats")
     async def api_stats():
-        # watcher 读常驻子进程心跳；画像仍读短命子进程的最近一轮状态。
+        # watcher читает хартбит постоянного подпроцесса; профиль по-прежнему читает состояние последнего круга коротживущего подпроцесса.
         from xskill.config import XSKILL_HOME
         from xskill.utils.status_file import (
             AGENT_WORKER_STATUS_FILE,
@@ -1106,15 +1106,15 @@ def create_app(home_root: Path | str | None = None,
         带 None client 带病跑（CLAUDE.md 第 1 条）。create_llm_client 内部仍可能
         返回 None（其它调用方依赖此语义），所以在 daemon startup 处显式断言。
         """
-        # 所有 def 路由仍共享 anyio 线程池，保留可配容量以兼容
-        # 现有部署。画像 embedding 已转到独立固定 worker，不使用此池。
-        # limiter 必须在 startup 的事件循环内设置。
+        # Все def-маршруты по-прежнему делят пул потоков anyio; настраиваемая ёмкость сохранена для совместимости
+        # с существующими развёртываниями. Embedding профиля перенесён в отдельный фиксированный worker, этот пул не используется.
+        # limiter должен задаваться внутри event loop на startup.
         import anyio.to_thread
         anyio.to_thread.current_default_thread_limiter().total_tokens = int(
             _config.get("server", {}).get("thread_pool_tokens", 80))
 
-        # 配置错误必须让 team server 启动失败，不能在下方 best-effort
-        # 上下文初始化中被吞掉。
+        # Ошибки конфигурации должны ронять запуск team server; их нельзя глотать в best-effort
+        # инициализации контекста ниже.
         profile_refresh_cfg = None
         team_sync_cfg = None
         if team_server:
@@ -1146,11 +1146,11 @@ def create_app(home_root: Path | str | None = None,
                     "LLM client could not be created — check ~/.xskill/config.yaml: "
                     "llm.base_url / llm.model / llm.api_key must all be valid"
                 )
-        # 构造即校验(fail-loud):api 进程本身不 embed,实际 embed 在 watcher/profile
-        # 子进程各自构造;这里仅确认配置可用,配错早报错。
+        # Конструкция с немедленной проверкой (fail-loud): сам api-процесс не делает embed, фактический embed каждый
+        # конструирует в своих подпроцессах watcher/profile; здесь лишь убеждаемся, что конфиг рабочий, при ошибке падаем сразу.
         create_embed_client(_config)
-        # data_dir 在 server 端点路径上不被消费（trajectory 搜索走 Registry），
-        # 传 _skill_dir 占位即可——同 core.py 的 tool context 初始化。
+        # data_dir на путях server-эндпоинтов не потребляется (поиск trajectory идёт через Registry),
+        # достаточно передать _skill_dir как заглушку — так же, как в инициализации tool context в core.py.
         from xskill.config import XSKILL_HOME as current_xskill_home
         init_skill_authoring_tool_context(
             skill_dir=_skill_dir,
@@ -1164,11 +1164,11 @@ def create_app(home_root: Path | str | None = None,
             "ok" if llm is not None else "off (clients-only)",
         )
 
-        # 生态自动检测 + 一次性入库已迁到常驻 watcher 子进程
-        # (pipeline.watcher_factory.ingest_detected_ecosystems_once),web 进程不再起
-        # 常驻 ingester 线程。
+        # Автодетект экосистем + разовая загрузка в базу перенесены в постоянный watcher-подпроцесс
+        # (pipeline.watcher_factory.ingest_detected_ecosystems_once), web-процесс больше не поднимает
+        # постоянный поток ingester.
 
-        # team server：初始化 team 上下文 + 注册 traj_root 为 watch_dir 基。
+        # team server: инициализация team-контекста + регистрация traj_root как базы watch_dir.
         if team_server:
             client_registry = None
             profile_scheduler = None
@@ -1192,16 +1192,16 @@ def create_app(home_root: Path | str | None = None,
                 join_token = ensure_join_token(get_team_server_state_path())
                 client_registry = ClientRegistry(get_team_clients_db_path())
                 traj_root = get_team_trajectories_dir()
-                # team.server 的槽位/allow_anonymous_user 与 canary 都不再在此
-                # 读取快照：它们是 HOT_RELOAD 段，读方每次现取 _config。
+                # Слоты / allow_anonymous_user у team.server и canary больше не читаются здесь из снимка:
+                # это секции HOT_RELOAD, читающая сторона каждый раз берёт актуальный _config.
 
                 def _team_register_dir(path, label):
-                    # team_client 生态标签：watcher 的 CS 归因靠 wd.label 反查 client
+                    # Экологическая метка team_client: CS-атрибуция watcher'a наоборот находит client через wd.label
                     _register_dir(path, label=label, ecosystem="team_client")
 
                 def _team_configure_watch_dir(path, label, auto_index):
-                    # clients.ingest_paused 是权威状态；每次上传/导入都据此重放，
-                    # 修复 team_clients.db 与 registry.db 跨库写入可能留下的漂移。
+                    # clients.ingest_paused — авторитетное состояние; каждый upload/import переигрывается по нему,
+                    # что исправляет расхождения, которые могли остаться от межбазовых записей team_clients.db и registry.db.
                     _register_dir(
                         path,
                         label=label,
@@ -1209,7 +1209,7 @@ def create_app(home_root: Path | str | None = None,
                         ecosystem="team_client",
                     )
 
-                # §5 构造 SkillRecommendEngine 并注入 manifest（staging 优先达量 + 画像推荐）
+                # §5 Конструируем SkillRecommendEngine и внедряем manifest (staging — приоритет по достижению квоты + рекомендации по профилю)
                 from xskill.config import XSKILL_HOME as _xhome
                 from xskill.recommend.engine import SkillRecommendEngine
                 from xskill.team.server.skill_manifest import set_recommend_engine
@@ -1240,9 +1240,9 @@ def create_app(home_root: Path | str | None = None,
                     app,
                     max_workers=team_sync_cfg["workers"],
                 )
-                # 重活合并：画像 + Milvus 对账 + 脏用户推荐预计算，全在独立子进程。
-                # Web /sync 只读已落库画像与 client_recommend_slots
-                # (profile_refresh_service=None 时 api.team_sync 入队守卫跳过)。
+                # Объединённая тяжёлая работа: профиль + сверка с Milvus + предрасчёт рекомендаций для «грязных» пользователей — всё в отдельном подпроцессе.
+                # Web /sync только читает уже сохранённые в БД профили и client_recommend_slots
+                # (при profile_refresh_service=None guard постановки в очередь в api.team_sync пропускается).
                 profile_scheduler = IntervalSubprocessScheduler(
                     "recommend-heavy",
                     [_sys.executable, "-m", "xskill._workers", "recommend-heavy"],
@@ -1304,10 +1304,10 @@ def create_app(home_root: Path | str | None = None,
                 logger.exception("team server context init failed")
                 raise
 
-        # agent-worker 在常驻子进程中持续运行。
-        # 进程只留一个轻量守护线程，负责启动、监测和异常退出后重启子进程；重计算
-        # 仍与 web 事件循环保持 GIL 隔离。DirectoryWatcher 自己按 poll_interval
-        # 持续扫描，Future 跨轮保留，不再等待一批全部结束后才启动下一轮。
+        # agent-worker постоянно работает в отдельном подпроцессе.
+        # В процессе остаётся лишь лёгкий дежурный поток: запуск, мониторинг и перезапуск подпроцесса после аварийного выхода; тяжёлые вычисления
+        # по-прежнему изолированы по GIL от event loop web. DirectoryWatcher сам непрерывно сканирует по poll_interval,
+        # Future переживают круги; больше не ждём завершения всей партии, прежде чем запустить следующий круг.
         from xskill.pipeline.scheduler import IntervalSubprocessScheduler as _WorkerSched
         poll_interval = float(_config.get("watcher", {}).get("poll_interval", 5))
         agent_worker_command = [
@@ -1401,8 +1401,8 @@ def create_app(home_root: Path | str | None = None,
                     (agent_worker_scheduler, kernel_host_scheduler, ingest_scheduler)
                 )
 
-        # 依赖初始化全部成功后才创建线程池；如果 startup 在此之前
-        # 失败，不会留下需要额外回收的非 daemon 线程。
+        # Пул потоков создаётся только после успешной инициализации всех зависимостей; если startup упадёт раньше,
+        # не останется не-daemon потоков, требующих дополнительной очистки.
         _start_control_plane_executor(app)
 
     @app.on_event("shutdown")
@@ -1420,17 +1420,17 @@ def create_app(home_root: Path | str | None = None,
                 stack.close()
 
     async def _shutdown_runtime():
-        # 先竖旗：所有 worker 线程里的 LLM 重试循环见旗即弃，退避睡眠立即
-        # 中断。不竖旗的话 join 最坏拖 11 分钟，supervisor 10s 后 SIGKILL。
+        # Сначала поднимаем флаг: циклы повторов LLM во всех worker-потоках, увидев флаг, бросают попытки, backoff-sleep прерывается немедленно.
+        # Без флага join в худшем случае затянулся бы на 11 минут, и supervisor через 10s послал бы SIGKILL.
         from xskill.utils.shutdown import request_shutdown
         from xskill.api.sse import shutdown_sse_executor
         request_shutdown()
         shutdown_sse_executor()
-        # 先停止控制面新任务并等待已接收的短 Git/SQLite 读取退出。
-        # 即使后续 team/watcher 清理抛异常，也不会泄漏这个 app 的线程池。
+        # Сначала останавливаем новые задачи control plane и ждём завершения уже принятых коротких чтений Git/SQLite.
+        # Даже если последующая очистка team/watcher бросит исключение, пул потоков этого app не утечёт.
         _stop_control_plane_executor(app)
-        # 先停定时子进程调度器(画像 profile-refresh 等),再清理 team 上下文；
-        # watcher 在其后停止,避免慢 embedding 占用 watcher/anyio 资源。
+        # Сначала останавливаем планировщик периодических подпроцессов (профиль profile-refresh и т.п.), затем чистим team-контекст;
+        # watcher останавливается после этого, чтобы медленный embedding не занимал ресурсы watcher/anyio.
         for scheduler in _schedulers:
             scheduler.stop()
         _schedulers.clear()
@@ -1441,15 +1441,15 @@ def create_app(home_root: Path | str | None = None,
                     stop_team_sync_executor,
                 )
                 stop_team_sync_executor(app)
-                # 画像已无常驻 service(profile_refresh_service=None),clear 对它是 no-op。
+                # У профиля больше нет постоянного сервиса (profile_refresh_service=None), clear для него — no-op.
                 clear_team_context(profile_refresh_shutdown_timeout=0)
             finally:
                 from xskill.team.server.skill_manifest import set_recommend_engine
                 set_recommend_engine(None)
-        # watcher / ingester 位于常驻子进程，web 进程无内存实例可停；上面 stop
-        # 全部调度器时会向子进程发 TERM 并等待其收敛。
+        # watcher / ingester находятся в постоянном подпроцессе, у web-процесса нет экземпляра в памяти, который можно остановить; остановка
+        # всех планировщиков выше отправляет подпроцессу TERM и ждёт, пока он придёт в согласованное состояние.
 
-    # 看板:仅当 config.dashboard.enabled 时挂载(默认不挂)
+    # Дашборд: монтируется только при config.dashboard.enabled (по умолчанию не монтируется)
     from xskill.dashboard.mount import mount_dashboard
     mount_dashboard(app, _config, server_mode=team_server)
 

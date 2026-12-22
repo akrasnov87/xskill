@@ -69,7 +69,7 @@ class TrajExplorer:
         from xskill.pipeline.atom import AtomTaskStore
         atoms = AtomTaskStore(root=self._store_root(traj_id)).list_by_traj(traj_id)
         by_id = {a.atom_id: a for a in atoms}
-        # 找链头：pre 为空或 pre 不在集合里
+        # Ищем начало цепочки: pre пуст или pre нет в множестве
         heads = [a for a in atoms
                  if not a.pre_atom_id or a.pre_atom_id not in by_id]
         ordered: list = []
@@ -89,7 +89,7 @@ class TrajExplorer:
             d.pop("raw_segment", None)
             d.pop("context_prefix", None)
             d["chain"] = "orphan" if a.atom_id in orphan_ids else "linked"
-            # 去向随列表返回，供 traj—atom—skill 关系图一次取数（图②右侧）
+            # Направления возвращаются вместе со списком, чтобы граф связей traj—atom—skill брал данные за один запрос (правая часть схемы ②)
             d["destinations"] = self._atom_destinations(a.atom_id)
             out.append(d)
         return out
@@ -97,11 +97,11 @@ class TrajExplorer:
     def atom_detail(self, traj_id: str, atom_id: str) -> dict:
         from xskill.pipeline.atom import AtomTaskStore
         store = AtomTaskStore(root=self._store_root(traj_id))
-        atom = store.load(atom_id)  # 不存在 → 抛错（router 转 404），不造空对象
+        atom = store.load(atom_id)  # Не существует → бросаем ошибку (router превратит в 404), не создаём пустой объект
         d = asdict(atom)
         d.pop("raw_segment", None)
         d.pop("context_prefix", None)
-        # 原文切片：offset 是 1-based 行号半开区间 [start, end)
+        # Срез исходного текста: offset — 1-based номера строк, полуоткрытый интервал [start, end)
         md = self._store_root(traj_id) / f"{traj_id}.md"
         if md.is_file():
             lines = md.read_text(encoding="utf-8").splitlines()
@@ -113,7 +113,7 @@ class TrajExplorer:
         else:
             d["raw"] = None
             d["raw_total_chars"] = 0
-            d["raw_status"] = "source_cleaned"  # 轨迹原文已清理，显式标注
+            d["raw_status"] = "source_cleaned"  # Исходный текст траектории был очищен — помечаем явно
         d["destinations"] = self._atom_destinations(atom_id)
         return d
 
@@ -215,7 +215,7 @@ def skill_lineage(skill_dir: Path, name: str,
         by_user[user] = by_user.get(user, 0) + 1
         by_model[model or "unknown"] = by_model.get(model or "unknown", 0) + 1
     atoms_out.sort(key=lambda a: -(a["weightscore"] or 0))
-    # 版本 UX 概览同源自使用记录（供血缘页头）
+    # UX-обзор версий из того же источника, что и записи использования (для шапки страницы родословной)
     usage = [u for u in load_usage_records(skill_dir) if u["skill"] == name]
     scores = [u["score"] for u in usage if u["score"] is not None]
     return {
@@ -266,8 +266,8 @@ def pipeline_progress(db_path: Optional[Path],
         "done": rows.get("done", 0),
         "error": rows.get("error", 0),
     }
-    # 冷启动：signal 文件存在才渲染该区块（不存在 → None，前端整块不出现）。
-    # home 从 registry.db 同级推（独立只读实例也指向数据所在的 XSKILL_HOME）。
+    # Холодный старт: блок рендерится, только если существует signal-файл (нет его → None, на фронте блок не появляется вовсе).
+    # home выводится из расположения registry.db (самостоятельный read-only инстанс тоже указывает на XSKILL_HOME, где лежат данные).
     cold = None
     from xskill.config import get_registry_db_path
     from xskill.pipeline.cold_start import ColdStartSignal
@@ -314,7 +314,7 @@ def users_status(db_path: Optional[Path], *,
     cconn.row_factory = sqlite3.Row
     try:
         ccols = {r[1] for r in cconn.execute("PRAGMA table_info(clients)")}
-        # P2-2.10:client_version 列点亮版本列;旧库无列时按未上报处理
+        # P2-2.10: колонка client_version подсвечивает колонку версий; в старых базах колонки нет — считаем, что не сообщалось
         ver_expr = ("COALESCE(client_version,'')" if "client_version" in ccols
                     else "''")
         crows = cconn.execute(
@@ -324,7 +324,7 @@ def users_status(db_path: Optional[Path], *,
         ).fetchall()
     finally:
         cconn.close()
-    # 轨迹/原子/harness/模型聚合（registry）：team_client 目录按 label 归 client
+    # Агрегация траекторий/атомов/harness/моделей (registry): каталоги team_client привязываются к client по label
     with pooled_connection(db_path) as conn:
         trows = conn.execute(
             "SELECT w.label label, COUNT(t.id) trajs,"
@@ -361,7 +361,7 @@ def users_status(db_path: Optional[Path], *,
     users = []
     online = 0
     for c in crows:
-        # 目录 label 可能是 user_name 明文（有名）或 client_id（匿名）
+        # label каталога может быть явным user_name (именованный) или client_id (анонимный)
         keys = [k for k in (c["user_name"], c["client_id"], c["label"]) if k]
         st = next((stats[k] for k in keys if k in stats),
                   {"trajs": 0, "atoms": 0})
@@ -386,7 +386,7 @@ def users_status(db_path: Optional[Path], *,
             "user": c["user_name"] or c["client_id"],
             "online": is_online,
             "last_seen": last_seen,
-            # 版本列(P2-2.10):空=未上报(旧 client);低于 server 版本标落后
+            # Колонка версий (P2-2.10): пусто = не сообщалось (старый client); ниже версии server — помечаем «отстаёт»
             "client_version": cver,
             "version_stale": bool(cver) and _version_lt(cver, _server_version()),
             "trajs": st["trajs"], "atoms": st["atoms"],

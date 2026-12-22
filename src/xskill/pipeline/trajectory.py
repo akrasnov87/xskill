@@ -45,7 +45,7 @@ class Trajectory:
             raise FileNotFoundError(f"trajectory file not found: {p}")
         return cls(path=p, registry=registry)
 
-    # ─── 文件三件套 ────────────────────────────────────────────────
+    # ─── Три файла ─────────────────────────────────────────────
     @property
     def md_text(self) -> str:
         return self.path.read_text(encoding="utf-8")
@@ -74,7 +74,7 @@ class Trajectory:
     def is_success(self) -> bool:
         return bool(self.meta.get("success"))
 
-    # ─── DB 反查 ──────────────────────────────────────────────────
+    # ─── Обратный поиск по DB ──────────────────────────────────────
     @property
     def _row(self) -> Optional[dict]:
         if self._registry is None:
@@ -106,7 +106,7 @@ class Trajectory:
 
 
 # =============================================================================
-# 轨迹入口有效性校验
+# Проверка валидности входа траектории
 # =============================================================================
 
 _USER_HEADER_RE = re.compile(r"^##\s+User\b", re.IGNORECASE)
@@ -233,7 +233,7 @@ def validate_trajectory_source(path: str | Path) -> TrajectoryValidation:
 
 
 # =============================================================================
-# 轨迹 header 解析
+# Разбор header траектории
 # =============================================================================
 
 _T2S_RE = re.compile(

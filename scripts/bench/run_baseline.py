@@ -36,11 +36,11 @@ import evaluate as E
 
 HERE = Path(__file__).resolve().parent
 SYNTH_GT = HERE / "synthetic" / "ground_truth.json"
-# 合成集窗机制离线预测(随 bench 入库,见 README "数据来源")。
+# офлайн-предсказания window-механизма для синтетического набора (лежат в bench; см. README «Источники данных»).
 SYNTH_PRED = HERE / "synthetic" / "v2_window.json"
 REAL_ANN = HERE / "real" / "annotations.json"
 XSKILL_ROOT = Path(os.path.expanduser("~/.xskill"))
-# 不同客户端的 traj 落盘子目录(源 .md 与 atom 目录同放于此)。
+# подкаталоги выгрузки traj разных клиентов (исходный .md и каталоги atom лежат там же).
 SESSION_SUBDIRS = ("cc_sessions", "opencode_sessions",
                    "codex_sessions", "openclaw_sessions")
 
@@ -123,7 +123,7 @@ def main() -> None:
                     help="把机器可读基线结果写到此路径")
     args = ap.parse_args()
 
-    # ---- 合成集 ----
+    # ---- синтетический набор ----
     if not SYNTH_PRED.exists():
         raise FileNotFoundError(
             f"缺合成集窗机制预测 {SYNTH_PRED};见 README 数据来源说明")
@@ -132,9 +132,9 @@ def main() -> None:
     synth_strict = E.aggregate(synth_pred, synth_gt, tol=0)
     synth_tol = E.aggregate(synth_pred, synth_gt, tol=2)
 
-    # ---- 真实集 ----
+    # ---- реальный набор ----
     main_gt, main_preds, low_gt, low_preds = build_real_ground_and_preds()
-    # 真实集人工标注边界 ±几行不确定,主报 tol=5 的宽容 F1(精确 tol=0 并列)。
+    # границы ручной разметки реального набора неточны на ±несколько строк, основной — толерантный F1 с tol=5 (строгий tol=0 рядом).
     real_strict = E.aggregate(main_preds, main_gt, tol=0)
     real_tol = E.aggregate(main_preds, main_gt, tol=5)
     low_tol = E.aggregate(low_preds, low_gt, tol=5)

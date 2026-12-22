@@ -43,10 +43,10 @@ def _candidate_weight(candidate: dict) -> int:
 
 
 # ---------------------------------------------------------------------------
-# 写作指导段（GUIDANCE）—— 写什么 / 方法硬闸 / 验证硬闸 / 证据杆秤 /
-# 结构 / 长度预算 / 失败挖掘。默认就是下方 committed 文本（v7）。
-# 管线契约段（场景块、SKILL.md schema、commit 工具协议、隐私守护、frontmatter
-# schema、工具清单、硬禁止）与这段分开，见 build_system_prompt()。
+# Секция руководства по письму (GUIDANCE) — что писать / жёсткий гейт метода /
+# жёсткий гейт проверки / весы доказательств / структура / бюджет длины / разбор
+# провалов; по умолчанию — закоммиченный текст ниже (v7). Контрактная секция
+# пайплайна (сценарий, schema SKILL.md, протокол commit, privacy, frontmatter, инструменты, запреты) — см. build_system_prompt().
 # ---------------------------------------------------------------------------
 DEFAULT_GUIDANCE_BLOCK = """## 写什么
 
@@ -142,7 +142,7 @@ DEFAULT_GUIDANCE_BLOCK = """## 写什么
 """
 
 
-# 写作指导的第二段（默认）：结构 / 证据 / 长度。env 切换时与上段一并被替换为空。
+# Вторая секция руководства по письму (по умолчанию): структура / доказательства / длина. При переключении env заменяется на пустую вместе с первой.
 DEFAULT_GUIDANCE_BLOCK_2 = """# 结构
 
 顺序固定：
@@ -163,7 +163,7 @@ DEFAULT_GUIDANCE_BLOCK_2 = """# 结构
 """
 
 
-# 轨迹堰塞强砍（jam-merge）专用纪律：注入 scenario，约束"合并去重而非拼接"。
+# Особая дисциплина для жёсткого слияния затора траекторий (jam-merge): инжектится в scenario, требование "сливать с дедупликацией, а не склеивать".
 MERGE_DISCIPLINE_BLOCK = """# 本次是【轨迹堰塞强砍合并】，不是普通蒸馏
 candidates 已堆到强砍阈值仍未等到灰度裁决（疑似灰度错位/无真实流量）。你要把
 **现有 main 正文 + staging 正文 + 下列候选 atom** 合并成一份新的 main 正文：
@@ -400,7 +400,7 @@ class SkillEditAgent:
     llm_cfg: dict
     traj_root: Path
     threshold: int = C.ATOM_PROMOTION_THRESHOLD
-    jam_threshold: int = 50  # candidates Σws 地板（与 age/plateau 合取）
+    jam_threshold: int = 50  # Пол candidates Σws (конъюнкция с age/plateau)
     min_jam_age_sec: float = 1800.0
     jam_plateau_sec: float = 600.0
     batch_size: int = 5
@@ -524,7 +524,7 @@ class SkillEditAgent:
         restricted = current_write_policy(self.skill_dir.parent).mode != "auto"
         self._recover_crashed_turns()
 
-        # 守门 1：staging 存在时——三条件合取才 jam；否则 hold。
+        # Гейт 1: при наличии staging — jam только при конъюнкции трёх условий; иначе hold.
         staging_exists = run_git(
             ["rev-parse", "--verify", "staging"], cwd=str(self.skill_dir),
         )[0] == 0
@@ -563,10 +563,10 @@ class SkillEditAgent:
             cur = current_branch(str(self.skill_dir))
             if cur == "baby":
                 partial_baby = self._baby_has_checkpoint()
-                # 首次启动仍要求累计达到 promotion threshold；一旦已有 baby
-                # checkpoint，就必须无视剩余权重继续 drain，避免最后几个低分
-                # atom 永远无法完成毕业。candidate 已空则补完 crash window 中
-                # “remove 成功、rename 前进程退出”的最终晋升。
+                # При первом запуске по-прежнему требуем накопления до promotion
+                # threshold; но если baby checkpoint уже есть, продолжаем drain,
+                # игнорируя остаточный вес, чтобы последние низкорейтинговые atom
+                # не застряли без graduation. Пустой buffer — доводим финальное promotion.
                 if not partial_baby:
                     if not C.ready_for_promotion_v2(
                         data, threshold=self.threshold,
@@ -574,11 +574,11 @@ class SkillEditAgent:
                         return False
                 return self._run_baby_until_empty()
             if cur == "main":
-                # 守门 2: main 的新一轮更新仍要求累计达到阈值。
+                # Гейт 2: новый раунд обновления main по-прежнему требует накопления до порога.
                 ready = C.ready_for_promotion_v2(data, threshold=self.threshold)
                 if not ready:
                     return False
-                # 守门 3: create staging 前要求 main 真有人用过。
+                # Гейт 3: перед созданием staging main должен реально использоваться.
                 if not self._main_has_ux_score():
                     logger.info(
                         "skip SkillEdit: %s main 还没真实 ux_score，"
@@ -606,9 +606,9 @@ class SkillEditAgent:
             if code == 0:
                 main_sha_before = out.strip()
 
-        # 快照：本次消化范围 = 当前 buffer 里的这些 atom_id。多轮渐进式消化
-        # 期间 cluster 并发 add 进来的新候选不在这个集合里，不受影响，留给
-        # 下一次 maybe_run 处理（避免竞争/饿死）。
+        # Снимок: объём этой обработки = эти atom_id из текущего buffer. Новые
+        # кандидаты, которые cluster параллельно добавит во время многораундовой
+        # обработки, не в этом наборе и уйдут на следующий maybe_run (без гонок/голодания).
         snapshot_atom_ids = {
             c.get("atom_id") for c in ready if c.get("atom_id")
         }
@@ -622,7 +622,7 @@ class SkillEditAgent:
         # Restricted publication is verified from the committed tree. A valid
         # edit may change only a referenced file while leaving SKILL.md untouched.
         if not restricted:
-            # 实测落盘：mtime 推进 + 非空 = agent 真写了
+            # Фактическая проверка записи: mtime продвинулся + файл не пуст = агент действительно писал
             wrote = (
                 skill_md.is_file()
                 and skill_md.stat().st_size > 0
@@ -639,9 +639,9 @@ class SkillEditAgent:
                 )
                 return False
 
-            # 发布门兜底：write_file 已挡住非法 frontmatter，但 agent 可能绕开
-            # write_file（或别的路径）落了坏 SKILL.md。commit 前再跑一次 parse_strict，
-            # 非法 → 不清 buffer、标重试，绝不把坏 skill 静默发布出去。
+            # Подстраховка publication-гейта: write_file уже отсекает невалидный
+            # frontmatter, но агент мог обойти его и положить плохой SKILL.md. Перед
+            # commit повторный parse_strict: невалидно → buffer не чистим, retry, не публикуем.
             from xskill.skill.frontmatter import (
                 parse_strict as fm_parse_strict,
                 FrontmatterError,
@@ -687,9 +687,9 @@ class SkillEditAgent:
                 return False
             self._cleanup_turn_branches("main")
 
-        # commit 工具的成功效应（baby→main 或 main→staging）通过当前分支变化
-        # 自然反映，不需要在这里做额外检查（非 jam 路径的 turn 分支已在
-        # ``_run`` 尾部的终态校验通过后就地清理）
+        # Успешный эффект commit-инструментов (baby→main или main→staging)
+        # естественно виден по смене текущей ветки, доп. проверки здесь не
+        # нужны (turn-ветки не-jam пути чистятся после финальной проверки в конце ``_run``)
         from xskill.agents.agent_tools import current_agent_tool_context
         context = current_agent_tool_context()
         if restricted and context.distillation_store is not None:
@@ -1074,7 +1074,7 @@ class SkillEditAgent:
         return any(s.get("side") == "main" for s in scores)
 
     # ───────────────────────────────────────────────────────────────
-    # 崩溃恢复 + turn 分支生命周期
+    # Восстановление после падений + жизненный цикл turn-веток
     # ───────────────────────────────────────────────────────────────
 
     def _recover_crashed_turns(self) -> None:
@@ -1114,7 +1114,7 @@ class SkillEditAgent:
             run_git(["branch", "-D", *turn_branches], cwd=str(self.skill_dir))
 
     # ───────────────────────────────────────────────────────────────
-    # 批次切分
+    # Разбиение на батчи
     # ───────────────────────────────────────────────────────────────
 
     def _make_batches(self, ready: list[dict]) -> list[list[dict]]:
@@ -1163,7 +1163,7 @@ class SkillEditAgent:
                 agent.run(user_msg)
 
     # ───────────────────────────────────────────────────────────────
-    # 多轮消化主循环
+    # Главный цикл многораундовой обработки
     # ───────────────────────────────────────────────────────────────
 
     def _run(self, ready: list[dict], current_branch_name: str, jam: bool = False) -> bool:
@@ -1194,8 +1194,8 @@ class SkillEditAgent:
         for turn_idx, batch in enumerate(batches, start=1):
             is_last = turn_idx == num_batches
             if is_last and num_batches > 1:
-                # 最后一轮开跑前把 HEAD 切回原分支（工作区不动，仍是最后一个
-                # turn 分支演化出的内容）——终态 commit 工具的分支校验才能过。
+                # Перед последним раундом переключаем HEAD обратно на исходную ветку
+                # (рабочее дерево не трогаем) — иначе проверка ветки финального commit не пройдёт.
                 skillgit.checkout_head_ref_only(
                     str(self.skill_dir), current_branch_name,
                 )
@@ -1217,9 +1217,9 @@ class SkillEditAgent:
                 )
 
         if jam:
-            # jam 的终态校验（main sha 是否真推进）+ discard_staging + turn 分支
-            # 清理都在 maybe_run 里做（它已经拿着 main_sha_before 了）。这里只
-            # 负责把多轮循环跑完，不重复判定。
+            # Финальную проверку jam (продвинулся ли main sha) + discard_staging +
+            # очистку turn-веток делает maybe_run (она уже держит main_sha_before).
+            # Здесь только доводим многораундовый цикл, без повторных вердиктов.
             return True
 
         final_branch = _current_branch(str(self.skill_dir))
@@ -1322,8 +1322,8 @@ class SkillEditAgent:
                     "消化完成后自动处理，你只需要把本轮候选编辑进 SKILL.md。"
                 )
 
-        # 现有 SKILL.md 是 stub (baby 时) 或正式版 (main 时)；多轮消化中间态时
-        # 是前几轮已经融合过候选的正文。
+        # Существующий SKILL.md — stub (на baby) или финальная версия (на main);
+        # в середине многораундовой обработки — текст уже с вобранными кандидатами.
         if skill_md.is_file():
             try:
                 fm, _ = fm_parse(skill_md.read_text(encoding="utf-8"))
@@ -1353,7 +1353,7 @@ class SkillEditAgent:
             scenario_block=scenario_block,
             branch_now=current_branch_name,
         )
-        user_msg = scenario_block  # 同时也作为 user 消息（agno 两端都看）
+        user_msg = scenario_block  # одновременно служит user-сообщением (agno смотрит оба конца)
 
         tools = self._base_tools()
         if is_last:

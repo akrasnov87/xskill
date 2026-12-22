@@ -32,12 +32,12 @@ from xskill.utils.embed_store import EmbedStore
 
 logger = logging.getLogger("xskill.skillhub")
 
-# dashboard 可读的三方 skill 向量缓存文件名（落在 skillhub 目录内，dot 前缀故不被
-# ``rglob("SKILL.md")`` 扫到）。dashboard 端无 embed_client，只能读此缓存把用户用过
-# 的三方 skill 画成散点 ▲（D6:不现算不造假）。结构对齐自产 ``.skill_index.pkl``。
+# Имя файла кэша векторов сторонних навыков для чтения дашбордом (лежит внутри skillhub-каталога;
+# dot-префикс, поэтому не находится через ``rglob("SKILL.md")``). У дашборда нет embed_client —
+# можно лишь читать этот кэш, рисуя ▲ использованные пользователем сторонние навыки (D6: без вычислений на ходу и подделок). Структура согласована с собственным ``.skill_index.pkl``.
 INDEX_CACHE_NAME = ".skillhub_index.pkl"
 
-# 三方 skill description 的向量复用缓存（与 dashboard 只读产物分开存）。
+# Кэш переиспользования векторов description сторонних навыков (хранится отдельно от read-only артефакта дашборда).
 EMBED_CACHE_NAME = ".skillhub_embed_cache.pkl"
 
 BM25_K1 = 1.2
@@ -101,39 +101,39 @@ class SkillHub:
         self.scan_ttl_seconds = float(scan_ttl_seconds)
         self.search_max_embed = int(search_max_embed)
         self.search_timeout_s = float(search_timeout_s)
-        # L3 备忘录：SKILL.md 路径 →
+        # Блокнот L3: путь SKILL.md →
         # (st_mtime_ns, st_size, sha16, display_name | None,
-        #  description | None, retry_after)。display_name/description 均为 None
-        # 表示该内容版本解码或字段校验失败；按限额定期重验可发现 metadata 未变
-        # 的原位修复，sha16 则避免同一坏内容重复刷 warning。
+        #  description | None, retry_after). Оба display_name/description == None означают сбой
+        # декодирования или валидации этой версии контента; плановая ревалидация по лимиту ловит
+        # on-the-fly исправления при неизменных metadata, а sha16 не даёт дублировать warning'и об одном плохом контенте.
         self._file_memo: dict[
             Path, tuple[int, int, str, str | None, str | None, float]
         ] = {}
-        # stat/read 的 OSError 可能是瞬时故障，独立短时限频但不写入内容失败
-        # 备忘录；冷却到期自动重试，成功或文件删除后清理。
+        # OSError от stat/read может быть временным: свой короткий троттлинг, но без записи в
+        # блокнот сбоев контента; по истечении cooldown автоповтор, очистка после успеха или удаления файла.
         self._file_io_retry_after: dict[Path, float] = {}
-        # 稳定内容错误的重验使用去重队列轮转；每轮只检查固定数量，既不集中
-        # 重读全部坏文件，也不会让目录排序靠后的文件长期得不到重验。
+        # Ревалидация стабильных ошибок контента — ротацией дедуплицированной очереди: за раунд
+        # проверяется фиксированное число — без залпа перечитывания всех плохих файлов и без вечного голодания хвоста.
         self._invalid_recheck_queue: deque[Path] = deque()
         self._invalid_recheck_paths: set[Path] = set()
-        # L1 快照：require_description=False 的全集（不含 vec），single-flight 保护。
+        # Снимок L1: полное множество при require_description=False (без vec), под защитой single-flight.
         self._scan_snapshot_entries: list[dict] | None = None
         self._scan_snapshot_expires_at: float = 0.0
         self._scan_lock = threading.Lock()
-        # 派生结构随快照身份缓存：_snapshot 内容不变时列表身份不变，故 entry() /
-        # fingerprint() 不变盘时零重建、不再每次调用深拷全量 N 条。single-flight
-        # 由独立锁保护。strong_index：skill_id / source_path → entry(O(1) 定位)；
-        # display_unique：display_name → entry(仅唯一时命中，兜底键)。
+        # Производные структуры кэшируются по identity снимка: пока содержимое _snapshot не
+        # меняется, список не пересобирается, и entry()/fingerprint() не делают глубокую копию
+        # всех N записей на каждый вызов. Single-flight защищён отдельным lock'ом. strong_index:
+        # skill_id / source_path → entry (поиск O(1)); display_unique: display_name → entry (только при уникальности).
         self._derived_for: list[dict] | None = None
         self._strong_index: dict[str, dict] = {}
         self._display_unique: dict[str, dict | None] = {}
         self._fingerprint_cache: tuple[tuple[str, str, str], ...] = ()
         self._derived_lock = threading.Lock()
-        # 混合检索索引：随 fingerprint 变化整体重建，在扫描 single-flight 之外自成一锁。
+        # Гибридный поисковый индекс: перестраивается целиком при смене fingerprint, отдельный lock поверх single-flight скана.
         self._search_index: dict | None = None
         self._search_index_lock = threading.Lock()
-        # query embed 四护栏：非阻塞信号量 + 独立短超时线程 + fingerprint 感知 LRU
-        # + 后端失败短时冷却。
+        # Четыре ограничителя query embed: неблокирующий семафор + отдельный поток с коротким таймаутом
+        # + LRU с учётом fingerprint + короткий cooldown при сбое бэкенда.
         self._query_embed_semaphore = threading.Semaphore(max(self.search_max_embed, 0))
         self._query_embed_executor: concurrent.futures.ThreadPoolExecutor | None = None
         self._query_embed_executor_lock = threading.Lock()
@@ -391,8 +391,8 @@ class SkillHub:
             if self._scan_snapshot_entries is not None and now < self._scan_snapshot_expires_at:
                 return self._scan_snapshot_entries
             refreshed_entries = self._walk_snapshot()
-            # TTL 到期只代表需要重新核对磁盘。内容未变化时保留原列表身份，
-            # 让依赖该快照的搜索索引和缓存继续有效。
+            # Истечение TTL — лишь сигнал свериться с диском заново. Если контент не менялся,
+            # сохраняем identity старого списка, чтобы поисковый индекс и кэши на нём оставались валидны.
             if (
                 self._scan_snapshot_entries is None
                 or self._scan_snapshot_entries != refreshed_entries
@@ -413,7 +413,7 @@ class SkillHub:
             if not require_description or entry["description"]
         ]
         if include_vec and entries:
-            # 批量 + 按内容哈希复用：重启/改一个 SKILL.md 不再全量重 embed。
+            # Пакетно + переиспользование по хэшу контента: после рестарта или правки одного SKILL.md полный re-embed больше не нужен.
             embed_store = EmbedStore(
                 self.dir / EMBED_CACHE_NAME, self.embed_client,
             )
@@ -452,8 +452,8 @@ class SkillHub:
             display_unique: dict[str, dict | None] = {}
             fingerprint_items: list[tuple[str, str, str]] = []
             for entry in snapshot:
-                # skill_id == entry["name"]（见 _walk_snapshot），故 skill_id 键
-                # 同时覆盖 name 匹配；source_path 相对路径亦唯一。
+                # skill_id == entry["name"] (см. _walk_snapshot), поэтому ключ skill_id
+                # покрывает и name-совпадения; относительный source_path тоже уникален.
                 strong_index[entry["skill_id"]] = entry
                 strong_index[entry["source_path"]] = entry
                 display_name = entry["display_name"]
@@ -588,8 +588,8 @@ class SkillHub:
         ordered_indices = self._rank_score_groups(
             score_groups, entries, limit,
         )
-        # 精确命中（display_name / skill_id / 去 hash 的 id / 目录名）置顶，
-        # 避免长名称里的热词（如 bootstrap）被 RRF 挤出 TopN。
+        # Точные попадания (display_name / skill_id / id без hash / имя каталога) поднимаются наверх,
+        # чтобы горячие слова в длинных названиях (например, bootstrap) не вытеснялись RRF из TopN.
         ordered_indices = self._promote_exact_matches(
             normalized_query, entries, ordered_indices, limit,
         )
@@ -642,7 +642,7 @@ class SkillHub:
         exact.sort(key=lambda idx: str(entries[idx].get("skill_id") or ""))
         exact_set = set(exact)
         rest = [idx for idx in ordered_indices if idx not in exact_set]
-        # 精确命中也可能不在 RRF 截断窗口内，必须从全量 entries 拉回
+        # Точное попадание может не войти в окно отсечки RRF — его надо вытянуть из полного списка entries
         return (exact + rest)[:limit]
 
     def cached_search(self, query: str, limit: int = 5) -> list[dict] | None:
@@ -741,7 +741,7 @@ class SkillHub:
         """复用缓存热查询的 RRF 分组；UX 仍在每次请求排序时读取。"""
         cache = index_bundle["fusion_group_cache"]
         cache_lock = index_bundle["fusion_group_cache_lock"]
-        # 语义通道临时降级时不能复用成功语义请求的分组，否则 match 字段会不一致。
+        # При временной деградации семантического канала нельзя брать группировку успешных семантических запросов — иначе поле match рассогласуется.
         if semantic_rank_by_index:
             with cache_lock:
                 cached = cache.get(normalized_query)
@@ -815,7 +815,7 @@ class SkillHub:
         if "path" in entry and "content_sha" in entry:
             ux_value = self._ux_avg_for_entry(entry)
         else:
-            # 保留给测试和第三方调用方构造的最小 entry。
+            # Оставлено для минимальных entry, которые строят тесты и сторонние вызывающие стороны.
             ux_value = self.ux_avg(entry["skill_id"])
         return ux_value if ux_value is not None else float("-inf")
 
@@ -1011,7 +1011,7 @@ class SkillHub:
                 self._query_embed_semaphore.release()
                 return None
             self._query_embed_inflight.add(normalized_query)
-        # 超时后 embed 线程仍在跑（同步 60s httpx），信号量由该线程结束时释放，泄漏受 max_embed 约束。
+        # После таймаута поток embed ещё работает (синхронный httpx 60s); семафор освободится им по завершении, утечка ограничена max_embed.
         try:
             future = self._query_embed_pool().submit(
                 self._encode_and_cache_query, normalized_query, fingerprint,
@@ -1032,7 +1032,7 @@ class SkillHub:
             with self._query_vector_cache_lock:
                 self._query_embed_retry_after = 0.0
             return query_vector
-        except Exception as embed_error:  # 超时/API 异常只降级语义位，不冒泡到 search
+        except Exception as embed_error:  # таймаут/ошибка API роняет лишь семантическую часть, не всплывая в search
             with self._query_vector_cache_lock:
                 self._query_embed_retry_after = max(
                     self._query_embed_retry_after,
@@ -1240,7 +1240,7 @@ class SkillHub:
                 except (TypeError, ValueError):
                     vectors[entry_index] = None
 
-        # SkillHub EmbedStore 的当前模型向量优先决定维度；没有时才采用 repo 索引。
+        # Размерность задают прежде всего векторы текущей модели из SkillHub EmbedStore; repo-индекс — только если их нет.
         expected_dim = next((
             int(vectors[index].shape[0])
             for index in cache_lookup_indices
@@ -1304,10 +1304,10 @@ class SkillHub:
                 self._file_io_retry_after.clear()
                 self._invalid_recheck_queue.clear()
                 self._invalid_recheck_paths.clear()
-        # strong_index / display_unique 做 O(1) 定位，语义与旧线性扫等价：
-        # 强键(skill_id / name / source_path)唯一，命中即定；display_name 仅在
-        # 全局唯一时作兜底，重名一律 None(与旧代码 len(matches)!=1 → 无强键匹配
-        # 时返回 None 一致)。不再每次深拷全量快照。
+        # strong_index / display_unique дают поиск O(1), семантика эквивалентна старому линейному
+        # проходу: сильные ключи (skill_id / name / source_path) уникальны — попадание решает сразу;
+        # display_name — запасной только при глобальной уникальности, при дублях всегда None (как в
+        # старом коде: len(matches)!=1 → без сильного ключа возвращался None). Глубокая копия снимка отменена.
         self._ensure_derived()
         strong = self._strong_index.get(name)
         if strong is not None:
@@ -1315,11 +1315,11 @@ class SkillHub:
         unique = self._display_unique.get(name)
         return dict(unique) if unique is not None else None
 
-    # ── §7 三方 skill ux 定位 / 版本 / 查询 ──────────────────────
-    # 三方 skill 无 git → 版本号用 SKILL.md 内容 sha256 前 16 位；side 恒 "main"
-    # （无 staging 分支）。ux 分落盘到 ``skillhub_dir/<name>/.ux_scores.jsonl``，
-    # 由 ``runner`` 经 ``AtomCanary(skill_dir=skillhub_dir/<name>).append`` 写入；
-    # 本类只负责读回。
+    # ── §7 ux сторонних навыков: путь / версия / запросы ─────────────
+    # У сторонних навыков нет git → номер версии — первые 16 символов sha256 содержимого SKILL.md; side всегда "main"
+    # (ветки staging нет). ux-оценки пишутся на диск в ``skillhub_dir/<name>/.ux_scores.jsonl``
+    # через ``runner``: ``AtomCanary(skill_dir=skillhub_dir/<name>).append``;
+    # этот класс лишь считывает их обратно.
     def skill_path(self, name: str) -> Path | None:
         """返回三方 skill 目录路径（含 ``SKILL.md``）；未启用 / 不存在 → None。"""
         entry = self.entry(name)

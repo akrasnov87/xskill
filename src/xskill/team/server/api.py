@@ -263,8 +263,8 @@ def init_team_context(
     profile_refresh_service=None,
 ) -> None:
     """create_app(team_server=True) 在 startup 时调用一次。"""
-    # create_app/TestClient 可在同一进程内反复初始化。新上下文接管前
-    # 先有界停止旧服务，避免留下持有旧 engine 的 daemon 线程。
+    # create_app/TestClient могут многократно инициализироваться в одном процессе. Перед тем как новый контекст
+    # примет управление, сначала ограничиваемый stop старого сервиса, чтобы не осталось daemon-потоков со старым engine.
     previous = _ctx.profile_refresh_service
     previous_registry = _ctx.client_registry
     if previous is not None and previous is not profile_refresh_service:
@@ -368,7 +368,7 @@ def reconcile_client_ingest_watch_dir(
                 "paused client requires configure_watch_dir callback"
             )
         elif not paused and _ctx.register_dir is not None:
-            # 兼容只提供旧式 register_dir callback 的嵌入/测试调用方。
+            # Совместимость с embedding/тестовыми вызывающими сторонами, дающими только legacy register_dir callback.
             _ctx.register_dir(sessions_dir, dir_name)
     return {
         "client_id": client_id,
@@ -581,8 +581,8 @@ def _write_wheel_zip(
         for rel, path in entries:
             data = path.read_bytes()
             zf.writestr(rel, data)
-            # errors="strict"：base64 输出恒在 ASCII 字母表内，解不开=编码器坏了，
-            # 属于必须炸出来的程序 bug，不是需要容错的外部 GBK 输入。
+            # errors="strict": base64-вывод всегда в пределах ASCII-алфавита, не декодируется = сломан энкодер,
+            # это программный баг, который обязан громко всплыть, а не внешний GBK-ввод, к которому нужна толерантность.
             digest = base64.urlsafe_b64encode(
                 hashlib.sha256(data).digest(),
             ).rstrip(b"=").decode("ascii", errors="strict")
@@ -605,8 +605,8 @@ async def team_version(
     """返回 server 当前 xskill 版本，以及同版本 wheel 是否可下载。"""
     client_id = _auth(x_xskill_token, x_xskill_client)
     wheel = _ensure_server_wheel()
-    # 带 client_id 留痕——排查"某用户的更新请求到过没"时，access log
-    # 只有 IP 没有身份，这行是唯一能按用户查的服务端痕迹
+    # След с client_id — когда выясняешь, «доходил ли запрос на обновление до сервера» у конкретного пользователя,
+    # в access log только IP без идентификации, и эта строка — единственный серверный след, где можно искать по пользователю.
     logger.info("updater check: client=%s server_version=%s wheel=%s",
                 client_id, XSKILL_VERSION, wheel.name if wheel else None)
     return {
@@ -673,9 +673,9 @@ async def team_register(req: RegisterRequest) -> RegisterResponse:
     if req.token != _ctx.join_token:
         raise HTTPException(status_code=401, detail="invalid join token")
     user_name = (req.user_name or "").strip() or None
-    # 每请求现取：面板改 allow_anonymous_user 后下一次 connect 即生效，无需重启
-    # serve（同 live_manifest_tuning 的理由——admin_config_reload 原地 mutate
-    # app._config）。函数内 import：app 模块 import 本模块，模块级会循环。
+    # Читаем на каждый запрос заново: после смены allow_anonymous_user на панели следующий connect сразу работает по-новому,
+    # перезапуск serve не нужен (то же основание, что и у live_manifest_tuning — admin_config_reload mutate
+    # app._config на месте). Import внутри функции: модуль app импортирует этот модуль, на уровне модуля будет цикл.
     from xskill.api import app as app_mod
     from xskill.config import allow_anonymous_user
     if not user_name and not allow_anonymous_user(app_mod._config or {}):  # pylint: disable=protected-access
@@ -691,8 +691,8 @@ async def team_register(req: RegisterRequest) -> RegisterResponse:
     )
     logger.info("team client registered: %s (label=%s, name=%s)",
                 client_id, req.client_label, user_name or "<anonymous>")
-    # P2-2.2(Q2a):命名用户发放 dashboard 登录 token(幂等,已有则原样返回)。
-    # 匿名用户无 user_name 身份键,dashboard 登录不适用 → None。
+    # P2-2.2 (Q2a): именованному пользователю выдаём dashboard-логин token (идемпотентно, если уже есть — возвращаем как есть).
+    # У анонимного пользователя нет ключа идентификации user_name, dashboard-вход неприменим → None.
     dashboard_token = (
         _ctx.client_registry.ensure_dashboard_token(client_id)
         if user_name else None
@@ -723,13 +723,13 @@ async def team_upload(
                                             reason="traj_id must start with 'traj_'"))
             continue
         actual = hashlib.sha256(t.content.encode("utf-8")).hexdigest()
-        # sha256 不匹配 → 传输损坏，拒收（CLAUDE.md：遇问题 throw，不静默接受）
+        # sha256 не совпал → повреждение при передаче, отклоняем (CLAUDE.md: при проблеме throw, не принимать молча)
         if t.sha256 and actual != t.sha256:
             rejected.append(UploadRejection(traj_id=t.traj_id, reason="sha256 mismatch"))
             continue
-        # model / harness 非空时先落 .json sidecar，再落 .md：watcher 只 glob
-        # traj_*.md，必须保证它发现新 .md 时同名 sidecar 已就位，否则 discover 会
-        # INSERT source_model/source_harness=NULL 且永不回读（已存在的行只更 mtime）。
+        # Если model / harness не пустые — сначала кладём .json sidecar, потом .md: watcher только glob-ит
+        # traj_*.md, нужно гарантировать, что к моменту обнаружения нового .md одноимённый sidecar уже на месте,
+        # иначе discover вставит source_model/source_harness=NULL и никогда не перечитает (для существующих строк обновляется только mtime).
         sidecar = {}
         if t.model:
             sidecar["model"] = t.model
@@ -738,8 +738,8 @@ async def team_upload(
         if sidecar:
             (sessions_dir / f"{t.traj_id}.json").write_text(
                 json.dumps(sidecar, ensure_ascii=False), encoding="utf-8")
-        # sha256 完整性校验已过（上面），落盘前再做一遍内容清洗：客户端桥接常把
-        # 终端 ANSI 码 / 控制字符灌进 .md，会让 splitlines 行号错位、污染模型输入。
+        # Проверка целостности sha256 уже пройдена (выше), перед записью на диск ещё раз чистим содержимое: клиентский мост
+        # часто наливает в .md терминальные ANSI-коды / управляющие символы — съезжают номера строк splitlines, загрязняется ввод модели.
         clean = sanitize_trajectory_text(t.content)
         # --- client-side split: атомы кладём ПЕРЕД .md ---
         # watcher глобит только traj_*.md; к моменту, когда он заметит файл,
@@ -828,16 +828,16 @@ async def team_ingest_db(
     sessions_dir = watch_state["sessions_dir"]
     dir_name = watch_state["dir_name"]
 
-    # 落盘：uploads/<eco>/<client_id>/<安全文件名>
+    # Запись на диск: uploads/<eco>/<client_id>/<безопасное_имя_файла>
     safe_name = Path(file.filename or "upload.db").name
     dest_dir = get_uploads_dir() / eco / client_id
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / safe_name
     dest.write_bytes(await file.read())
 
-    # 桥接到该 client 的 sessions 桶，label=dir_name（与 team_upload 一致）
+    # Мостим в sessions-бакет этого клиента, label=dir_name (как и в team_upload)
     try:
-        # SQLite 解析 + 批量落盘是阻塞调用，卸到线程池，别占事件循环
+        # Разбор SQLite + пакетная запись на диск — блокирующие вызовы, выносим в пул потоков, не занимаем цикл событий
         summary = await run_in_threadpool(
             read_db_files,
             dest, eco=eco, target_dir=sessions_dir, register=False,
@@ -895,11 +895,11 @@ def team_sync(
     慢 embedding 只在独立的 ProfileRefreshService worker 中执行。
     """
     client_id = _auth(x_xskill_token, x_xskill_client, version=x_xskill_version)
-    # 每请求现取：面板改推荐个数/灰度概率后下一轮 sync 即生效，无需重启 serve。
+    # Читаем на каждый запрос заново: после смены на панели числа рекомендаций/вероятности canary следующий sync сразу работает по-новому, перезапуск serve не нужен.
     total_slots, ranked_slots, probability = live_manifest_tuning()
     if total_slots <= 0:
-        # 明确禁用分发时无需读取 client 行、偏好和 retired 集合。300 并发
-        # 冷启动会放大这些无效 SQLite 打开；画像刷新仍按下方路径提交。
+        # При явном запрете рассылки не нужно читать строку клиента, настройки и множество retired. 300 конкурентных
+        # холодных стартов усилят эти бесполезные открытия SQLite; обновление профиля по-прежнему сабмитится путём ниже.
         resp = build_manifest(
             client_id=client_id,
             skill_dir=_ctx.skill_dir,
@@ -912,9 +912,9 @@ def team_sync(
         resp.server_slots = 0
         resp.take_n = 0
     else:
-        # P2-2.4 控制面注入:blocked 排除→pinned 占位→ranked→recommended。
-        # best-effort 读取(D8:超量在写入侧拒绝,这里读挂了退回无 prefs 分发,
-        # 后台链路绝不因控制面阻塞)。user_key=user_name(D5),匿名 client 只吃全局。
+        # P2-2.4 Вставка с контрольной плоскости: исключение blocked → pinned-заполнитель → ranked → recommended.
+        # Чтение best-effort (D8: превышение отклоняется на стороне записи; если чтение здесь падает — откат к рассылке
+        # без prefs, фоновые цепочки никогда не блокируются контрольной плоскостью). user_key=user_name (D5), анонимному клиенту — только глобальное.
         prefs = None
         retired = None
         user_key = ""
@@ -943,7 +943,7 @@ def team_sync(
             canary_enabled=canary_enabled,
         )
         resp.server_slots = total_slots
-        # client 截取安装数：默认=服务器 skill_slots；看板可改 user_client_settings
+        # Число выборочной установки клиента: по умолчанию = серверные skill_slots; на дашборде можно менять user_client_settings
         try:
             from xskill.pipeline.registry import get_client_take_n
             resp.take_n = get_client_take_n(
@@ -952,9 +952,9 @@ def team_sync(
         except Exception:  # pylint: disable=broad-exception-caught
             resp.take_n = total_slots
             logger.debug("take_n lookup failed", exc_info=True)
-    # 本次响应必须使用 request() 之前的已落库画像。request 只操作
-    # 有界内存队列；服务缺失、正在停止、队列满或自身异常都不改变
-    # /sync 的成功响应。
+    # Этот ответ обязан использовать профиль, уже записанный в БД до request(). request работает только с
+    # ограниченной очередью в памяти; отсутствие сервиса, остановка, переполнение очереди или собственная ошибка
+    # не меняют успешный ответ /sync.
     service = _ctx.profile_refresh_service
     if service is not None:
         try:
@@ -1976,10 +1976,10 @@ def _store_user_skill(hub, owner_dir: str, payload: bytes) -> dict:
             raise HTTPException(status_code=413,
                                 detail="skill archive expands beyond 100MB")
         try:
-            # errors="strict" 是**故意**的：非 utf-8 的 SKILL.md 由下面的 except
-            # 转成 400 退回上传方(fail-loud 校验)，而不是 errors="replace" 把乱码
-            # 静默收进 hub 分发给所有人。这里的 GBK 来源是可拒绝的上传请求，
-            # 不是 collector 那种"拒了就停摆"的本地轮询。
+            # errors="strict" выставлен **сознательно**: не-utf-8 SKILL.md через except ниже
+            # превращается в 400 и отбрасывается обратно отправителю загрузки (fail-loud валидация), а не глотается молча
+            # через errors="replace" в hub и не раздаётся всем. Источник GBK здесь — отвергаемый upload-запрос,
+            # а не локальный опрос типа collector-овского «откажешь — встанет».
             frontmatter, _body = parse_strict(
                 archive.read("SKILL.md").decode("utf-8", errors="strict"))
         except (FrontmatterError, UnicodeDecodeError) as bad_skill:
@@ -2091,11 +2091,11 @@ async def team_push_edit(
     if not bundle:
         raise HTTPException(status_code=400, detail="empty bundle")
     dest_ref = f"refs/heads/user-staging/{client_id}"
-    # git 子进程是阻塞调用，卸到线程池，别占事件循环
+    # git-подпроцесс — блокирующий вызов, выносим в пул потоков, не занимаем цикл событий
     sha = await run_in_threadpool(
         fetch_branch_from_bundle, bundle, repo_dir, "_useredit", dest_ref)
     logger.info("team push-edit: %s -> %s (%s)", x_xskill_skill, dest_ref, sha[:8])
-    # P3-3.1 埋点:手改分支即修改意见——通知该 skill 贡献者(旁路,失败不阻断)
+    # P3-3.1 Телеметрия: ветка ручных правок = отзыв об изменениях — уведомляем авторов этого навыка (в обход, ошибка не блокирует)
     try:
         from xskill.events import EventStore
         row = _ctx.client_registry.get(client_id) or {}

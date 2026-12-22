@@ -193,7 +193,7 @@ def run_agent_worker_forever(
 
         ok = True
         return 0
-    except Exception as exc:  # noqa: BLE001 — 常驻 worker 顶层边界
+    except Exception as exc:  # noqa: BLE001 — верхняя граница постоянного worker
         error = str(exc)
         logger.exception("persistent agent worker failed")
         return 1
@@ -512,7 +512,7 @@ def run_ecosystem_ingest_once(*, home: str | None = None) -> int:
         if ingester is not None:
             ingester.run_once()
         return 0
-    except Exception:  # noqa: BLE001 — 顶层任务边界，必须落日志并报失败
+    except Exception:  # noqa: BLE001 — верхняя граница задачи, обязательно писать в лог и сообщать о сбое
         logger.exception("ecosystem ingest once failed")
         return 1
 
@@ -539,7 +539,7 @@ def run_ecosystem_ingest_loop(
                 ingester = _build_claude_code_ingester(home=home)
             if ingester is not None:
                 ingester.run_once()
-        except Exception:  # noqa: BLE001 — 常驻任务边界，记录后下一轮重建
+        except Exception:  # noqa: BLE001 — граница постоянной задачи, после записи пересоздать на следующем круге
             logger.exception("ecosystem ingest loop iteration failed")
             ingester = None
         wait_event.wait(interval)
@@ -631,7 +631,7 @@ def run_profile_refresh_once(*, engine=None) -> int:
                     dirty["user_key"], dirty["generation"], db_path=registry_db,
                 )
 
-        # 批量任务:settle_delay=0 立即算(settle 是给在线 sync 突发让路用的,批量无此需求)。
+        # Пакетные задачи: settle_delay=0, считать сразу (settle нужен, чтобы уступать место онлайн-всплескам sync; пакетам это не нужно).
         service = ProfileRefreshService(
             engine, workers=pr_cfg["workers"], queue_size=pr_cfg["queue_size"],
             settle_delay=0, autostart=True, on_processed=_finish,
@@ -649,7 +649,7 @@ def run_profile_refresh_once(*, engine=None) -> int:
         metrics["reconcile_reason"] = reconcile_reason
         write_status_file(status_path, metrics, ok=True)
         return 0
-    except Exception as exc:  # noqa: BLE001 — 顶层任务边界,落状态文件+日志后报错
+    except Exception as exc:  # noqa: BLE001 — верхняя граница задачи, записать статус-файл + лог и вернуть ошибку
         logger.exception("profile refresh once failed")
         write_status_file(status_path, {}, ok=False, error=str(exc))
         return 1
@@ -688,12 +688,12 @@ def run_recommend_heavy_once() -> int:
             "vector_skipped": vector_stats.get("skipped", 0),
             "vector_mode": vector_stats.get("mode", ""),
             "vector_reason": vector_stats.get("reason", ""),
-            # 全量对账（bootstrap/model_changed/periodic/ephemeral）还剩多少
-            # catalog_key 没追平；0 表示这一轮之后已经追平，不是「查询侧还没
-            # 收敛」——full 模式下该字段随每轮增量收敛，供看板/日志观察进度。
+            # Сколько catalog_key ещё не догнано при полной сверке (bootstrap/model_changed/periodic/ephemeral);
+            # 0 означает, что после этого круга всё догнано, а не то, что «сторона запросов ещё
+            # не сошлась» — в full-режиме это поле сходится инкрементально каждый круг; для наблюдения прогресса на дашборде/в логах.
             "vector_remaining": vector_stats.get("remaining"),
-            # 只在这一轮真播种了全量对账时才有值；平时纯增量运转不需要
-            # 每轮都数一遍 catalog 有多少行。
+            # Имеет значение только если в этом круге действительно сеялась полная сверка; при обычной
+            # чисто инкрементальной работе нет нужды каждый круг пересчитывать строки в catalog.
             "vector_total_indexable": vector_stats.get("total_indexable"),
             "vector_budget_aborted": vector_stats.get("budget_aborted", False),
             "recommends": heavy.get("recommends", 0),
@@ -703,7 +703,7 @@ def run_recommend_heavy_once() -> int:
         }
         write_status_file(status_path, metrics, ok=profile_rc == 0)
         return 0 if profile_rc == 0 else profile_rc
-    except Exception as exc:  # noqa: BLE001 — 顶层任务边界
+    except Exception as exc:  # noqa: BLE001 — верхняя граница задачи
         logger.exception("recommend heavy once failed")
         write_status_file(status_path, {}, ok=False, error=str(exc))
         return 1
@@ -797,8 +797,8 @@ def main(argv: list[str] | None = None) -> int:
         get_logs_dir(),
         debug=False,
         quiet=False,
-        # kernel-host 的 stdout 已被调度器追加进 xskill.kernel.log；再开
-        # StreamHandler 会让 xskill.kernel.openearth 进度日志写两遍。
+        # stdout kernel-host уже добавляется планировщиком в xskill.kernel.log; ещё один
+        # StreamHandler заставил бы логи прогресса xskill.kernel.openearth писаться дважды.
         stdout=args.kind != "kernel-host",
     )
     if args.kind == "kernel-host":
@@ -823,7 +823,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.kind == "ux-scores-sync":
         return run_ux_scores_sync_once()
     if args.kind in ("recommend-heavy", "profile-refresh"):
-        # profile-refresh 入口保留兼容，实际走合并重活（画像+向量+推荐）。
+        # Точка входа profile-refresh оставлена для совместимости, фактически идёт объединённая тяжёлая работа (профиль + вектора + рекомендации).
         return run_recommend_heavy_once()
     return run_recommend_heavy_once()
 

@@ -26,7 +26,7 @@ from xskill.skill.git import (
 
 logger = logging.getLogger("xskill.skill.importer")
 
-# rebuild --force 认这个文件和 ``import:`` 提交，避免清掉用户纳入的技能。
+# rebuild --force учитывает этот файл и коммиты ``import:``, чтобы не вычистить навыки, добавленные пользователем.
 ORIGIN_FILENAME = ".xskill-origin"
 ORIGIN_IMPORT = "import"
 _KEEP_COMMIT_PREFIXES = ("import:",)
@@ -115,7 +115,7 @@ def is_harness_skill_path(path: Path, *, home_root: Path | None = None) -> bool:
                 return True
         except OSError:
             continue
-        # 用户给的是符号链接本身、尚未 resolve 到自有仓时也算。
+        # Считается и случай, когда пользователь дал саму символьную ссылку, ещё не resolved в собственный репозиторий.
         try:
             given = Path(path).expanduser()
             if given.parent.resolve() == parent:

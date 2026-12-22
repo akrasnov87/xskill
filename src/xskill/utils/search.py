@@ -104,7 +104,7 @@ def search(
     query_text: str,
     top_k: int = 5,
     min_similarity: float = 0.0,
-    success_filter: str = "all",  # noqa: ARG001 — atom 层无该字段,保留参数位见 docstring
+    success_filter: str = "all",  # noqa: ARG001 — на уровне atom этого поля нет, позиция параметра оставлена — см. docstring
     config: dict | None = None,
 ) -> list[dict]:
     """AtomTask 检索（HybridSearch union+dedup）。

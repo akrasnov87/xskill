@@ -149,7 +149,7 @@ def finish_claim(logs_dir: Path, job_id: str) -> None:
     try:
         claimed.unlink(missing_ok=True)
     except TypeError:
-        # Python 3.9: Path.unlink 无 missing_ok
+        # Python 3.9: у Path.unlink нет missing_ok
         try:
             claimed.unlink()
         except FileNotFoundError:
@@ -553,13 +553,13 @@ def _run_generate_job_body(
     wiki_root = _prepare_generate_wiki(job, logs_dir)
     extra_roots = list(extra_roots) + [wiki_root]
     resolved_db = Path(db_path) if db_path is not None else get_registry_db_path()
-    # atom_search 的语义检索客户端；embedding 未配置就置 None，工具会提示改走关键词搜。
+    # Клиент семантического поиска atom_search; если embedding не настроен — ставим None, тул подсказит перейти к поиску по ключевым словам.
     embed_client = None
     try:
         from xskill.utils.llm import create_embed_client
 
         embed_client = create_embed_client(config)
-    except Exception:  # noqa: BLE001 — embedding 缺配置不阻塞 generate 主流程
+    except Exception:  # noqa: BLE001 — отсутствие конфигурации embedding не блокирует основной поток generate
         logger.info("generate job %s: embedding 未配置，atom_search 不可用", job["job_id"])
     agent_tools.reset_generate_session()
     tool_context = agent_tools.create_agent_tool_context(

@@ -51,7 +51,7 @@ logger = logging.getLogger("xskill.ecosystems")
 
 
 # ─────────────────────────────────────────────────────────────────
-# Shared path helper — 跨生态共享的 skill 安装目录
+# Shared path helper — общий каталог установки навыков между экосистемами
 # ─────────────────────────────────────────────────────────────────
 
 
@@ -68,17 +68,17 @@ def _agents_skills_path(home: Path) -> Path:
 
 
 # ─────────────────────────────────────────────────────────────────
-# Ecosystem spec — JsonlIngester 的参数化形态
+# Ecosystem spec — параметризованная форма JsonlIngester
 # ─────────────────────────────────────────────────────────────────
 #
-# CC / Codex 都是 JSONL append-only 形态，差异集中在：
-#   1. 文件位置（`<home>/.claude/projects/*/*.jsonl` vs
+# CC / Codex — обе JSONL append-only, различия сводятся к:
+#   1. расположение файлов (`<home>/.claude/projects/*/*.jsonl` vs
 #      `<home>/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`）
-#   2. cwd 抽取方式（CC 在每事件上带 `cwd`；codex 只在首行 `session_meta.payload.cwd`）
-#   3. adapter format name（喂给 `adapt_trajectory` 的字符串）
+#   2. способ извлечения cwd (CC несёт `cwd` у каждого события; codex — только в первой строке `session_meta.payload.cwd`)
+#   3. имя формата адаптера (строка, передаваемая в `adapt_trajectory`)
 #
-# 用一个 `EcosystemSpec` dataclass 把这些差异参数化，让 ingester 主体逻辑
-# （扫盘 / 去重 / submit_trajectory / 记 metadata）跨生态共享。
+# Один dataclass `EcosystemSpec` параметризует эти различия, чтобы основная логика ingester
+# (скан диска / дедупликация / submit_trajectory / запись metadata) была общей между экосистемами.
 
 
 @dataclass(frozen=True)
@@ -123,10 +123,10 @@ class EcosystemSpec:
     is_session_complete_path: Optional[Callable[[Path], bool]] = None
     cwd_from_path: Optional[Callable[[Path], str]] = None
     adapt_path: Optional[Callable[[Path, dict], tuple[str, dict]]] = None
-    # 可选：自定义「文件 → 文本」读取。默认 None = ``read_text``。给需要先
-    # 解码再解析的生态用（DeepSeek Harness 默认写 zstd 帧序列的
-    # ``session.jsonl.zstd``）。返回 None 表示本轮读不了（例如缺解码依赖），
-    # ingester 跳过该文件并由 reader 自己负责告警。
+    # Опционально: своя обработка «файл → текст». По умолчанию None = ``read_text``. Для экосистем, которым нужно сначала
+    # декодировать, а потом разбирать (DeepSeek Harness по умолчанию пишет zstd-кадры в
+    # ``session.jsonl.zstd``). Возврат None означает «в этом раунде читать нельзя» (например, нет зависимости декодера),
+    # ingester пропускает файл, а об ошибке сообщает сам reader.
     read_content: Optional[Callable[[Path], Optional[str]]] = None
     prefer_newest_session_source: bool = False
 
@@ -149,7 +149,7 @@ class SqliteEcosystemSpec:
     source_kind: Literal["jsonl", "sqlite"]
     path_resolver: Callable[[Path], Path]           # (home) -> db file / dir
     cursor_strategy: Literal["mtime_offset", "sqlite_time_updated"]
-    label: str                                      # adapter / metadata 标签
+    label: str                                      # Метки adapter / metadata
     traj_id_prefix: str = "traj_"                   # bridged traj_*.md filename prefix
 
 
@@ -166,62 +166,62 @@ _KNOWN_ECOSYSTEMS: list[dict] = [
         # CC writes <home>/<this>/<cwd-hash>/*.jsonl
         "source_subpath": ".claude/projects",
         "bridge_subpath": ".xskill/cc_sessions",
-        "source_kind": "dir",  # 目录存在即视为该生态可用
+        "source_kind": "dir",  # Наличие каталога означает, что экосистема доступна
     },
     {
         "id": "codex",
-        # Codex CLI 在 <home>/.codex 下保留活跃与已归档 rollout。
+        # Codex CLI хранит активные и архивные rollout в <home>/.codex.
         "source_subpath": ".codex",
         "bridge_subpath": ".xskill/codex_sessions",
         "source_kind": "dir",
     },
     {
         "id": "opencode",
-        # OpenCode 走 XDG (~/.local/share/opencode/opencode.db)——SQLite
-        # 文件，不是目录。detect 用 ``source_kind="file"`` 判存在。
+        # OpenCode использует XDG (~/.local/share/opencode/opencode.db) — SQLite-файл,
+        # а не каталог. detect определяет наличие через ``source_kind="file"``.
         "source_subpath": ".local/share/opencode/opencode.db",
         "bridge_subpath": ".xskill/opencode_sessions",
         "source_kind": "file",
     },
     {
         "id": "ngagent",
-        # ngagent: opencode 的企业分支，schema 与 opencode 一致，
-        # 但 DB 在 ``~/.local/share/opencode/db/ngagent.db``（子目录里的
-        # 独立 DB 文件，不是 opencode.db），可与 opencode 并存。
+        # ngagent: корпоративная ветка opencode, схема совпадает с opencode,
+        # но DB лежит в ``~/.local/share/opencode/db/ngagent.db`` (отдельный DB-файл в подкаталоге,
+        # не opencode.db) и может сосуществовать с opencode.
         "source_subpath": ".local/share/opencode/db/ngagent.db",
         "bridge_subpath": ".xskill/ngagent_sessions",
         "source_kind": "file",
     },
     {
         "id": "nga3",
-        # nga3 / CodeAgent3 写 <home>/.cac/projects/<encoded-cwd>/<sid>.jsonl
+        # nga3 / CodeAgent3 пишут <home>/.cac/projects/<encoded-cwd>/<sid>.jsonl
         "source_subpath": ".cac/projects",
         "bridge_subpath": ".xskill/nga3_sessions",
         "source_kind": "dir",
     },
     {
         "id": "openclaw",
-        # OpenClaw 写 <home>/.openclaw/agents/<agent>/sessions/<sid>.trajectory.jsonl
+        # OpenClaw пишет <home>/.openclaw/agents/<agent>/sessions/<sid>.trajectory.jsonl
         "source_subpath": ".openclaw/agents",
         "bridge_subpath": ".xskill/openclaw_sessions",
         "source_kind": "dir",
     },
     {
         "id": "cursor",
-        # Cursor Agent 写
+        # Cursor Agent пишет
         # <home>/.cursor/projects/<encoded-cwd>/agent-transcripts/<sid>/<sid>.jsonl
-        # （旧布局是同目录下扁平的 <sid>.jsonl）
+        # (старая раскладка — плоский <sid>.jsonl в том же каталоге)
         "source_subpath": ".cursor/projects",
         "bridge_subpath": ".xskill/cursor_sessions",
         "source_kind": "dir",
     },
     {
         "id": "deepseek_harness",
-        # DeepSeek Harness (dsh)：探测 ``~/.dsh``（dsh home）存在即视为可用
-        # —— 用户可能装了 dsh 还没跑过 session，skill 安装不应依赖
-        # ``sessions`` 子目录。session 在 <home>/.dsh/sessions/
-        # --<normalized-cwd>--/<encoded-id>/session.jsonl（明文模式）。
-        # $DSH_HOME 自定义位置暂不识别（探测表是静态 home 相对路径）。
+        # DeepSeek Harness (dsh): наличие ``~/.dsh`` (домашний каталог dsh) означает, что экосистема готова
+        # — пользователь мог установить dsh и ещё не запускать сессии; установка навыков не должна зависеть
+        # от подкаталога ``sessions``. Сессии лежат в <home>/.dsh/sessions/
+        # --<normalized-cwd>--/<encoded-id>/session.jsonl (открытый режим).
+        # Произвольное $DSH_HOME пока не распознаётся (таблица детекции — статические пути относительно home).
         "source_subpath": ".dsh",
         "bridge_subpath": ".xskill/dsh_sessions",
         "source_kind": "dir",
@@ -275,7 +275,7 @@ def detect_known_ecosystems(home_root: Path | str | None = None) -> list[dict]:
             "source": source.resolve(),
             "bridge": (root / spec["bridge_subpath"]).resolve(),
         })
-    # Trae：多路径探测（IDE workspaceStorage / ~/.trae-cn / CLI trajectories）
+    # Trae: детекция по нескольким путям (workspaceStorage IDE / ~/.trae-cn / CLI trajectories)
     from xskill.ecosystems.trae import detect_trae_record
 
     trae_det = detect_trae_record(root)
@@ -351,7 +351,7 @@ def _install_skill_into(
     if not skill_path.is_dir():
         raise NotADirectoryError(f"skill_path is not a directory: {skill_path}")
 
-    # 校验源是否齐备（main: SKILL.md 必须有；staging: .canary/<name>/SKILL.md 必须有）
+    # Проверяем комплектность источника (main: SKILL.md обязателен; staging: SKILL.md в .canary/<name>/ обязателен)
     _source_md_for_side(skill_path, side)
 
     if side == "main":
@@ -365,9 +365,9 @@ def _install_skill_into(
     skills_root.mkdir(parents=True, exist_ok=True)
     dest = skills_root / name
 
-    # 已有 symlink/junction 且指向正确：no-op。``is_link_or_junction``
-    # 而非 ``is_symlink`` —— pathlib 在 Windows 对 junction 返回 False
-    # （issue #35 同源 bug），统一处理 link/junction 两种 reparse point。
+    # Уже есть symlink/junction и указывает куда нужно: no-op. ``is_link_or_junction``, а не
+    # ``is_symlink`` — pathlib на Windows возвращает False для junction
+    # (тот же баг, что issue #35): оба типа reparse point — link/junction — обрабатываем единообразно.
     if is_link_or_junction(dest):
         try:
             cur = dest.resolve(strict=False)
@@ -376,16 +376,16 @@ def _install_skill_into(
         if cur == src_dir:
             ensure_link_install_metadata(dest, src_dir)
             return dest / "SKILL.md"
-        # 指向别处的 link/junction 或断链 → ``unlink`` 删 reparse 本体
-        # （不递归动 target）
+        # link/junction, ведущий в другое место, или битая ссылка → ``unlink`` удаляет сам reparse-объект
+        # (target рекурсивно не трогаем)
         unlink_install_entry(dest, skill_path)
     elif dest.exists():
-        # copy 模式且源未变：no-op——避免每轮 reconcile 重拷 + 重试 junction（Windows 弹 cmd 窗）
+        # Режим copy и source не изменился: no-op — чтобы при каждом reconcile не перезаписывать и не повторять junction (Windows всплывает окно cmd)
         if copy_install_is_current(src_dir, dest):
             return dest / "SKILL.md"
-        # 旧 install 留下的真实目录或文件 → 删（保留备份避免误删用户手写）。
-        # ``.replaced-by-symlink`` 备份保留——这是用户手写 skill 目录的保护机制，
-        # 不是 boilerplate；不能直接走 ``_reset_dest`` 删掉。
+        # Реальный каталог или файл от старой install → удаляем (резервную копию сохраняем, чтобы не удалить случайно написанное пользователем).
+        # Резервную копию ``.replaced-by-symlink`` сохраняем — это механизм защиты вручную написанных каталогов навыков пользователя,
+        # это не boilerplate; удалять её напрямую через ``_reset_dest`` нельзя.
         if dest.is_dir():
             backup = skills_root / f".{name}.replaced-by-symlink"
             if backup.exists():
@@ -396,7 +396,7 @@ def _install_skill_into(
 
     mode: InstallMode = install_dir(src_dir, dest)
     if mode == "copy":
-        # copy 模式下 UserEditAbsorbAgent 失效 —— 用户改副本源仓看不到。
+        # В режиме copy UserEditAbsorbAgent не работает — пользователь правит копию, исходный репозиторий этого не видит.
         logger.warning(
             "install_to_%s(%s): copy-mode install at %s — "
             "live-update / user-edit-absorb are disabled on this destination",
@@ -544,9 +544,9 @@ def _scan_seen_sessions(target_traj_dir: Path) -> set[str]:
 # Trajectory adaptation + submission dispatch layer
 # ─────────────────────────────────────────────────────────────────
 #
-# ``adapt_trajectory`` 按 format 字符串分发到各平台的 ``_adapt_*`` 实现——
-# 各平台的 ``_adapt_*`` 函数留在各自平台文件，这里只做分发。``markdown`` /
-# ``json`` / ``raw`` 三种通用格式与具体平台无关，实现直接留在本文件。
+# ``adapt_trajectory`` диспетчеризирует по строке format в ``_adapt_*`` реализации каждой платформы —
+# функции ``_adapt_*`` остаются в файлах своих платформ, здесь только диспетчеризация. Три универсальных формата
+# ``markdown`` / ``json`` / ``raw`` не привязаны к конкретной платформе, их реализации живут прямо в этом файле.
 
 
 def generate_traj_id(traj_dir: Path = None) -> str:
@@ -590,7 +590,7 @@ def adapt_trajectory(
 
     Returns ``(md_content, json_metadata)``.
     """
-    # 平台 ``_adapt_*`` 延迟 import，避免 _shared <-> 平台模块循环 import。
+    # Отложенный import ``_adapt_*`` платформ, чтобы избежать циклического import _shared <-> модули платформ.
     from xskill.ecosystems.claude_code import _adapt_claude_code_jsonl
     from xskill.ecosystems.codex import _adapt_codex_rollout_jsonl
     from xskill.ecosystems.nga3 import _adapt_nga3_jsonl
@@ -759,13 +759,13 @@ def _store_adapted_trajectory(
 ) -> dict:
     """持久化已适配的轨迹；供字符串与路径流式 adapter 共用。"""
 
-    # 落盘前清洗：去 ANSI 转义 + 控制字符（终端/tool 原始输出常掺入），
-    # 保证 splitlines 行数 == \n 行数（atom offset 与人类行号一致）、不喂垃圾给模型。
+    # Очистка перед записью на диск: убираем ANSI-escape-последовательности и управляющие символы (сырой вывод терминала/tool часто их содержит),
+    # гарантируем, что число строк splitlines == числу \n (offset'ы atom совпадают с человеческими номерами строк) и не кормим модель мусором.
     from xskill.utils.sanitize import apply_mask_patterns, sanitize_trajectory_text
     md_content = sanitize_trajectory_text(md_content)
 
-    # 去壳掩码：在入库转换阶段（写 md 之前）做，不在拆分阶段——落盘文本
-    # 本身已去壳，下游拆分/聚类/embedding 一律看不到外壳原文。
+    # Маскировка снятия оболочки: делается на этапе ингеста (перед записью md), а не на этапе разбора — текст на диске
+    # сам уже без оболочки, нижестоящие разбор/кластеризация/embedding никогда не видят оригинал оболочки.
     if mask_patterns is None:
         mask_patterns = ingest_config()["mask_patterns"]
     md_content = apply_mask_patterns(md_content, mask_patterns)
@@ -790,7 +790,7 @@ def _store_adapted_trajectory(
 
 
 # ─────────────────────────────────────────────────────────────────
-# JsonlIngester — spec-driven 扫盘 + 桥接
+# JsonlIngester — spec-driven скан диска + бриджинг
 # ─────────────────────────────────────────────────────────────────
 
 
@@ -842,34 +842,34 @@ class JsonlIngester:
         registry_db_path: Path | str | None = None,
     ):
         if spec.source_kind != "jsonl":
-            # SQLite ingester 用单独的 SqliteIngester；早 fail 避免走错路。
+            # Для SQLite — отдельный SqliteIngester; падаем рано, чтобы не пойти неверным путём.
             raise ValueError(
                 f"JsonlIngester only supports source_kind='jsonl', got {spec.source_kind!r}"
             )
         self.spec = spec
-        # daemon thread 用：one-shot 调用方不传，scan_and_bridge 参数兜底。
+        # Для демон-потока: one-shot вызывающие не передают, есть откат в параметре scan_and_bridge.
         self.target_traj_dir = Path(target_traj_dir) if target_traj_dir else None
         self.home_root = Path(home_root) if home_root else None
         self.poll_interval = poll_interval
-        # 入库完成屏障（settle barrier）：源文件 mtime 距今 < settle 秒视为
-        # "还在写"，本轮跳过。None = 每次 scan 时从 config 的
-        # ingest.settle_seconds 读（daemon 长跑期间改配置即时生效，与
-        # detect_known_ecosystems 每轮实测同一设计）；显式传值用于测试 /
-        # SDK 调用方覆盖。
+        # Барьер завершения ингеста (settle barrier): если mtime исходного файла отличается от текущего меньше settle секунд — считаем,
+        # что «ещё пишут», и пропускаем в этом раунде. None = при каждом scan берём из config
+        # ingest.settle_seconds (правка конфига вступает в силу сразу даже во время долгой работы демона — та же схема,
+        # что и у detect_known_ecosystems, который каждый раунд замеряет на месте); явное значение — для тестов /
+        # переопределения вызывающими через SDK.
         self.settle_seconds = settle_seconds
         self.registry_db_path = (
             Path(registry_db_path)
             if registry_db_path is not None
             else None
         )
-        # on_new_sessions: 可选 hook，每轮 scan 桥接到新 session 后调
-        # 一次（参数是 submitted records）。openclaw 用这个 hook 做 canary
-        # flip——发现新 session → pick_side → 跟 install_history 对比 →
-        # 触发 copy-overwrite。codex / claude_code 不用（它们走 symlink，
-        # 灰度由 CCSessionIngester / 老逻辑负责）。
+        # on_new_sessions: опциональный hook, один раз за раунд scan вызывается после бриджинга новых сессий
+        # (аргумент — submitted records). openclaw использует этот hook для canary
+        # flip: находит новую сессию → pick_side → сверяет с install_history →
+        # запускает copy-overwrite. codex / claude_code не используют (они идут через symlink,
+        # canary там на стороне CCSessionIngester / старой логики).
         self.on_new_sessions = on_new_sessions
-        # daemon thread 内部用：seen_sessions 持久化在 instance 上避免每轮
-        # _scan_seen_sessions 重扫（thread 跑期间 traj_*.json 自己也在生成）。
+        # Для внутреннего использования демон-потоком: seen_sessions персистентны на инстансе, чтобы не
+        # каждый раунд заново пересканировать через _scan_seen_sessions (пока поток работает, traj_*.json сами генерируются).
         self._seen: set[str] = set()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -892,7 +892,7 @@ class JsonlIngester:
             raise RuntimeError(
                 "JsonlIngester.start() requires target_traj_dir in __init__"
             )
-        # 重启场景：从磁盘上已有 traj_*.json 恢复 seen 集合，避免重复桥接。
+        # Сценарий перезапуска: восстанавливаем множество seen из имеющихся на диске traj_*.json, чтобы не бриджить повторно.
         self._seen = _scan_seen_sessions(self.target_traj_dir)
         self._stop.clear()
         self._thread = threading.Thread(
@@ -1066,9 +1066,9 @@ class JsonlIngester:
             try:
                 src_mtime = jsonl_path.stat().st_mtime
             except OSError:
-                continue  # 扫描和写入竞态：文件刚被挪走，下轮再看
+                continue  # Гонка скана и записи: файл только что убрали — посмотрим в следующем раунде
             if settle > 0 and (now - src_mtime) < settle:
-                # 还在写（或刚停笔未满 settle）——本轮不碰，新旧一视同仁。
+                # Ещё пишут (или только закончили, но settle ещё не прошёл) — в этом раунде не трогаем, старые и новые одинаково.
                 continue
 
             rebridged = False
@@ -1076,17 +1076,17 @@ class JsonlIngester:
                 md_path = bridged_md.get(
                     _sanitize_for_filename(sid, maxlen=8) or "nosid")
                 if md_path is None:
-                    continue  # 见过但 bridge 目录无 md（如 assignments 记录）→ 不回头
+                    continue  # Видели, но в bridge-каталоге нет md (например, записи assignments) — не возвращаемся
                 if not (
                     force_rebridge_sessions is not None
                     and sid in force_rebridge_sessions
                 ):
                     try:
                         if src_mtime <= md_path.stat().st_mtime:
-                            continue  # 转换之后源没再增长——幂等跳过
+                            continue  # После конверсии источник не вырос — идемпотентно пропускаем
                     except OSError:
                         continue
-                rebridged = True  # 源在转换后又增长 → 全量重转换覆盖
+                rebridged = True  # Источник вырос после конверсии → полная реконверсия с перезаписью
 
             use_path_adapter = (
                 self.spec.adapt_path is not None
@@ -1121,7 +1121,7 @@ class JsonlIngester:
                 if self.spec.read_content is not None:
                     content = self.spec.read_content(jsonl_path)
                     if content is None:
-                        continue  # reader 已告警（如缺解码依赖），本轮跳过
+                        continue  # reader уже сообщил об ошибке (например, нет зависимости декодера) — пропускаем в этом раунде
                 else:
                     content = jsonl_path.read_text(encoding="utf-8", errors="ignore")
                 if not content.strip():
@@ -1131,8 +1131,8 @@ class JsonlIngester:
                     and settle <= 0
                     and not self.spec.is_session_complete(content)
                 ):
-                    # settle=0 的低延迟模式不能把刚创建、仍在续写的 session
-                    # 永久记 seen；有明确完成事件后才桥接并触发 side 轮转。
+                    # В низколатенсовом режиме settle=0 нельзя навсегда записывать в seen только что созданную
+                    # сессию, которая ещё дописывается; бриджим и запускаем поворот side только после явного события завершения.
                     continue
                 session_start_t = session_start_time_from_content(content)
                 if before_bridge is not None:
@@ -1164,8 +1164,8 @@ class JsonlIngester:
                 )
             if rebridged:
                 result["rebridged"] = True
-                # 旧残骸轨迹拆出的 atom / 索引 / DB 状态作废，从头重拆。
-                # 函数内 import：registry 依赖 config，模块级 import 会成环。
+                # Атомы / индексы / состояние DB, разобранные из старых обломков траекторий, аннулируются — разбираем заново с нуля.
+                # Import внутри функции: registry зависит от config, import уровня модуля дал бы цикл.
                 from xskill.pipeline.registry import reset_trajectories
                 reset_row_ids = reset_trajectories(
                     traj_id=traj_id,
