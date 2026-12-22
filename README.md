@@ -16,8 +16,6 @@
 [![Live demo](https://img.shields.io/badge/demo-xskill.wiki-0E7C86?style=flat-square)](https://xskill.wiki/story/)
 [![LINUX DO](https://img.shields.io/badge/LINUX%20DO-community-FFB003?style=flat-square)](https://linux.do)
 
-[简体中文](README.zh-CN.md) · [English](README.en.md) · **Русский**
-
 <sub>📄 Статья: <em>xskill: Team-Level Skill Distillation, Sharing, and Evolution for Coding Agents</em> · <a href="paper/xskill_v4.pdf">PDF (19 стр.)</a></sub>
 
 <br>
@@ -408,4 +406,4 @@ MIT © [370025263](https://github.com/370025263). См. [LICENSE](LICENSE).
 
 ---
 
-> 🌐 Русская версия — основной README форка (перевод с китайского/английского, сообщество форка). Оригинал апстрима: [SkillNerds/xskill](https://github.com/SkillNerds/xskill) · Китайская версия: [README.zh-CN.md](README.zh-CN.md) · Английская: [README.en.md](README.en.md). При расхождениях верьте оригиналу апстрима.
+> 🌐 Русская версия — единственный актуальный README форка (перевод с китайского/английского, сообщество форка); ранее существовавшие README.en.md / README.zh-CN.md удалены как устаревшие. Оригинал апстрима: [SkillNerds/xskill](https://github.com/SkillNerds/xskill).
