@@ -409,15 +409,15 @@ Issues и PR приветствуются — особенно адаптеры 
 ```bibtex
 @misc{xskill2026,
   title        = {xskill: Team-Level Skill Distillation, Sharing, and Evolution for Coding Agents},
-  author       = {SkillNerds},
+  author       = {akrasnov87},
   year         = {2026},
-  howpublished = {\url{https://github.com/SkillNerds/xskill}}
+  howpublished = {\url{https://github.com/akrasnov87/xskill}}
 }
 ```
 
 ## 📄 Лицензия
 
-MIT © [370025263](https://github.com/370025263). См. [LICENSE](LICENSE).
+MIT © [akrasnov87](https://github.com/akrasnov87). См. [LICENSE](LICENSE).
 
 ---
 
