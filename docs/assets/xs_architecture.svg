@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" width="900" height="600" font-family="'Segoe UI', system-ui, -apple-system, sans-serif">
   <rect width="900" height="600" fill="#FFF8F0" rx="12"/>
 
-  <text x="450" y="36" text-anchor="middle" fill="#3D3229" font-size="19" font-weight="800" letter-spacing="0.5">xskill — Architecture Overview</text>
+  <text x="450" y="36" text-anchor="middle" fill="#3D3229" font-size="19" font-weight="800" letter-spacing="0.5">xskill (форк) — архитектура client-side all-AI</text>
 
   <!-- ZONE 1 — Agent Ecosystems -->
   <rect x="30" y="52" width="840" height="82" rx="8" fill="#F5EDE3" stroke="#D4C5B2" stroke-width="1.5"/>
-  <text x="450" y="68" text-anchor="middle" fill="#8B7D6B" font-size="11" font-weight="700" letter-spacing="1.2">AGENT ECOSYSTEMS</text>
+  <text x="450" y="68" text-anchor="middle" fill="#8B7D6B" font-size="11" font-weight="700" letter-spacing="1.2">АГЕНТЫ НА ПК РАЗРАБОТЧИКА</text>
 
   <rect x="48"  y="76" width="134" height="48" rx="6" fill="#FFFFFF" stroke="#4A90B8" stroke-width="1.5"/>
   <text x="115" y="98" text-anchor="middle" fill="#4A90B8" font-size="13" font-weight="700">Claude Code</text>
@@ -17,7 +17,7 @@
 
   <rect x="348" y="76" width="134" height="48" rx="6" fill="#FFFFFF" stroke="#4A90B8" stroke-width="1.5"/>
   <text x="415" y="98" text-anchor="middle" fill="#4A90B8" font-size="13" font-weight="700">OpenCode</text>
-  <text x="415" y="115" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">SQLite opencode.db</text>
+  <text x="415" y="115" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">opencode.db (v1+v2)</text>
 
   <rect x="498" y="76" width="134" height="48" rx="6" fill="#FFFFFF" stroke="#D4C5B2" stroke-width="1.5" stroke-dasharray="4,3"/>
   <text x="565" y="98" text-anchor="middle" fill="#8B7D6B" font-size="13" font-weight="700">OpenClaw</text>
@@ -35,67 +35,67 @@
 
   <!-- ZONE 2 — Core Pipeline -->
   <rect x="30" y="152" width="840" height="194" rx="8" fill="#F5EDE3" stroke="#D4C5B2" stroke-width="1.5"/>
-  <text x="450" y="170" text-anchor="middle" fill="#8B7D6B" font-size="11" font-weight="700" letter-spacing="1.2">CORE PIPELINE</text>
+  <text x="450" y="170" text-anchor="middle" fill="#8B7D6B" font-size="11" font-weight="700" letter-spacing="1.2">КОНВЕЙЕР — LLM-СТАДИИ НА КЛИЕНТАХ (CLIENTS-ONLY)</text>
 
   <rect x="50"  y="180" width="155" height="58" rx="6" fill="#FDF0EC" stroke="#E07A5F" stroke-width="1.5"/>
   <text x="128" y="203" text-anchor="middle" fill="#E07A5F" font-size="13" font-weight="800">Trajectory</text>
   <text x="128" y="219" text-anchor="middle" fill="#E07A5F" font-size="13" font-weight="800">Watcher</text>
-  <text x="128" y="233" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">traj_*.md / SQLite</text>
+  <text x="128" y="233" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">traj_*.md · обезличивание</text>
 
   <line x1="205" y1="209" x2="232" y2="209" stroke="#E07A5F" stroke-width="1.5" marker-end="url(#arrow-coral)"/>
 
   <rect x="232" y="180" width="155" height="58" rx="6" fill="#FDF0EC" stroke="#E07A5F" stroke-width="1.5"/>
   <text x="310" y="203" text-anchor="middle" fill="#E07A5F" font-size="13" font-weight="800">Atom</text>
   <text x="310" y="219" text-anchor="middle" fill="#E07A5F" font-size="13" font-weight="800">Splitter</text>
-  <text x="310" y="233" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">single-intent slices</text>
+  <text x="310" y="233" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">split своим LiteLLM</text>
 
   <line x1="387" y1="209" x2="414" y2="209" stroke="#E07A5F" stroke-width="1.5" marker-end="url(#arrow-coral)"/>
 
   <rect x="414" y="180" width="155" height="58" rx="6" fill="#FDF0EC" stroke="#E07A5F" stroke-width="1.5"/>
   <text x="492" y="203" text-anchor="middle" fill="#E07A5F" font-size="13" font-weight="800">Skill</text>
   <text x="492" y="219" text-anchor="middle" fill="#E07A5F" font-size="13" font-weight="800">Router</text>
-  <text x="492" y="233" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">BM25 + embedding</text>
+  <text x="492" y="233" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">пропозилки по каталогу</text>
 
   <line x1="569" y1="209" x2="596" y2="209" stroke="#E07A5F" stroke-width="1.5" marker-end="url(#arrow-coral)"/>
 
   <rect x="596" y="180" width="155" height="58" rx="6" fill="#FDF0EC" stroke="#E07A5F" stroke-width="1.5"/>
   <text x="674" y="203" text-anchor="middle" fill="#E07A5F" font-size="13" font-weight="800">Skill Edit</text>
   <text x="674" y="219" text-anchor="middle" fill="#E07A5F" font-size="13" font-weight="800">Agent</text>
-  <text x="674" y="233" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">rewrites SKILL.md</text>
+  <text x="674" y="233" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">правка SKILL.md своим LLM</text>
 
   <line x1="674" y1="238" x2="674" y2="268" stroke="#E07A5F" stroke-width="1.5" marker-end="url(#arrow-coral)"/>
 
   <!-- Canary A/B -->
   <rect x="414" y="268" width="420" height="60" rx="6" fill="#FBF3E9" stroke="#D4A574" stroke-width="1.5"/>
   <text x="624" y="291" text-anchor="middle" fill="#C49360" font-size="13" font-weight="800">Canary A/B Test</text>
-  <text x="624" y="307" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">live traffic · UX score 1–10 · winner replaces current</text>
-  <text x="624" y="321" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">UserEditAbsorbAgent absorbs manual edits</text>
+  <text x="624" y="307" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">UX-оценки 1–10 · победитель заменяет текущий</text>
+  <text x="624" y="321" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">ручные правки → user-staging (absorb)</text>
 
   <line x1="624" y1="328" x2="624" y2="358" stroke="#D4A574" stroke-width="1.5" marker-end="url(#arrow-amber)"/>
 
   <!-- ZONE 3 — Skill Repo + Team -->
   <rect x="30" y="358" width="380" height="84" rx="8" fill="#F5EDE3" stroke="#D4C5B2" stroke-width="1.5"/>
-  <text x="220" y="375" text-anchor="middle" fill="#8B7D6B" font-size="11" font-weight="700" letter-spacing="1.2">SKILL REPOSITORY</text>
+  <text x="220" y="375" text-anchor="middle" fill="#8B7D6B" font-size="11" font-weight="700" letter-spacing="1.2">БИБЛИОТЕКА НАВЫКОВ (GIT)</text>
 
   <rect x="48"  y="385" width="166" height="46" rx="6" fill="#FFFFFF" stroke="#4A90B8" stroke-width="1.5"/>
   <text x="131" y="405" text-anchor="middle" fill="#4A90B8" font-size="13" font-weight="700">Skill Store</text>
   <text x="131" y="422" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">SKILL.md · dulwich git</text>
 
   <rect x="228" y="385" width="166" height="46" rx="6" fill="#FFFFFF" stroke="#4A90B8" stroke-width="1.5"/>
-  <text x="311" y="405" text-anchor="middle" fill="#4A90B8" font-size="13" font-weight="700">Search Index</text>
-  <text x="311" y="422" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">BM25 + vector hybrid</text>
+  <text x="311" y="405" text-anchor="middle" fill="#4A90B8" font-size="13" font-weight="700">Индекс поиска</text>
+  <text x="311" y="422" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">BM25 + векторы (Ollama)</text>
 
   <!-- Team Mode -->
   <rect x="430" y="358" width="440" height="84" rx="8" fill="#F5EDE3" stroke="#D4C5B2" stroke-width="1.5"/>
-  <text x="650" y="375" text-anchor="middle" fill="#8B7D6B" font-size="11" font-weight="700" letter-spacing="1.2">TEAM MODE</text>
+  <text x="650" y="375" text-anchor="middle" fill="#8B7D6B" font-size="11" font-weight="700" letter-spacing="1.2">TEAM SERVER — КООРДИНАТОР БЕЗ LLM</text>
 
   <rect x="448" y="385" width="186" height="46" rx="6" fill="#FBF3E9" stroke="#D4A574" stroke-width="1.5"/>
   <text x="541" y="405" text-anchor="middle" fill="#C49360" font-size="13" font-weight="700">Team Server</text>
-  <text x="541" y="422" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">FastAPI · SSE · token auth</text>
+  <text x="541" y="422" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">очереди · lease · git · canary</text>
 
   <rect x="650" y="385" width="204" height="46" rx="6" fill="#FBF3E9" stroke="#D4A574" stroke-width="1.5"/>
   <text x="752" y="405" text-anchor="middle" fill="#C49360" font-size="13" font-weight="700">Team Clients</text>
-  <text x="752" y="422" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">redact → upload · sync Skills</text>
+  <text x="752" y="422" text-anchor="middle" fill="#8B7D6B" font-size="10" font-weight="600">сбор сессий · AI · sync скиллов</text>
 
   <line x1="634" y1="411" x2="650" y2="411" stroke="#D4A574" stroke-width="1.5" marker-end="url(#arrow-amber)"/>
   <line x1="650" y1="401" x2="634" y2="401" stroke="#D4A574" stroke-width="1.5" marker-end="url(#arrow-amber)"/>
@@ -113,17 +113,17 @@
   <text x="295" y="489" text-anchor="middle" fill="#4A90B8" font-size="12" font-weight="700">xskill serve</text>
 
   <rect x="388" y="468" width="155" height="32" rx="5" fill="#FFFFFF" stroke="#4A90B8" stroke-width="1.2"/>
-  <text x="465" y="489" text-anchor="middle" fill="#4A90B8" font-size="12" font-weight="700">registry add</text>
+  <text x="465" y="489" text-anchor="middle" fill="#4A90B8" font-size="12" font-weight="700">xskill mcp --stdio</text>
 
   <rect x="558" y="468" width="155" height="32" rx="5" fill="#FFFFFF" stroke="#4A90B8" stroke-width="1.2"/>
   <text x="635" y="489" text-anchor="middle" fill="#4A90B8" font-size="12" font-weight="700">xskill connect</text>
 
   <rect x="728" y="468" width="126" height="32" rx="5" fill="#FFFFFF" stroke="#4A90B8" stroke-width="1.2"/>
-  <text x="791" y="489" text-anchor="middle" fill="#4A90B8" font-size="12" font-weight="700">Python SDK</text>
+  <text x="791" y="489" text-anchor="middle" fill="#4A90B8" font-size="12" font-weight="700">Дашборд · wheel</text>
 
   <!-- Legend -->
   <text x="450" y="538" text-anchor="middle" fill="#A89880" font-size="11" font-weight="600">
-    ── verified   - - - planned   ── ── canary flow
+    ── проверено   - - - в планах   ─── canary-поток
   </text>
   <line x1="160" y1="534" x2="192" y2="534" stroke="#E07A5F" stroke-width="2"/>
   <line x1="280" y1="534" x2="326" y2="534" stroke="#D4C5B2" stroke-width="1.5" stroke-dasharray="4,3"/>

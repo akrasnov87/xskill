@@ -4,20 +4,20 @@
   <line x1="460" y1="30" x2="460" y2="310" stroke="#E6D8C2" stroke-width="2" stroke-dasharray="6 6"/>
 
   <!-- LEFT: silos (intentionally static — nothing flows) -->
-  <text x="40" y="44" font-size="18" font-weight="800" fill="#9A6A55">✕ Without xskill — silos</text>
+  <text x="40" y="44" font-size="18" font-weight="800" fill="#9A6A55">✕ Без xskill — башни</text>
   <g font-size="24" text-anchor="middle">
     <g><circle cx="110" cy="140" r="30" fill="#fff" stroke="#C9B79A" stroke-width="2"/><text x="110" y="149">🧑‍💻</text>
        <path d="M110,170 C70,200 150,200 110,170" fill="none" stroke="#C9B79A" stroke-width="2"/>
-       <text x="110" y="232" font-size="12" fill="#9A6A55">re-solves alone</text></g>
+       <text x="110" y="232" font-size="12" fill="#9A6A55">решает заново</text></g>
     <g><circle cx="240" cy="140" r="30" fill="#fff" stroke="#C9B79A" stroke-width="2"/><text x="240" y="149">👩‍💻</text>
-       <text x="240" y="232" font-size="12" fill="#9A6A55">re-solves alone</text></g>
+       <text x="240" y="232" font-size="12" fill="#9A6A55">решает заново</text></g>
     <g><circle cx="370" cy="140" r="30" fill="#fff" stroke="#C9B79A" stroke-width="2"/><text x="370" y="149">👨‍💻</text>
-       <text x="370" y="232" font-size="12" fill="#9A6A55">re-solves alone</text></g>
+       <text x="370" y="232" font-size="12" fill="#9A6A55">решает заново</text></g>
   </g>
-  <text x="240" y="284" font-size="13" font-weight="700" fill="#9A6A55" text-anchor="middle">same problem, solved 3× — experience isolated</text>
+  <text x="240" y="284" font-size="13" font-weight="700" fill="#9A6A55" text-anchor="middle">одна задача решена 3× — опыт изолирован</text>
 
   <!-- RIGHT: collective (alive) -->
-  <text x="500" y="44" font-size="18" font-weight="800" fill="#0A5C64">✓ With xskill — collective</text>
+  <text x="500" y="44" font-size="18" font-weight="800" fill="#0A5C64">✓ С xskill — коллектив</text>
 
   <!-- breathing glow behind library -->
   <ellipse cx="765" cy="151" rx="86" ry="52" fill="#F4805E">
@@ -29,7 +29,7 @@
   <g>
     <rect x="690" y="108" width="150" height="86" rx="14" fill="#FCE5DC" stroke="#F4805E" stroke-width="3"/>
     <text x="765" y="142" font-size="24" text-anchor="middle">📚🧬</text>
-    <text x="765" y="172" font-size="13" font-weight="800" fill="#E0613B" text-anchor="middle">Evolving library</text>
+    <text x="765" y="172" font-size="13" font-weight="800" fill="#E0613B" text-anchor="middle">Общая библиотека</text>
   </g>
   <g stroke="#0E7C86" stroke-width="2.5" fill="none">
     <path d="M530,140 C600,128 640,140 688,148"/>
@@ -52,5 +52,5 @@
     <g><circle cx="510" cy="180" r="28" fill="#fff" stroke="#2E8B6F" stroke-width="2.5"/><text x="510" y="189">👩‍💻</text></g>
     <g><circle cx="510" cy="220" r="28" fill="#fff" stroke="#2E8B6F" stroke-width="2.5"/><text x="510" y="229">👨‍💻</text></g>
   </g>
-  <text x="690" y="244" font-size="13" font-weight="700" fill="#0A5C64" text-anchor="middle">solve once → shared → grows for all</text>
+  <text x="690" y="244" font-size="13" font-weight="700" fill="#0A5C64" text-anchor="middle">решил раз → общее → растёт для всех</text>
 </svg>
